@@ -190,8 +190,9 @@ struct aenc {
 struct adec {
     const quint8* p; const quint8* e;
     quint32 x1 = 0, x2 = 0xffffffffu, x = 0;
+    quint32 ovr = 0;                                      // bytes asked for past the end
     adec(const quint8* b, const quint8* en) : p(b), e(en) { for (int i = 0; i < 4; ++i) x = (x << 8) | nxt(); }
-    quint32 nxt() { return p < e ? *p++ : 0; }
+    quint32 nxt() { if (p < e) return *p++; ++ovr; return 0; }
     int get(quint32 xm) {
         const int y = x <= xm;
         y ? (x2 = xm) : (x1 = xm + 1);
@@ -1056,6 +1057,10 @@ rawdec(prd& pr, const std::array<quint8, 256>& ut, const quint8* p, const quint8
     adec ad(p, e);
     for (size_t j = at; j < at + n; ++j) {
         if (stop && j > at && ((j - at) & 0xFFFF) == 0 && (*stop)(j)) return j;
+        //the decoder reads exactly the bytes the encoder wrote (four read first, four flushed last),
+        // so asking for more than the buffer holds means the body is corrupt, or its length is: the rest is
+        // left zero, which the block's CRC refuses, without decoding a claimed 16 MiB from a few bytes.
+        if (ad.ovr > 8) { std::fill(t.begin() + std::ptrdiff_t(j), t.begin() + std::ptrdiff_t(at + n), quint8(0)); return at + n; }
         int ch = 0, nd = 1;
         for (int k = 0; k < 8; ++k) {
             const int f = ut[size_t(nd)];

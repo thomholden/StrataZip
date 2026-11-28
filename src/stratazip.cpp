@@ -4912,28 +4912,134 @@ segord(const std::vector<mbr>& m, size_t a, size_t z, const std::vector<kinf>& k
     return ord;
 }
 
+//the family order, a tree read by columns. Two kinds of family, each written together, in
+// an order that is otherwise path order:
+//  - releases: sibling folders under one parent whose files mostly share relative paths (zlib-1.2.8/,
+//    zlib-1.2.9/, ...; backups; snapshots): a file's versions are written one after another, by the path
+//    inside the release, then the release's name. Taken at the topmost parent where siblings qualify.
+//  - numbered names: files in one folder whose names differ only in their digits (log.1, log.2; v04.cpp,
+//    v05.cpp), by the name with its digits taken out, then the digits as numbers.
+// Read by rows a file's next version sits a release away, beyond the block; read by columns it is beside
+// it. Every reader already reads members in any order (the tree-wide orders of write them so). A
+// permutation of 0 .. m.size()-1 (written position -> member). STRATAZIP_P19=nofam (a test switch): path order.
+std::vector<size_t>
+famord(const std::vector<stratazip::Archiver::mbr>& m) {
+    const size_t n = m.size();
+    std::vector<size_t> o(n);
+    for (size_t k = 0; k < n; ++k) o[k] = k;
+    if (n < 2 || p19off("nofam")) return o;
+    auto h64 = [](const char* p, qsizetype l) { quint64 h = 1469598103934665603ull; for (qsizetype i = 0; i < l; ++i) { h ^= quint8(p[i]); h *= 1099511628211ull; } return h; };
+    // releases: for every split of a file's path into parent A, child C and the rest R, the set of R
+    // (hashed) under (A, C); siblings C1, C2 under A are of one family when they share at least half of
+    // the smaller's paths, and at least two.
+    std::map<QByteArray, std::map<QByteArray, std::unordered_set<quint64>>> sib;
+    for (size_t i = 0; i < n; ++i) {
+        if (m[i].knd_ != stratazip::Archiver::mfil) continue;
+        const QByteArray& p = m[i].pth_;
+        qsizetype st = 0;
+        for (int d = 0; d < 8; ++d) {                     // the eight topmost splits are enough
+            const qsizetype sl = p.indexOf('/', st);
+            if (sl < 0) break;
+            const QByteArray a = p.left(st > 0 ? st - 1 : 0), c = p.mid(st, sl - st);
+            sib[a][c].insert(h64(p.constData() + sl + 1, p.size() - sl - 1));
+            st = sl + 1;
+        }
+    }
+    std::map<QByteArray, std::set<QByteArray>> fam;       // A -> its children that have a family
+    for (auto& [a, ks] : sib) {
+        if (ks.size() < 2 || ks.size() > 4096) continue;
+        std::vector<const std::pair<const QByteArray, std::unordered_set<quint64>>*> v;
+        for (auto& kv : ks) if (kv.second.size() >= 2) v.push_back(&kv);
+        for (size_t x = 0; x < v.size(); ++x) {
+            if (fam[a].count(v[x]->first)) continue;
+            for (size_t y = x + 1; y < v.size() && y < x + 64; ++y) {
+                const auto& s1 = v[x]->second.size() <= v[y]->second.size() ? v[x]->second : v[y]->second;
+                const auto& s2 = &s1 == &v[x]->second ? v[y]->second : v[x]->second;
+                size_t sh = 0;
+                for (quint64 h : s1) sh += s2.count(h);
+                if (sh >= 2 && 2 * sh >= s1.size()) { fam[a].insert(v[x]->first); fam[a].insert(v[y]->first); }
+            }
+        }
+    }
+    for (auto it = fam.begin(); it != fam.end();) it = it->second.empty() ? fam.erase(it) : std::next(it);
+    // numbered names: a name's digits taken out, and kept apart as numbers, zero-padded to sort as numbers.
+    auto nod = [](const QByteArray& b, QByteArray& dg) {
+        QByteArray s;
+        for (qsizetype i = 0; i < b.size();) {
+            if (b[i] >= '0' && b[i] <= '9') {
+                qsizetype j = i;
+                while (j < b.size() && b[j] >= '0' && b[j] <= '9') ++j;
+                QByteArray t = b.mid(i, j - i);
+                while (t.size() > 1 && t[0] == '0') t.remove(0, 1);
+                dg += QByteArray(std::max<qsizetype>(0, 20 - t.size()), '0') + t + ',';
+                s += '#';
+                i = j;
+            } else s += b[i++];
+        }
+        return s;
+    };
+    std::vector<QByteArray> key(n);
+    std::vector<char> rel(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+        const QByteArray& p = m[i].pth_;
+        qsizetype st = 0;
+        for (int d = 0; d < 8; ++d) {
+            const qsizetype sl = p.indexOf('/', st);
+            if (sl < 0) break;
+            const QByteArray a = p.left(st > 0 ? st - 1 : 0), c = p.mid(st, sl - st);
+            const auto f = fam.find(a);
+            if (f != fam.end() && f->second.count(c)) {   // under a release: by the path inside it, then the release
+                key[i] = (a.isEmpty() ? QByteArray() : a + '/') + p.mid(sl + 1) + '\x01' + c;
+                rel[i] = 1;
+                break;
+            }
+            st = sl + 1;
+        }
+        if (!rel[i]) key[i] = p;
+    }
+    std::map<QByteArray, int> cnt;                        // (folder, name without digits) -> files
+    std::vector<QByteArray> nk(n), dg(n);
+    for (size_t i = 0; i < n; ++i) {
+        if (rel[i] || m[i].knd_ != stratazip::Archiver::mfil) continue;
+        const QByteArray& p = m[i].pth_;
+        const qsizetype sl = p.lastIndexOf('/');
+        const QByteArray b = p.mid(sl + 1);
+        if (std::none_of(b.begin(), b.end(), [](char ch) { return ch >= '0' && ch <= '9'; })) continue;
+        nk[i] = p.left(sl + 1) + nod(b, dg[i]);
+        ++cnt[nk[i]];
+    }
+    for (size_t i = 0; i < n; ++i) if (!nk[i].isEmpty() && cnt[nk[i]] >= 2) key[i] = nk[i] + '\x01' + dg[i];
+    std::stable_sort(o.begin(), o.end(), [&](size_t x, size_t y) { return key[x] != key[y] ? key[x] < key[y] : m[x].pth_ < m[y].pth_; });
+    return o;
+}
+
 //the tree-wide order that groups near-copies of dense files (fkden, fksig): each, in path order,
 // pulls up behind it every later one alike to it (lkhi of the later one's sketch found in the first's),
 // found through an inverted index of sketch values; every other member keeps its place. A permutation of
 // 0 .. m.size()-1 (written position -> member).
 std::vector<size_t>
-grpord(const std::vector<stratazip::Archiver::mbr>& m, const std::vector<kinf>& ki) {
+grpord(const std::vector<stratazip::Archiver::mbr>& m, const std::vector<kinf>& ki, const std::vector<size_t>& bas = {}) {
     using Z = stratazip::Archiver;
     const size_t n = m.size();
+    //taken in bas's order (the family order) where one is given, path order where not.
+    std::vector<size_t> b = bas, rk(n);
+    if (b.size() != n) { b.resize(n); for (size_t k = 0; k < n; ++k) b[k] = k; }
+    for (size_t k = 0; k < n; ++k) rk[b[k]] = k;
     std::vector<size_t> o;
     o.reserve(n);
     auto dns = [&](size_t i) { return i < ki.size() && datsiz(m[i]) && (ki[i].k == Z::fkden || ki[i].k == Z::fksig) && ki[i].sk.size() >= lkmin; };
     std::unordered_map<quint32, std::vector<quint32>> post;
-    for (size_t i = 0; i < n; ++i) if (dns(i)) for (quint32 v : ki[i].sk) post[v].push_back(quint32(i));
+    for (size_t k = 0; k < n; ++k) { const size_t i = b[k]; if (dns(i)) for (quint32 v : ki[i].sk) post[v].push_back(quint32(i)); }
     std::vector<char> used(n, 0);
     std::vector<quint32> cnt(n, 0), hit;
-    for (size_t q = 0; q < n; ++q) {
+    for (size_t k = 0; k < n; ++k) {
+        const size_t q = b[k];
         if (used[q]) continue;
         used[q] = 1; o.push_back(q);
         if (!dns(q)) continue;
         hit.clear();
-        for (quint32 v : ki[q].sk) { const auto it = post.find(v); if (it == post.end()) continue; for (quint32 r : it->second) if (r > q && !used[r]) { if (!cnt[r]++) hit.push_back(r); } }
-        std::sort(hit.begin(), hit.end());
+        for (quint32 v : ki[q].sk) { const auto it = post.find(v); if (it == post.end()) continue; for (quint32 r : it->second) if (rk[r] > k && !used[r]) { if (!cnt[r]++) hit.push_back(r); } }
+        std::sort(hit.begin(), hit.end(), [&](quint32 x, quint32 y) { return rk[x] < rk[y]; });
         for (quint32 r : hit) { if (double(cnt[r]) / double(ki[r].sk.size()) >= lkhi) { used[r] = 1; o.push_back(r); } cnt[r] = 0; }
     }
     return o;
@@ -9271,10 +9377,14 @@ stratazip::Archiver::dirwrt(
     std::vector<size_t> gix;
     std::vector<mbr> mgr;
     const bool galk = bool(pek0) && !(fm9_ && !f11) && grpon();
-    if (galk) {
-        size_t bi = 0;
-        if (!kscan(m1.size(), [&](size_t k) { return datsiz(m1[k]); }, [&](size_t k, quint8* p, qint64 n) { return pek0(k, p, n); }, kig, bi, s7dflt(lvl_))) { res.msg_ = bad0(bi); return res; }
-        gix = grpord(m1, kig);
+    //the family order, at every level and in every archive of format 11 (format 9 keeps path order).
+    const std::vector<size_t> fo = (fm9_ && !f11) ? std::vector<size_t>() : famord(m1);
+    if (galk || !fo.empty()) {
+        if (galk) {
+            size_t bi = 0;
+            if (!kscan(m1.size(), [&](size_t k) { return datsiz(m1[k]); }, [&](size_t k, quint8* p, qint64 n) { return pek0(k, p, n); }, kig, bi, s7dflt(lvl_))) { res.msg_ = bad0(bi); return res; }
+            gix = grpord(m1, kig, fo);
+        } else gix = fo;
         bool idn = true;
         for (size_t k = 0; k < gix.size() && idn; ++k) idn = gix[k] == k;
         if (idn) gix.clear();
@@ -9286,9 +9396,11 @@ stratazip::Archiver::dirwrt(
                 mbr& y = mgr.back();
                 if (y.knd_ == mfil && y.siz_) { const QByteArray h = key(y.sha_); y.ref_ = seen.count(h) ? 1 : 0; seen.insert(h); }
             }
-            std::vector<kinf> k2(kig.size());
-            for (size_t k = 0; k < gix.size(); ++k) k2[k] = kig[gix[k]];
-            kig = std::move(k2);
+            if (!kig.empty()) {
+                std::vector<kinf> k2(kig.size());
+                for (size_t k = 0; k < gix.size(); ++k) k2[k] = kig[gix[k]];
+                kig = std::move(k2);
+            }
         }
     }
     const std::vector<mbr>& m = gix.empty() ? m1 : mgr;
@@ -12526,15 +12638,16 @@ stratazip::Archiver::diranl(
         size_t bi = 0;
         if (!kscan(m.size(), [&](size_t k) { return datsiz(m[k]); }, rdsrc, kia, bi, s7dflt(lvl_))) { res.msg_ = "cannot read " + src[bi]; return res; }
     }
-    if (galk) {
-        const std::vector<size_t> gix = grpord(m, kia);
+    const std::vector<size_t> fo = fm9_ ? std::vector<size_t>() : famord(m);   //as the writer orders
+    if (galk || !fo.empty()) {
+        const std::vector<size_t> gix = galk ? grpord(m, kia, fo) : fo;
         std::vector<mbr> m2; std::vector<QString> s2; std::vector<kinf> k2; std::map<size_t, size_t> o2;
         for (size_t j = 0; j < gix.size(); ++j) {
-            m2.push_back(m[gix[j]]); s2.push_back(src[gix[j]]); k2.push_back(kia[gix[j]]);
+            m2.push_back(m[gix[j]]); s2.push_back(src[gix[j]]); if (!kia.empty()) k2.push_back(kia[gix[j]]);
             const auto it = oix.find(gix[j]);
             if (it != oix.end()) o2[j] = it->second;
         }
-        m = std::move(m2); src = std::move(s2); kia = std::move(k2); oix = std::move(o2);
+        m = std::move(m2); src = std::move(s2); if (!kia.empty()) kia = std::move(k2); oix = std::move(o2);
         if (!clk) kia.clear();
     }
     const auto sgs = clk ? sgmcutlk(m, sgt, kia, nullptr, p19off("over7"), p19off("lkonly7")) : sgmcut(m, sgt, !((lvl_ >= 7 || tsg) && p19off("nohalf7")));

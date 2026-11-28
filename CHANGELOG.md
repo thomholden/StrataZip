@@ -89,6 +89,17 @@ folder against its files and a folder of alike files, audio, enwik9, and files o
 paq8px, bsc, kanzi and 7-Zip's PPMd join the tools (`bench/tools.sh` builds the first three),
 and `bench/pages.py` writes every figure on the pages from the results.
 
+**Folders read by columns.** A folder of versions (releases, backups, snapshots, numbered
+files) is now written a file's versions at a time instead of folder after folder, so each copy
+sits beside the last. Eight zlib releases come out 32% smaller at level 1, 12% at level 5 and
+1.6% at level 4, at no cost in time; a folder without such families is written as before.
+Archives of every order read the same way, in every release since 1.2; `--format 9` keeps path
+order.
+
+**Damaged blocks refused sooner.** A block whose stored length claims more than its data can
+hold is now refused as soon as the decoder runs out of data, not after decoding the whole claim:
+a 15 KB archive that took minutes to reject takes under a second.
+
 **The self-test** is in every build, in three tiers: `--test` (seconds), `--test=medium`
 (minutes) and `--test=full` (about an hour, every check). Its test switches are honoured only
 inside a self-test session, so nothing in a user's environment can change what is written.

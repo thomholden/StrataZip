@@ -72,7 +72,7 @@ run() {
 }
 size() { # name input: the original size, once
   grep -q "^= $1 " "$R" && return
-  if [ -d "$2" ]; then echo "= $1 $(du -sb --apparent-size "$2" | cut -f1)"; else echo "= $1 $(stat -c %s "$2")"; fi >> "$R"
+  if [ -d "$2" ]; then echo "= $1 $(du -sb --apparent-size "$2" | cut -f1)"; else echo "= $1 $(stat -L -c %s "$2")"; fi >> "$R"   # -L: the file a link points to, not the link
 }
 
 # Every tool on one file. The levels are each tool's strongest common setting.

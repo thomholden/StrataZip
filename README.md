@@ -41,9 +41,7 @@ Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
   and byte order itself; 16-bit audio to a waveform coder; DNA to a two-bit coder that
   learns both strands. Nothing is guessed from a file name.
 <!-- bench:readme-measured -->
-- **Measured against zpaq, xz, 7-Zip and zstd.** On the Silesia corpus
-  level 9 is 7.4% under zpaq's strongest mode and level 10 12.7% under, the smallest of every
-  tool on all twelve files. On market data, 26.7% under zpaq; on sensor logs, 8.9%.
+- **Measured against zpaq, paq8px, xz, 7-Zip and zstd.** On the Silesia corpus level 9 is 11.1% under zpaq's strongest mode and level 10 13.7% under, the smallest of every practical archiver here on all twelve files; the research compressor paq8px is 15.2% under it, at a fraction of the speed. On market data, 38.8% under zpaq; on sensor logs, 10.6% under.
 <!-- /bench:readme-measured -->
 - **It sees inside ZIP, JAR, DOCX, gzip and PDF files.** Their deflate streams are
   unwrapped and compressed as what they hold, wherever the bundled zlib can rebuild them
@@ -85,22 +83,20 @@ compared byte for byte (FLAC's on their audio samples). The Silesia numbers are 
 has the full tables, the machine, and the caveats.
 
 <!-- bench:readme-research -->
-The research compressors cmix and paq8px publish smaller results on these corpora; they
-were not run here.
+The research compressor paq8px (-8) ran too: on Silesia it is 15.2% smaller than level 10, and takes 7 times as long. cmix was not run: it needs over 30 GB of memory and runs at a few kilobytes a second.
 <!-- /bench:readme-research -->
 
 ### Structured data, genomes and text
 
 <!-- bench:readme-struct -->
-| Data | Size | xz -9e | zstd -19 | zpaq -m5 | **StrataZip&nbsp;-l&nbsp;9** | **StrataZip&nbsp;-l&nbsp;10** |
-|---|---:|---:|---:|---:|---:|---:|
-| Bitcoin price history, 2017 to 2025, CSV | 2,575,631 | 153,772 | 200,502 | 113,063 | 82,925 | **82,818** |
-| Bike&Safe sensor logs (the dataset as a tar) | 47,544,320 | 15,109,452 | 15,663,947 | 11,540,076 | 10,516,775 | **10,222,204** |
-| *E. coli* genome (Canterbury large corpus) | 4,638,690 | 1,186,180 | 1,148,133 | 1,114,234 | 1,099,133 | **1,096,355** |
-| enwik8, 100 MB of Wikipedia | 100,000,000 | 24,831,648 | 26,954,633 | 19,625,015 | 19,953,846 | **18,700,345** |
+| Data | Size | xz -9e | zstd -19 | zpaq -m5 | paq8px -8 | **StrataZip&nbsp;-l&nbsp;9** | **StrataZip&nbsp;-l&nbsp;10** |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Bitcoin price history, 2017 to 2025, CSV | 2,209,703 | 199,764 | 240,821 | 136,966 | **78,216** | 83,768 | 83,815 |
+| Bike&Safe sensor logs (the dataset as a tar) | 47,544,320 | 15,109,672 | 15,644,369 | 11,575,014 | **8,184,066** | 10,350,714 | 10,100,744 |
+| *E. coli* genome (Canterbury large corpus) | 4,638,690 | 1,186,180 | 1,151,087 | 1,114,234 | **1,090,851** | 1,096,679 | 1,096,679 |
+| enwik8, 100 MB of Wikipedia | 100,000,000 | 24,831,648 | 26,944,227 | 19,625,015 |  | 19,396,464 | **18,356,215** |
 
-On enwik8 zpaq -m5 beats level 9 by 1.6%; level 10, which sees the file in two blocks
-rather than twenty-four, is 4.7% under it.
+On enwik8 level 9 is 1.2% under zpaq -m5; level 10, which sees the file in two blocks rather than twenty-four, is 6.5% under it.
 <!-- /bench:readme-struct -->
 
 ### Audio: smaller than FLAC
@@ -108,9 +104,9 @@ rather than twenty-four, is 4.7% under it.
 <!-- bench:readme-audio -->
 | Recording (16-bit PCM) | Size | FLAC -8 | **StrataZip** | |
 |---|---:|---:|---:|---:|
-| Field recordings, ten ESC-50 clips | 4,410,078 | 1,880,800 | **1,784,415** | **−5.1%** |
-| Pop song, 30 s (decoded from MP3) | 5,292,162 | 3,613,378 | **3,400,260** | **−5.9%** |
-| Pop song, 30 s (decoded from MP3) | 5,292,184 | 3,095,882 | **2,874,306** | **−7.2%** |
+| Field recordings, ten ESC-50 clips | 4,410,044 | 1,880,800 | **1,784,627** | **−5.1%** |
+| Pop song, 30 s (decoded from MP3) | 5,292,162 | 3,613,378 | **3,399,952** | **−5.9%** |
+| Pop song, 30 s (decoded from MP3) | 5,292,184 | 3,095,882 | **2,851,396** | **−7.9%** |
 <!-- /bench:readme-audio -->
 
 The audio coder runs at every level; these are level 4. FLAC decodes much faster, so
@@ -123,22 +119,25 @@ The standard corpus of mixed real data (12 files, 212 MB).
 <!-- bench:readme-silesia -->
 | Tool | Size (MB) | Ratio | Compress (MB/s) | Decompress (MB/s) |
 |---|---:|---:|---:|---:|
-| gzip -9 | 67.63 | 3.134 | 9.45 | 133.11 |
-| **StrataZip -l 4** | 56.18 | 3.773 | 2.84 | 60.88 |
-| bzip2 -9 | 54.51 | 3.888 | 11.38 | 26.77 |
-| zstd -19 | 53.02 | 3.997 | 1.97 | 483.12 |
-| **StrataZip -l 6** | 52.73 | 4.019 | 0.75 | 62.31 |
-| zstd --ultra -22 --long=27 | 52.52 | 4.035 | 1.55 | 431.27 |
-| brotli -q 11 -w 24 | 49.56 | 4.276 | 0.43 | 251.15 |
-| 7z -mx=9 | 48.76 | 4.347 | 1.91 | 62.29 |
-| xz -9e | 48.46 | 4.374 | 1.45 | 61.21 |
-| bzip3 | 46.93 | 4.516 | 9.17 | 8.99 |
-| zpaq -m5 | 39.11 | 5.419 | 0.39 | 0.38 |
-| **StrataZip -l 9** | 36.23 | 5.850 | 0.08 | 0.10 |
-| **StrataZip -l 10** | 34.16 | 6.205 | 0.06 | 0.10 |
+| gzip -9 | 67.63 | 3.134 | 11.75 | 249.66 |
+| bzip2 -9 | 54.51 | 3.888 | 12.27 | 24.43 |
+| zstd -19 | 52.90 | 4.007 | 2.07 | 427.79 |
+| zstd --ultra -22 --long | 52.36 | 4.047 | 1.52 | 391.69 |
+| brotli -q 11 -w 24 | 49.56 | 4.276 | 0.45 | 236.83 |
+| 7z -mx=9 | 48.76 | 4.347 | 2.55 | 101.01 |
+| xz -9e | 48.46 | 4.374 | 1.72 | 98.85 |
+| 7z PPMd -mx=9 | 47.68 | 4.445 | 6.61 | 6.09 |
+| bzip3 | 46.93 | 4.516 | 10.43 | 10.05 |
+| bsc -e2 | 46.54 | 4.554 | 14.83 | 18.06 |
+| **StrataZip -l 4** | 46.02 | 4.606 | 1.66 | 33.63 |
+| **StrataZip -l 6** | 41.15 | 5.150 | 0.67 | 3.32 |
+| kanzi -l 9 | 40.79 | 5.196 | 1.97 | 1.92 |
+| zpaq -m5 | 39.11 | 5.419 | 0.41 | 0.41 |
+| **StrataZip -l 9** | 34.78 | 6.094 | 0.057 | 0.063 |
+| **StrataZip -l 10** | 33.76 | 6.278 | 0.043 | 0.065 |
+| paq8px -8 | 28.63 | 7.402 | 0.006 | 0.006 |
 
-Levels 9 and 10 are the smallest, and the slowest: zpaq -m5 compresses at 0.39 MB/s
-here, StrataZip's level 9 at 0.08, on one thread.
+Levels 9 and 10 are the smallest of the practical archivers, and the slowest: zpaq -m5 compresses at 0.41 MB/s here, StrataZip's level 9 at 0.057, on one thread.
 <!-- /bench:readme-silesia -->
 
 Two of the files (`mr`, `x-ray`) are
@@ -151,7 +150,7 @@ in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 | Level | Use it for | Speed |
 |---|---|---|
 | `-l 1` to `-l 3` | quick archives, fast both ways | the fastest |
-| `-l 4` (default) | everyday archives: about the size of `xz -6` | compresses about 10% slower than `xz -6`; decompresses at about 70 MB/s on one thread (Silesia but for its two images), 26 to 31 MB/s on literal-heavy binaries, as `xz` does |
+| `-l 4` (default) | everyday archives: a little smaller than `xz -9e` (5% on Silesia) | compresses at about the speed of `xz -9e`, 17% slower than `xz -6`; decompresses at about 70 MB/s on one thread (Silesia but for its two images), 25 to 41 MB/s on binaries such as its `sao` and `ooffice` |
 | `-l 5`, `-l 6` | smaller on text and tables, still quicker to open than to make: a BWT coder or level 4's, whichever wins each block | slower to compress and to open than level 4 |
 | `-l 7` to `-l 9` | the smallest files at a practical pace: context mixing | about as slow to decompress as to compress |
 | `-l 10`, `-e` | the last bits: 64 MiB blocks, tables sized to the free memory | slower still; needs the same memory to decompress |

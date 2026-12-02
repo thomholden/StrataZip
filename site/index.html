@@ -14,7 +14,7 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="StrataZip: measured compression, living archives, traceable data">
   <!-- bench:site-og -->
-  <meta property="og:description" content="7.4% under zpaq's strongest mode on the Silesia corpus, 26.7% on market data, 5 to 7% under FLAC on audio. Open source (AGPL-3.0) with a commercial licence.">
+  <meta property="og:description" content="11.1% under zpaq's strongest mode on the Silesia corpus, 38.8% on market data, 5.1% under FLAC on field recordings. Open source, for Linux.">
   <!-- /bench:site-og -->
   <meta property="og:url" content="https://stratazip.com/">
   <meta property="og:image" content="https://stratazip.com/assets/social.png">
@@ -75,21 +75,23 @@
 
     <div class="stats">
       <!-- bench:site-tiles -->
-      <div class="stat"><div class="n">7.4%</div><div class="t">smaller than zpaq -m5, zpaq's strongest mode, on the Silesia corpus at level 9, and on every one of its twelve files</div></div>
-      <div class="stat"><div class="n">12.7%</div><div class="t">smaller than zpaq -m5 on Silesia at the extreme level, the smallest of every tool tested on all twelve files</div></div>
-      <div class="stat"><div class="n">26.7%</div><div class="t">smaller than zpaq -m5 on a Bitcoin price history in CSV; 8.9% on bicycle sensor logs</div></div>
-      <div class="stat"><div class="n">242</div><div class="t">round trips behind these pages, every one checked byte for byte</div></div>
+      <div class="stat"><div class="n">11.1%</div><div class="t">smaller than zpaq -m5, zpaq's strongest mode, on the Silesia corpus at level 9, and on every one of its twelve files</div></div>
+      <div class="stat"><div class="n">13.7%</div><div class="t">smaller than zpaq -m5 on Silesia at the extreme level, the smallest of every practical archiver here on all twelve files</div></div>
+      <div class="stat"><div class="n">38.8%</div><div class="t">smaller than zpaq -m5 on a Bitcoin price history in CSV; 10.6% on bicycle sensor logs</div></div>
+      <div class="stat"><div class="n">455</div><div class="t">round trips behind these pages, every one checked byte for byte</div></div>
       <!-- /bench:site-tiles -->
     </div>
 
     <div class="chart">
       <!-- bench:site-bars -->
-      <h3>Bitcoin price history, 2017 to 2025, CSV (2,575,631 bytes)</h3>
+      <h3>Bitcoin price history, 2017 to 2025, CSV (2,209,703 bytes)</h3>
       <p class="note">Compressed size in bytes; shorter is better.</p>
-      <div class="bar"><span class="lbl">zstd -19</span><span class="track"><span class="fill" style="width:100.0%; display:block"></span></span><span class="val">200,502</span></div>
-      <div class="bar"><span class="lbl">xz -9e</span><span class="track"><span class="fill" style="width:76.7%; display:block"></span></span><span class="val">153,772</span></div>
-      <div class="bar"><span class="lbl">zpaq -m5</span><span class="track"><span class="fill" style="width:56.4%; display:block"></span></span><span class="val">113,063</span></div>
-      <div class="bar us"><span class="lbl">StrataZip -l 9</span><span class="track"><span class="fill" style="width:41.4%; display:block"></span></span><span class="val">82,925</span></div>
+      <div class="bar"><span class="lbl">zstd -19</span><span class="track"><span class="fill" style="width:100.0%; display:block"></span></span><span class="val">240,821</span></div>
+      <div class="bar"><span class="lbl">7z -mx=9</span><span class="track"><span class="fill" style="width:86.0%; display:block"></span></span><span class="val">207,015</span></div>
+      <div class="bar"><span class="lbl">xz -9e</span><span class="track"><span class="fill" style="width:83.0%; display:block"></span></span><span class="val">199,764</span></div>
+      <div class="bar"><span class="lbl">zpaq -m5</span><span class="track"><span class="fill" style="width:56.9%; display:block"></span></span><span class="val">136,966</span></div>
+      <div class="bar us"><span class="lbl">StrataZip -l 9</span><span class="track"><span class="fill" style="width:34.8%; display:block"></span></span><span class="val">83,768</span></div>
+      <div class="bar"><span class="lbl">paq8px -8</span><span class="track"><span class="fill" style="width:32.5%; display:block"></span></span><span class="val">78,216</span></div>
       <!-- /bench:site-bars -->
     </div>
 
@@ -100,11 +102,10 @@
           <thead><tr><th>Data</th><th>Best other</th><th>StrataZip</th></tr></thead>
           <tbody>
             <!-- bench:site-struct -->
-            <tr><td>Bicycle sensor logs (Bike&amp;Safe)</td><td>11,540,076 <small>zpaq</small></td><td><b>10,516,775</b> <small>-l 9</small></td></tr>
-            <tr><td><i>E. coli</i> genome</td><td>1,114,234 <small>zpaq</small></td><td><b>1,099,133</b> <small>-l 9</small></td></tr>
-            <tr><td>enwik8, 100 MB of Wikipedia</td><td>19,625,015 <small>zpaq</small></td><td><b>18,700,345</b> <small>-l 10</small></td></tr>
-            <tr><td>Field recordings, ten ESC-50 clips</td><td>1,880,800 <small>FLAC</small></td><td><b>1,784,415</b> <small>-l 4</small></td></tr>
-            <tr><td>Two pop songs, 30 s each</td><td>6,709,260 <small>FLAC</small></td><td><b>6,274,566</b> <small>-l 4</small></td></tr>
+            <tr><td>Bicycle sensor logs (Bike&amp;Safe)</td><td>11,575,014 <small>zpaq</small></td><td><b>10,350,714</b> <small>-l 9</small></td></tr>
+            <tr><td><i>E. coli</i> genome</td><td>1,114,234 <small>zpaq</small></td><td><b>1,096,679</b> <small>-l 9</small></td></tr>
+            <tr><td>enwik8, 100 MB of Wikipedia</td><td>19,625,015 <small>zpaq</small></td><td><b>18,356,215</b> <small>-l 10</small></td></tr>
+            <tr><td>Field recordings, ten ESC-50 clips</td><td>1,880,800 <small>FLAC</small></td><td><b>1,784,627</b> <small>-l 4</small></td></tr>
             <!-- /bench:site-struct -->
           </tbody>
         </table>
@@ -115,13 +116,14 @@
           <thead><tr><th>Tool</th><th>Size</th><th>Ratio</th></tr></thead>
           <tbody>
             <!-- bench:site-silesia -->
-            <tr class="us"><td>StrataZip -l 10</td><td>34.16</td><td>6.205</td></tr>
-            <tr class="us"><td>StrataZip -l 9</td><td>36.23</td><td>5.850</td></tr>
+            <tr><td>paq8px -8</td><td>28.63</td><td>7.402</td></tr>
+            <tr class="us"><td>StrataZip -l 10</td><td>33.76</td><td>6.278</td></tr>
+            <tr class="us"><td>StrataZip -l 9</td><td>34.78</td><td>6.094</td></tr>
             <tr><td>zpaq -m5</td><td>39.11</td><td>5.419</td></tr>
             <tr><td>bzip3</td><td>46.93</td><td>4.516</td></tr>
             <tr><td>xz -9e</td><td>48.46</td><td>4.374</td></tr>
             <tr><td>7z -mx=9</td><td>48.76</td><td>4.347</td></tr>
-            <tr><td>zstd --ultra -22 --long=27</td><td>52.52</td><td>4.035</td></tr>
+            <tr><td>zstd --ultra -22 --long</td><td>52.36</td><td>4.047</td></tr>
             <tr><td>gzip -9</td><td>67.63</td><td>3.134</td></tr>
             <!-- /bench:site-silesia -->
           </tbody>
@@ -129,12 +131,7 @@
       </div>
     </div>
 
-    <p class="caveat"><!-- bench:site-honest -->The honest part: levels 9 and 10 are slow, and as slow to open as to make,
-      like zpaq and cmix; zpaq -m5 compresses about five times as fast as level 9 and decompresses
-      about four times as fast. They are for archives
-      you keep. On enwik8 zpaq -m5 beats level 9 by 1.6%; level 10 is the figure above. The research
-      compressors cmix and paq8px publish smaller results on these corpora; they were not run here. The
-      Bitcoin file is private and available on request to anyone who wants to check the result.<!-- /bench:site-honest -->
+    <p class="caveat"><!-- bench:site-honest -->The honest part: levels 9 and 10 are slow, and as slow to open as to make, like zpaq and cmix; zpaq -m5 compresses about 7 times as fast as level 9 and decompresses about 6 times as fast. They are for archives you keep. On enwik8 level 9 is 1.2% under zpaq -m5. The research compressor paq8px -8 ran too: on Silesia it is 15.2% smaller than level 10, at 7 times the time; cmix was not run (it needs over 30 GB of memory). The Bitcoin file is private and available on request to anyone who wants to check the result.<!-- /bench:site-honest -->
       Full tables, the machine and every caveat:
       <a href="https://github.com/thomholden/StrataZip/blob/main/docs/BENCHMARKS.md">BENCHMARKS.md</a>.</p>
   </div>

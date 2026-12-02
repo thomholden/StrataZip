@@ -108,7 +108,8 @@ def _meta():
             f"{META['date']}. **Tools:** {tools}. StrataZip {ver.group(1) if ver else '?'}, built with "
             f"{META.get('compiler', '?').split(')')[-1].strip() and 'GCC ' + META.get('compiler', '').split()[-1]} and Qt {META.get('qt', '?')}. "
             "Every tool, StrataZip included, was run on the same machine for these tables, one thread each, "
-            "several runs side by side; level 10 ran alone, since it sizes its tables to the free memory.")
+            "several runs side by side. Run alone, levels 9 and 10 were 11 to 17% faster in both directions (on three Silesia files), "
+            "so their speeds here are a little low.")
 
 
 def sil_core():

@@ -204,6 +204,15 @@ tail: you get the archive as it stood before that commit, and the next writer cu
 recovery records (`-r`) or signing (`--sign-with`), the two are told apart, and the damage is
 mended or reported.
 
+**On a cloud drive.** These promises hold on a disk, where a write reaches the disk before
+StrataZip goes on. Through a mount that keeps writes in a local cache and uploads them later
+(rclone with `--vfs-cache-mode writes`, for one), "done" means done in that cache: if the
+computer is lost before the upload, the cloud keeps the archive as it stood before, whole. And
+if the mount has dropped when `--sync` starts, its folder is an empty local one, and `--sync`
+makes a new archive there; check the archive is where you expect (`--info`) before trusting a
+sync over a mount. In tests over rclone (connections dropped, mounts and writers killed at random
+moments), no archive was damaged.
+
 Exit status: **0** done; **1** failed, or nothing found (`--search`, `--diff`, a `--salvage`
 that lost a file), or a `--two-way` sync that kept a conflict; **2** not done (an error or a
 refusal; the archive is unchanged); **3** done, but the archive needs `--repair`.

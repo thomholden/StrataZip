@@ -206,12 +206,15 @@ mended or reported.
 
 **On a cloud drive.** These promises hold on a disk, where a write reaches the disk before
 StrataZip goes on. Through a mount that keeps writes in a local cache and uploads them later
-(rclone with `--vfs-cache-mode writes`, for one), "done" means done in that cache: if the
-computer is lost before the upload, the cloud keeps the archive as it stood before, whole. And
-if the mount has dropped when `--sync` starts, its folder is an empty local one, and `--sync`
-makes a new archive there; check the archive is where you expect (`--info`) before trusting a
-sync over a mount. In tests over rclone (connections dropped, mounts and writers killed at random
-moments), no archive was damaged.
+(rclone with `--vfs-cache-mode writes`, for one), "done" means done in that cache, not yet in
+the cloud. If the computer is lost before the upload ends, what the cloud keeps depends on the
+cloud: storage that replaces a file only when its upload completes (S3, for one) keeps the archive
+as it stood before, whole; a server that writes an upload in place as it arrives (rclone's own
+`serve webdav` does, with or without its cache) keeps the archive cut short, and because an archive
+only grows at its end, StrataZip then reads it as an earlier commit (the later ones are lost) or,
+cut inside its first part, reports it damaged. And if the mount has dropped when `--sync`
+starts, its folder is an empty local one, and `--sync` makes a new archive there; check the
+archive is where you expect (`--info`) before trusting a sync over a mount.
 
 Exit status: **0** done; **1** failed, or nothing found (`--search`, `--diff`, a `--salvage`
 that lost a file), or a `--two-way` sync that kept a conflict; **2** not done (an error or a

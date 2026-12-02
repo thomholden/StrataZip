@@ -703,7 +703,7 @@ private:
             const quint8 ch = b_[a + k];
             if (k == k0 && ch == '-') neg = true;
             else if (ch == '.' && fd < 0) fd = 0;
-            else if (ch >= '0' && ch <= '9') { v = v * 10 + (ch - '0'); ++nd; if (fd >= 0) ++fd; if (nd > 18) ok = false; }
+            else if (ch >= '0' && ch <= '9') { if (++nd > 18) ok = false; else { v = v * 10 + (ch - '0'); if (fd >= 0) ++fd; } }  // the 19th digit refuses before it multiplies: 18 digits fit a qint64, 19 may not
             else ok = false;
         }
         if (!ok || nd == 0) { pok_[size_t(cl)] = 0; return; }

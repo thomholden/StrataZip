@@ -225,7 +225,7 @@ mlkenc(quint8 ct[1088], quint8 ss[32], const quint8 ek[1184], const quint8 m[32]
 }
 
 bool
-mlkeck(const quint8 ek[1184]) {                                     //every coefficient below q
+mlkeck(const quint8 ek[1184]) {                                     // every coefficient below q
     for (int i = 0; i < nk; ++i) {
         const quint8* p = ek + 384 * i;
         for (int j = 0; j < 128; ++j) {
@@ -237,7 +237,7 @@ mlkeck(const quint8 ek[1184]) {                                     //every coef
 }
 
 bool
-mlkdck(const quint8 dk[2400]) {                                     //H(ek) as stored
+mlkdck(const quint8 dk[2400]) {                                     // H(ek) as stored
     quint8 h[32];
     s3256(h, dk + 1152, 1184);
     return ctq(h, dk + 1152 + 1184, 32);

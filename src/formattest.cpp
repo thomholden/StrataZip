@@ -89,7 +89,7 @@ treedig(const QString& arc, QString* err = nullptr, std::shared_ptr<stratazip::s
     QFile f(arc);
     if (!f.open(QIODevice::ReadOnly)) { if (err) *err = "cannot open"; return {}; }
     Z z;
-    if (rg) z.setrng(rg);                                 //the sealed golden archive, read with its key
+    if (rg) z.setrng(rg);                                 // the sealed golden archive, read with its key
     std::vector<Z::mbr> l;
     const Z::rsl r = z.dirdec(f, QString(), nullptr, &l);
     if (!r.oky_) { if (err) *err = r.msg_; return {}; }
@@ -133,7 +133,7 @@ golden(const chkf& chk, const QString& t) {
             QBuffer o;
             o.open(QIODevice::WriteOnly);
             ok = in.open(QIODevice::ReadOnly) && Z().strdec(in, o).oky_ && sha(o.data()) == e;
-        } else if (k == "sel") {                          //sealed whole to a key, padded, signed
+        } else if (k == "sel") {                          // sealed whole to a key, padded, signed
             stratazip::sel::kys ks;
             const qsizetype bar = e.indexOf('|');
             const QByteArray dg = e.left(bar), pp = e.mid(bar + 1);
@@ -144,12 +144,12 @@ golden(const chkf& chk, const QString& t) {
             ok = stratazip::sel::pprred(QString::fromLatin1(pp), ks).isEmpty() && treedig(f, &er, rg) == dg
                  && in.open(QIODevice::ReadOnly) && Z().arcsgv(in, stratazip::sel::pubof(ks), sv).oky_ && !sv.empty() && sv.back().oky_ && sv.back().all_
                  && run({"-v", f}).rc == 0;
-        } else if (k == "rep") {                          //replicas' records: the tree, how many replicas, how many bases kept
+        } else if (k == "rep") {                          // replicas' records: the tree, how many replicas, how many bases kept
             const QList<QByteArray> ps = e.split('|');
             const QByteArray in = info(f);
             ok = ps.size() == 3 && treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && in.count("replica ") == ps[1].toInt()
                  && in.contains("bases kept for replicas that are behind: " + ps[2] + " text");
-        } else if (k == "ref" || k == "shd") {           //built on a reference;a shard catalog. What it needs is written beside it
+        } else if (k == "ref" || k == "shd") {           // built on a reference;a shard catalog. What it needs is written beside it
             for (const auto& [nm, by] : stratazip::gld::side(g)) wrall(t + "/" + QString::fromStdString(nm), QByteArray::fromStdString(by));
             const QByteArray dg = QByteArray::fromStdString(stratazip::gld::dig(g));
             if (k == "ref") ok = treedig(f, &er) == dg && run({"-v", f}).rc == 0;
@@ -240,7 +240,7 @@ run(const chkf& chk) {
         const QByteArray i1 = info(t + "/pd1.stz");
         const out l1 = run({"--list", t + "/pd1.stz"}), v1 = run({"-v", t + "/pd1.stz"});
         // The second copy: the last properties record before the end record (the end record is 29 bytes).
-        const qint64 e2 = b.size() - 29 - 118;            //the base's digest (two records of 59 bytes) after it
+        const qint64 e2 = b.size() - 29 - 118;            // the base's digest (two records of 59 bytes) after it
         QByteArray b2 = b1;
         const int n2 = int(quint8(b[int(e2) - 1]));       // not used: the second copy's place found by its mode below
         Q_UNUSED(n2);
@@ -257,7 +257,7 @@ run(const chkf& chk) {
             QString("F2: the first copy of the properties damaged, the second is read (level 7), and the archive needs a repair (exit 3); both damaged, a warning and the archive read and extracted as before (exit 3), a writer refused until --repair [%1 %2 %3 %4 %5 %6]").arg(i1.contains("the second copy")).arg(l1.rc).arg(v1.rc).arg(s2).arg(l2.rc).arg(d2.rc));
     }
 
-    //F4: archives from the future.
+    // F4: archives from the future.
     {
         const QString a = t + "/a";
         auto mk = [&](const QString& what, const QString& f, const QStringList& more = {}) { return run(QStringList{"-q"} + more + QStringList{"-c", a, f}, {"STRATAZIP_FUTURE=" + what}).rc; };
@@ -309,7 +309,7 @@ run(const chkf& chk) {
         for (const char* x : {"/x1.txt", "/x2.txt", "/x3.txt"}) QFile::remove(a + x);
     }
 
-    //E6: the tree lists at level 9 in at most twice level 4's time; no list larger coded than stored.
+    // E6: the tree lists at level 9 in at most twice level 4's time; no list larger coded than stored.
     if (stratazip::tst::full()) {
         mktree(t + "/e6", 60, 70000, 7);
         double tm[2] = {0, 0};
@@ -383,7 +383,7 @@ run(const chkf& chk) {
     golden(chk, t);
 }
 
-//the golden archives alone, for the quick tier of the self-test.
+// the golden archives alone, for the quick tier of the self-test.
 void
 gold(const std::function<void(bool, const QString&)>& chk) {
     QTemporaryDir td;

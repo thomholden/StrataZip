@@ -322,7 +322,7 @@ struct ecst {
 const ecst& ec() { static const ecst e; return e; }
 
 ge
-gadd(const ge& p, const ge& q) {                                   //complete: also doubles
+gadd(const ge& p, const ge& q) {                                   // complete: also doubles
     const fe a = fmul(fsub(p.y, p.x), fsub(q.y, q.x)), b = fmul(fadd(p.y, p.x), fadd(q.y, q.x));
     const fe c = fmul(fmul(p.t, ec().d2), q.t), d = fmul(fadd(p.z, p.z), q.z);
     const fe e = fsub(b, a), f = fsub(d, c), g = fadd(d, c), h = fadd(b, a);
@@ -415,7 +415,7 @@ lcan(const quint8 s[32]) {                                          // s < L
     return false;
 }
 
-const char dom2[] = "SigEd25519 no Ed25519 collisions";            //with phflag 1 and an empty context
+const char dom2[] = "SigEd25519 no Ed25519 collisions";            // with phflag 1 and an empty context
 
 void
 hpre(s512& h, bool ph) {

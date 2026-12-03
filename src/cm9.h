@@ -8,7 +8,7 @@
 //
 // cm9, format 09's context-mixing coder (mode 9), for levels 7 to 10: a core of its own,
 // so other components can take it without the archive around it. It is cm8 (mode 7, in
-//kept there exactly to read HDZ8) carried forward with what the
+// kept there exactly to read HDZ8) carried forward with what the
 // lab measured for v09:
 //
 //   W3  the line and field model                    W4  sparse, indirect, orders 5, 8 and
@@ -40,7 +40,7 @@
 #include <map>
 #include <utility>
 #include <vector>
-#include "simd.h"           //the mixers' SSE2, or plain C to the same bits
+#include "simd.h"           // the mixers' SSE2, or plain C to the same bits
 #include <memory>
 
 #include "words.h"
@@ -211,7 +211,7 @@ struct mxr {
     void add(int a) { x[size_t(nx++)] = qint16(a); }
     // The dot product, scaled so 16384 is a weight of one: each pair of products is shifted
     // down by 8 before it is summed, so no sum leaves 32 bits.
-    int  dot(const qint16* wp) const { return stratazip::smd::dot(x.data(), wp, nx); }   //SSE2, or plain C to the same bits
+    int  dot(const qint16* wp) const { return stratazip::smd::dot(x.data(), wp, nx); }   // SSE2, or plain C to the same bits
     void trn(qint16* wp, int err) { stratazip::smd::trn(x.data(), wp, nx, err); }
     void mix(const int* sel) {
         for (int j = 0; j < k; ++j) {
@@ -1230,7 +1230,7 @@ cmdec(const quint8* p, size_t len, size_t rawlen, int lvl, std::vector<quint8>& 
 // Groups (v09): the whole reflected into the blocks
 // ------------------------------------------------------------------------------
 //
-//"when we split the blocks and they become strangers, we need to have
+// "when we split the blocks and they become strangers, we need to have
 // an idea of how the whole is reflected to the chunks." A group is a run of blocks the
 // analysis found alike (one cluster). It is coded in two stages: the primer, the first S
 // bytes of every block end to end, coded as one stream with a fresh model; then each

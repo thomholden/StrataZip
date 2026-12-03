@@ -8,7 +8,7 @@
 //
 // lstm.h: the LSTM of study f, shared by
 // lab/nn/and, behind the lab switch STRATAZIP_NN at level 10, cm10's mixer.
-//17 November 2026. Built for the same numbers on every machine: IEEE doubles only, every
+// 17 November 2026. Built for the same numbers on every machine: IEEE doubles only, every
 // operation one IEEE rounds exactly, our own exp, no libm transcendental; compile without fused
 // multiply-add (-ffp-contract=off) and without fast-math. Checked: the same bytes from g++ 13.3 (cloud)
 // and g++ 15.3 (the test machine).

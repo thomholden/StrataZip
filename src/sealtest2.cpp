@@ -109,7 +109,7 @@ recs(const QByteArray& b, qint64 est, qint64 cat, std::vector<rec>& v) {
 }
 
 // Where the last commit is (its first copy), and where its entry began.
-qint64 cat2 = 0;                                        //the last commit's second copy (after the entry's last recovery record, with them)
+qint64 cat2 = 0;                                        // the last commit's second copy (after the entry's last recovery record, with them)
 bool
 lastcmt(const QString& arc, qint64& est, qint64& cat, qint64& end) {
     QFile f(arc);
@@ -365,7 +365,7 @@ census(const chkf& chk, const QString& t, bool padded, int step) {
         }
     }
     for (qint64 i = sg.at; i < sg.at + 13 + qint64(sg.enc); i += step) {
-        //both copies changed alike (one alone is read from its twin and mended by --repair)
+        // both copies changed alike (one alone is read from its twin and mended by --repair)
         const qint64 L = 13 + qint64(sg.enc);
         const rec sg2{sg.at + L, sg.raw, sg.enc, sg.mod};
         wrall(f, forge(forge(b, i, sg, est, cat, false), i + L, sg2, est, cat, false));

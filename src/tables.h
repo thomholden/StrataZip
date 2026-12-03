@@ -331,7 +331,7 @@ struct recur {                                                // x' = c1 x + c2 
     }
 };
 
-//robust average, sss_prc_fin_anl_pro_mdn, line for line as corrected in (the
+// robust average, sss_prc_fin_anl_pro_mdn, line for line as corrected in (the
 // MATLAB went to the maintainer in the chat of 30 October), at the e = 1, in integers:
 //   s = abs((1:m)'-(m+1)/2);                     distance from the true middle
 //   [~,j] = sort(s); xj = x(j,:);                centre outward

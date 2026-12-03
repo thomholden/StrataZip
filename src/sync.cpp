@@ -116,7 +116,7 @@ struct exs {
     std::vector<QRegularExpression>  rx;
     QByteArray                       arc;                   // the archive's own path inside the folder, if it is there
     bool                             swp = false;           // two ways: our temporary names swept as they are met
-    bool                             ost = false;           //a .stratazip folder a test build of left: left alone
+    bool                             ost = false;           // a .stratazip folder a test build of left: left alone
     bool hit(const QByteArray& rel) const {
         if (ost && (rel == ".stratazip" || rel.startsWith(".stratazip/"))) return true;
         if (!arc.isEmpty() && (rel == arc)) return true;
@@ -143,7 +143,7 @@ struct exs {
 exs exsmak(const QString& root, const QString& arc, const QStringList& pat) {
     exs e;
     for (const QString& p : pat) e.rx.emplace_back(QRegularExpression::wildcardToRegularExpression(p));
-    //nothing reads or writes <dir>/.stratazip now. One a build left (its sync state, its
+    // nothing reads or writes <dir>/.stratazip now. One a build left (its sync state, its
     // store of bases) is left alone, neither synced nor removed; a folder of the user's by that name
     // is the user's.
     e.ost = QFileInfo::exists(root + "/.stratazip/sync") || QFileInfo(root + "/.stratazip/obj").isDir();
@@ -159,7 +159,7 @@ exs exsmak(const QString& root, const QString& arc, const QStringList& pat) {
 struct fen {
     Z::mbr  m;                                              // pth_ relative; sha_ when hk
     bool    hk  = false;
-    quint64 pln = 0;                                        //the length of its first bytes hashed apart (the old version's size), 0 none
+    quint64 pln = 0;                                        // the length of its first bytes hashed apart (the old version's size), 0 none
     h256    psh{};                                          //   their SHA-256: equal to the old version's, the file only grew
 };
 using ftr = std::map<QByteArray, fen>;
@@ -218,7 +218,7 @@ void hshall(const QString& root, ftr& t, const std::vector<QByteArray>& who, std
         stratazip::cryprm::sha256ctx c;
         std::vector<char> b(size_t(1) << 20);
         quint64 n = 0;
-        const quint64 pl = f.pln;                           //its first pl bytes' hash taken on the way
+        const quint64 pl = f.pln;                           // its first pl bytes' hash taken on the way
         bool pd = pl == 0;
         for (qint64 r; (r = q.read(b.data(), qint64(b.size()))) > 0;) {
             if (!pd && n + quint64(r) >= pl) {
@@ -382,7 +382,7 @@ struct bld {
     }
 };
 
-//an attic member written with an entry (a replica's record, a base): its tree (-1 the plain
+// an attic member written with an entry (a replica's record, a base): its tree (-1 the plain
 // attic, else an open lock's), its name, its bytes; or tombstoned.
 struct atw { int T = -1; QByteArray nam; QByteArray dat; bool del = false; };
 
@@ -415,7 +415,7 @@ QString commit(const Z& jz, arv& A, bld& b, const S::opt& o, S::sts& s, std::set
             else { Z::jsel js; js.lck_ = A.x.lks_[size_t(T)].id_; js.ent_ = std::move(sl); e.sel_.push_back(std::move(js)); pk.push_back(T); }
             base[T] = at;
         }
-        //the attic members, in the last entry; a lock's under that lock, sealed as its other
+        // the attic members, in the last entry; a lock's under that lock, sealed as its other
         // segments are (a jsel of the lock made for them when the entry has none)
         std::vector<std::pair<int, size_t>> asrc;           // attic part -> its member in atc: plain -2, -3 - k the k-th sealed part
         std::map<std::pair<int, size_t>, size_t> aix;       // (part, i) -> index in atc
@@ -440,7 +440,7 @@ QString commit(const Z& jz, arv& A, bld& b, const S::opt& o, S::sts& s, std::set
         std::map<std::pair<int, size_t>, std::unique_ptr<QFile>> fh;
         Z::bcache oc(quint64(64) << 20);
         const Z::jsrc srcf = [&](int pt, size_t i, quint8* out, qint64 want) -> qint64 {
-            if (pt <= -2) {                                 //an attic member, from memory
+            if (pt <= -2) {                                 // an attic member, from memory
                 const auto q = aix.find({pt, i});
                 if (q == aix.end()) return -1;
                 const QByteArray& d = (*atc)[q->second].dat;
@@ -561,7 +561,7 @@ QString sgnend(const Z& jz, arv& A, const S::opt& o, const S::sts& s, Z::sgrun* 
     return {};
 }
 
-//the second guard. A sync that would delete more than half of the tree's files (and at
+// the second guard. A sync that would delete more than half of the tree's files (and at
 // least five) stops and asks for --confirm-deletions: a folder emptied by mistake, a drive not
 // mounted under it, must not empty the archive.
 QString delgrd(int del, const arv& A, const S::opt& o) {
@@ -1156,7 +1156,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             const Z::ient* e = i == L.end() ? nullptr : &A.x.ent_[i->second];
             if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ == f.m.siz_ && e->m_.mtm_ == f.m.mtm_) { f.m.sha_ = e->m_.sha_; f.hk = true; ++s.qck_; }
             else {
-                //a file larger than its old version: its first bytes hashed apart on the way,
+                // a file larger than its old version: its first bytes hashed apart on the way,
                 // so a file that only grew is seen without decoding the old one
                 if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ < f.m.siz_ && e->m_.siz_ >= o.pmn_ && e->m_.siz_ > 0) f.pln = e->m_.siz_;
                 todo.push_back(p);
@@ -1191,7 +1191,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                     } else {
                         j.jk_ = Z::jwrt; tag = "M"; ms.how = 1;
                         if (f.pln && f.pln == e->m_.siz_ && f.psh == e->m_.sha_ && m.siz_ > e->m_.siz_) {
-                            //it only grew: the new bytes as one run, the old version not decoded
+                            // it only grew: the new bytes as one run, the old version not decoded
                             j.jk_ = Z::jpat; j.ref_ = e->m_.sha_; j.run_ = {{e->m_.siz_, m.siz_ - e->m_.siz_}}; tag = "P"; ++s.grw_;
                         } else if (m.siz_ >= o.pmn_ && e->m_.siz_ >= o.pmn_ && !o.dry_) {
                             std::vector<Z::jrun> run;
@@ -1219,7 +1219,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         // Tombstones: what each tree holds that the folder no longer has. A plain path a lock holds
         // over, the folder having it, is left as it is. A kind changed needs none:
         // the later member wins.
-        int fdel = 0;                                       //files tombstoned, for the guard
+        int fdel = 0;                                       // files tombstoned, for the guard
         for (int T : A.trs) {
             for (const auto& [p, i] : A.lay(T)) {
                 if (ex.under(p) || bad.count(p) || F.count(p)) continue;
@@ -1279,7 +1279,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     if (A.closed() && !o.pok_) return lkmsg(A);
     if (!A.x.prp_.hid_) return arc + " has no id of its own (an archive of an older format): --compact " + arc + " makes it format 11, with one";
     const Z jz = jzmak(z, A, o);
-    //the third view, what this folder and the archive last agreed on, is the archive's own
+    // the third view, what this folder and the archive last agreed on, is the archive's own
     // tree at the commit this replica's record names, with its overlay; a lock's paths by its record
     // under the lock. No record (a first pass), or one of another generation: no context, as a
     // first pass. A folder whose identity changed (deleted and made again, another at its path) is
@@ -1337,7 +1337,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const auto c = crec.find(p);
         if (c != crec.end() && c->second.knd == Z::mfil && c->second.siz == f.m.siz_ && c->second.mtm == f.m.mtm_) { f.m.sha_ = c->second.sha; f.hk = true; ++s.qck_; }
         else {
-            const Z::ient* ea = A.x.find(p);                //grown? its first bytes hashed apart on the way
+            const Z::ient* ea = A.x.find(p);                // grown? its first bytes hashed apart on the way
             if (ea && ea->m_.knd_ == Z::mfil && ea->m_.siz_ < f.m.siz_ && ea->m_.siz_ >= o.pmn_ && ea->m_.siz_ > 0) f.pln = ea->m_.siz_;
             todo.push_back(p);
         }
@@ -1366,7 +1366,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         else {
             j.jk_ = Z::jwrt;
             if (f.m.knd_ == Z::mfil) { ms.how = 1; ms.abs = jn(dir, p); ms.st = f.m; }
-            //a file that only grew: its new bytes as one run over the path's current version
+            // a file that only grew: its new bytes as one run over the path's current version
             if (old && old->m_.knd_ == Z::mfil && f.m.knd_ == Z::mfil && f.pln && f.pln == old->m_.siz_ && f.psh == old->m_.sha_ && f.m.siz_ > old->m_.siz_ && A.own(p) == T) {
                 j.jk_ = Z::jpat; j.ref_ = old->m_.sha_; j.run_ = {{old->m_.siz_, f.m.siz_ - old->m_.siz_}}; ++s.pat_; ++s.grw_;
             }
@@ -1374,7 +1374,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         }
         b.add(T, std::move(j), std::move(ms));
     };
-    int fdel = 0;                                           //files this pass would delete, for the guard
+    int fdel = 0;                                           // files this pass would delete, for the guard
     auto tombstone = [&](const QByteArray& p, int T, quint8 k) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = k; b.add(T, d); ++s.del_; if (k == Z::mfil) ++fdel; };
     // Folders deleted on one side wait until their contents are settled: a folder is removed only
     // if nothing is left under it (a change beats a deletion).
@@ -1532,7 +1532,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         for (auto& [p, r] : N) if (r.knd == Z::mdir || r.knd == Z::mlnk) { Z::mbr now; if (stt(nat(jn(dir, p)), now)) r.mtm = now.mtm_; }
         return N;
     };
-    //the records of the new context, against the trees as commit num leaves them (pd: an entry
+    // the records of the new context, against the trees as commit num leaves them (pd: an entry
     // not yet written that the records go in with). Nothing when they would say what the records in
     // the archive already say (a pass that finds nothing to do writes nothing), unless a day has
     // passed since one was written: --replica-age counts from it.
@@ -1698,11 +1698,11 @@ S::repinf(
     ,qint64                                                     lim
 ) {
     QStringList l;
-    QJsonArray ja;                                        //the same, for --info --json
+    QJsonArray ja;                                        // the same, for --info --json
     QFile f0(arc);
     Z::idx x;
     if (!f0.open(QIODevice::ReadOnly)) return l;
-    Z::lim f(f0, lim < 0 ? f0.size() : lim);             //--at
+    Z::lim f(f0, lim < 0 ? f0.size() : lim);             // --at
     if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return l;
     int nrep = 0, nbas = 0, nlr = 0;
     quint64 bby = 0;
@@ -1802,7 +1802,7 @@ S::cflnam(
     const int dot = nm.indexOf('.', 1);
     const QByteArray base = dot > 0 ? nm.left(dot) : nm, suf = dot > 0 ? nm.mid(dot) : QByteArray();
     const QByteArray ts = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss").toLatin1();
-    //found by its kill loops, which count every line written: two conflicts on one path in one
+    // found by its kill loops, which count every line written: two conflicts on one path in one
     // second gave one name, and the second conflict's copy replaced the first's. A name taken is
     // never used again.
     for (int k = 1; ; ++k) {
@@ -2257,7 +2257,7 @@ S::merge(
     ms.com_ = k;
     ms.ta_ = A.x.cmt_.size() - k;
     ms.tb_ = B.x.cmt_.size() - k;
-    if (!Z::jrnbad(A.x, a).isEmpty()) { res.msg_ = Z::jrnbad(A.x, a); return res; }   //no writer shortens a damaged journal
+    if (!Z::jrnbad(A.x, a).isEmpty()) { res.msg_ = Z::jrnbad(A.x, a); return res; }   // no writer shortens a damaged journal
     if (ms.tb_ == 0) { ms.non_ = true; res.oky_ = true; return res; }
     const qint64 ae = cend(A, k), be = cend(B, k);
     // a prefix of b: b's tail appended byte for byte (its commits and signatures kept as they are)
@@ -2265,7 +2265,7 @@ S::merge(
         ms.pfx_ = true;
         if (pln) for (size_t i = k; i < B.x.cmt_.size(); ++i) pln->append(QString("+ commit #%1").arg(B.x.cmt_[i].num_));
         if (o.dry_) { res.oky_ = true; return res; }
-        { const QString pe = Z::jrnprp(A.f, A.x); if (!pe.isEmpty()) { res.msg_ = pe; return res; } }   //a torn tail cut, as before
+        { const QString pe = Z::jrnprp(A.f, A.x); if (!pe.isEmpty()) { res.msg_ = pe; return res; } }   // a torn tail cut, as before
         if (A.x.fmt_ < 11) { res.msg_ = QString("%1 is format %2: a merge needs format 11 (an archive is no longer changed to it in place); --compact %1 makes it format 11").arg(a).arg(A.x.fmt_); return res; }
         if (!A.f.seek(A.x.end_) || !B.f.seek(be)) { res.msg_ = "cannot seek"; return res; }
         for (qint64 p = be; p < B.x.end_;) {
@@ -2355,7 +2355,7 @@ S::merge(
         if (ea->m_.knd_ == Z::mfil && !ea->m_.siz_) { msr m; m.how = 2; bl.add(T, std::move(j), std::move(m)); } else bl.add(T, std::move(j));
         put(*eb, T, p);
     }
-    //the second copy's replicas. A record b wrote after the common commit names b's trees;
+    // the second copy's replicas. A record b wrote after the common commit names b's trees;
     // rebased onto the common commit, which both copies hold, its agreement comes across: the
     // overlay where it differs from a's tree there, and the texts a merge would need that a lacks.
     // A record a holds of the same replica that is newer stands.
@@ -2473,7 +2473,7 @@ QByteArray infof(const Z& z, const QString& arc) {
     if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return r + QByteArray(16, 0) + le64(0) + le64(0) + QByteArray(32, 0) + QByteArray(16, 0) + le64(0);
     r += S::sid(f, x) + le64(quint64(x.end_)) + le64(x.cmt_.size());
     r += x.cmt_.empty() ? QByteArray(32, 0) : shk(x.cmt_.back().sha_);
-    //the archive's id and generation, which name the client's cache
+    // the archive's id and generation, which name the client's cache
     r += (x.prp_.hid_ ? QByteArray(reinterpret_cast<const char*>(x.prp_.id_.data()), 16) : QByteArray(16, 0)) + le64(x.prp_.gen_);
     return r;
 }
@@ -2550,7 +2550,7 @@ S::serve(
             if (!QFileInfo::exists(arc) || !a.open(QIODevice::ReadWrite)) { fput(out, "Xcannot open the archive for writing"); continue; }
             if (!Z::jrnlck(a)) { fput(out, "Xanother writer holds the archive; try again"); continue; }
             if (!z.idxopn(a, x).oky_) { fput(out, "Xcannot index the archive"); continue; }
-            { const QString pe = Z::jrnprp(a, x); if (!pe.isEmpty()) { fput(out, "X" + pe.toUtf8()); continue; } }   //refused on damage; a torn tail cut
+            { const QString pe = Z::jrnprp(a, x); if (!pe.isEmpty()) { fput(out, "X" + pe.toUtf8()); continue; } }   // refused on damage; a torn tail cut
             if (x.end_ != exp) { fput(out, "M" + le64(quint64(x.end_))); continue; }
             const qint64 old = a.size();
             QByteArray ohdr;
@@ -2607,7 +2607,7 @@ S::remote(
     QByteArray f;
     if (!io.put("H") || !io.get(f) || (f.size() != 1 + 16 + 8 + 8 + 32 && f.size() != 1 + 16 + 8 + 8 + 32 + 24) || f[0] != 'I') return fail("the far side did not answer as stratazip --serve: " + QString::fromUtf8(p.readAllStandardError()).trimmed());
     QByteArray rsid = f.mid(1, 16);
-    const QByteArray rid = f.size() > 65 ? f.mid(65, 16) : QByteArray();   //the far archive's id and generation
+    const QByteArray rid = f.size() > 65 ? f.mid(65, 16) : QByteArray();   // the far archive's id and generation
     const quint64 rgen = f.size() > 65 ? rd64(f.constData() + 81) : 0;
     quint64 sncm = rd64(f.constData() + 25);
     QByteArray slast = f.mid(33, 32);

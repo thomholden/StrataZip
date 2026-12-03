@@ -49,7 +49,7 @@ struct att {
     std::uint32_t                                           nln         = 1;
     std::int64_t                                            atm         = 0;
     std::int64_t                                            ctm         = 0;
-    std::uint8_t                                            spc         = 0;        //a file that is 1 a FIFO, 2 a socket, 3 a character device, 4 a block device
+    std::uint8_t                                            spc         = 0;        // a file that is 1 a FIFO, 2 a socket, 3 a character device, 4 a block device
     std::uint64_t                                           rdv         = 0;        //     a device's number
 };
 
@@ -58,7 +58,7 @@ struct den {
     std::string                                             nam;
     std::uint64_t                                           ino         = 0;
     std::uint8_t                                            knd         = 0;
-    std::uint8_t                                            spc         = 0;        //as att's
+    std::uint8_t                                            spc         = 0;        // as att's
 };
 
 // What a SETATTR asks to change.
@@ -69,7 +69,7 @@ struct sat {
     std::uint32_t                                           mod         = 0;
     std::uint64_t                                           siz         = 0;
     std::int64_t                                            mtm         = 0;        // ns; with hmtm
-    bool                                                    huid        = false;    //chown
+    bool                                                    huid        = false;    // chown
     bool                                                    hgid        = false;
     bool                                                    hatm        = false;
     std::uint32_t                                           uid         = 0;
@@ -95,7 +95,7 @@ public:
 
     virtual bool                                            wrt() const { return false; }
     virtual int                                             create(std::uint64_t, const std::string&, std::uint32_t, int, att&, std::uint64_t&) { return 30; }  // EROFS
-    //spc and rdv: a special file's (0: a plain file).
+    // spc and rdv: a special file's (0: a plain file).
     virtual int                                             mknod(std::uint64_t, const std::string&, std::uint32_t, att&, std::uint8_t = 0, std::uint64_t = 0) { return 30; }
     virtual int                                             write(std::uint64_t, std::uint64_t, const std::uint8_t*, std::uint32_t) { return 30; }
     virtual int                                             setattr(std::uint64_t, const sat&, att&) { return 30; }
@@ -105,9 +105,9 @@ public:
     // flags: renameat2's (RENAME_NOREPLACE; RENAME_EXCHANGE is answered EINVAL by the loop).
     virtual int                                             rename(std::uint64_t, const std::string&, std::uint64_t, const std::string&, unsigned) { return 30; }
     virtual int                                             symlink(std::uint64_t, const std::string&, const std::string&, att&) { return 30; }
-    //a hard link: the node ino under a second name (par, nam).
+    // a hard link: the node ino under a second name (par, nam).
     virtual int                                             link(std::uint64_t, std::uint64_t, const std::string&, att&) { return 30; }
-    //who sends the request about to be served (its uid and gid), so what it makes is theirs.
+    // who sends the request about to be served (its uid and gid), so what it makes is theirs.
     virtual void                                            who(std::uint32_t, std::uint32_t) {}
     // An application's fsync: returns only when what was written is safe.
     virtual int                                             fsync(std::uint64_t) { return 0; }
@@ -129,7 +129,7 @@ public:
 // A /dev/fuse descriptor mounted at mp: as root by mount(2), otherwise through fusermount3,
 // which hands the descriptor back over a socket (SCM_RIGHTS), as libfuse does. -1 on failure,
 // with the reason in err.
-//aot, allow_other: users other than the mounter may enter, the kernel checking each one's
+// aot, allow_other: users other than the mounter may enter, the kernel checking each one's
 // permissions against the owners and modes served (default_permissions), as on ext4. Through
 // fusermount3 it needs user_allow_other in /etc/fuse.conf.
 int                                                         opn(const std::string& mp, bool rw, std::string& err, bool aot = false);

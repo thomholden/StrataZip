@@ -14,7 +14,7 @@
 // Plain C++, no Qt and nothing else of the cryptography library's, as v03's SHA-256 is: other components take
 // this file alone (StrataZip's seal does), with the one Keccak sponge (FIPS 202) it needs,
 // keccak.{h,cpp}: v02's, carried forward word for word but for its types (
-//until then this file carried a copy of its own).
+// until then this file carried a copy of its own).
 //
 // Constant time where secrets are: arithmetic mod q by multiplications only (no division by a
 // variable), the norm checks and the decomposition by masks, never a branch or an address

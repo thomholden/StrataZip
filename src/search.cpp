@@ -1072,7 +1072,7 @@ S::qry(
             pstfor(l.tp[pk], ti, [&](quint32 d, quint32 c) { if (v.on[si][d]) ps.push_back({{int(si), int(d)}, c}); });
         }
         const double df = double(ps.size());
-        st.dft_[t] = quint64(ps.size());                       //for the passages' BM25
+        st.dft_[t] = quint64(ps.size());                       // for the passages' BM25
         for (const auto& [sd, c] : ps) acc[sd] += bm2(double(c), df, n, double(L.s[size_t(sd.first)].doc[size_t(sd.second)].len_), avg);
     }
     st.mtc_ = acc.size();

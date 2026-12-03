@@ -698,7 +698,7 @@ S::slftst(
         else {
             fu.close();
             QDir().mkpath(md);
-            QFile::setPermissions(t, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther);   //fusermount3 under AppArmor (loops)
+            QFile::setPermissions(t, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther);   // fusermount3 under AppArmor (loops)
             QString w = arcmk(z, t + "/a", ad, true);
             QProcess m;
             m.start(bin, {"--mount", "--rw", ad, md, "--commit-interval", "1"});

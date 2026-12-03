@@ -12,7 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
-//the BMI2, SHA-NI and AVX paths on x86 only (and not with STRATAZIP_NOSIMD, which checks the plain
+// the BMI2, SHA-NI and AVX paths on x86 only (and not with STRATAZIP_NOSIMD, which checks the plain
 // one there); elsewhere the plain rounds, the same digests.
 #if (defined(__x86_64__) || defined(__i386__)) && !defined(STRATAZIP_NOSIMD)
 #define STRATAZIP_SHA_X86 1

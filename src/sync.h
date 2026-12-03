@@ -98,8 +98,8 @@ public:
         std::shared_ptr<sel::rng>                                  rng_;                  // the keys given (-p, --key)
         std::shared_ptr<sel::kys>                                  sgk_;                  // --sign-with: every commit signed
         bool                                                       vrb_        = false;   // a line a path as it is done
-        QString                                                    rpn_;                  //--replica <name>: the replica named by it, not by machine and path
-        bool                                                       cfd_        = false;   //--confirm-deletions: a sync may delete more than half of the tree's files
+        QString                                                    rpn_;                  // --replica <name>: the replica named by it, not by machine and path
+        bool                                                       cfd_        = false;   // --confirm-deletions: a sync may delete more than half of the tree's files
     };
 
     // ---- What a pass did ----
@@ -121,10 +121,10 @@ public:
         int                                                        cfl_        = 0;       // conflicts kept (both versions)
         int                                                        skp_        = 0;       // changed during the pass: left for the next
         int                                                        lkd_        = 0;       // paths of locks not open: left alone
-        int                                                        grw_        = 0;       //of pat_, files that only grew (their new bytes one run, nothing decoded)
-        bool                                                       idc_        = false;   //the folder's identity changed (deleted and made again?): met as new
-        bool                                                       ost_        = false;   //an old .stratazip folder found (reported once a replica)
-        bool                                                       rpw_        = false;   //the replica's record written
+        int                                                        grw_        = 0;       // of pat_, files that only grew (their new bytes one run, nothing decoded)
+        bool                                                       idc_        = false;   // the folder's identity changed (deleted and made again?): met as new
+        bool                                                       ost_        = false;   // an old .stratazip folder found (reported once a replica)
+        bool                                                       rpw_        = false;   // the replica's record written
         int                                                        rpo_        = 0;       //   paths in its overlay (where it knowingly differs from the tree)
         // the cost
         int                                                        qck_        = 0;       // files the quick check spared from reading
@@ -242,7 +242,7 @@ public:
     );
     // Lines for --info: each replica's record (where it agreed, when, how far it differs), and what
     // the attic holds sealed under locks not open (that it exists, nothing of what it says).
-    //with js, the same as JSON ("replicas", each with its fields; "bases"; "sealed_unread").
+    // with js, the same as JSON ("replicas", each with its fields; "bases"; "sealed_unread").
     static QStringList                              repinf(
          const Z&                                                   z
         ,const QString&                                             arc

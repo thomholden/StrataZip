@@ -155,7 +155,7 @@ run(const chkf& chk) {
         const out a = run({"--analyze", d});
         const QByteArray o = a.o;
         auto cut = [&](const char* f, const char* k) {
-            for (const QByteArray& l : o.split('\n')) if (l.contains(QByteArray(f) + "  (")) return l.contains(QByteArray("cut as ") + k);   //the path's own line (others may name it as a neighbour)
+            for (const QByteArray& l : o.split('\n')) if (l.contains(QByteArray(f) + "  (")) return l.contains(QByteArray("cut as ") + k);   // the path's own line (others may name it as a neighbour)
             return false;
         };
         const bool ok = a.rc == 0 && cut("a_text.txt", "text") && cut("b_pic.raw", "picture") && cut("c_table.csv", "table") && cut("d_noise.bin", "compressed")
@@ -219,7 +219,7 @@ run(const chkf& chk) {
         ok = ok && r.rc == 0;
         ok = ok && run({"-q", "-l", "4", "-c", d2, t + "/c2.stz"}).rc == 0;
         const QByteArray i1 = run({"--info", t + "/c.stz"}).o, i2 = run({"--info", t + "/c2.stz"}).o;
-        auto blk = [](const QByteArray& i) { QByteArray o; for (const QByteArray& l : i.split('\n')) if (l.contains("record(s)") && !l.contains("properties") && !l.contains("segment header") && !l.contains("recovery")) o += l.trimmed() + "\n"; return o; };   //a list's recovery record follows its list
+        auto blk = [](const QByteArray& i) { QByteArray o; for (const QByteArray& l : i.split('\n')) if (l.contains("record(s)") && !l.contains("properties") && !l.contains("segment header") && !l.contains("recovery")) o += l.trimmed() + "\n"; return o; };   // a list's recovery record follows its list
         // The data records the same; the file list and the properties set aside, as checks
         // do (a member the sync wrote carries its owners as the journal has them; compaction keeps
         // the id and the time, one generation on).
@@ -261,7 +261,7 @@ run(const chkf& chk) {
     }
 
     // Three similar tables at level 9: kept out of groups, so each reaches the table coder
-    //the tree within 0.5% of its files.
+    // the tree within 0.5% of its files.
     if (stratazip::tst::full()) {
         const QString d3 = t + "/tbl3";
         QDir().mkpath(d3);

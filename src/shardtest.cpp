@@ -133,7 +133,7 @@ void run(const chkf& chk) {
         chk(ok && got.size() == 12, QString("-d through the catalog with a folder gives that folder alone (%1 files)").arg(got.size()));
     }
     {
-        //--get routes: a file from the shard that holds it; a folder in one shard likewise; one
+        // --get routes: a file from the shard that holds it; a folder in one shard likewise; one
         // across shards (the whole tree) is sent to -d, which writes it from each
         QTemporaryDir od;
         int got = 0, same = 0;
@@ -149,7 +149,7 @@ void run(const chkf& chk) {
             QString("--get through the catalog: %1 of %2 files byte for byte from their shards; the whole tree sent to -d; a path not routed refused").arg(same).arg(got));
     }
     {
-        //--search through a catalog made with --index: each shard's index, merged; the same
+        // --search through a catalog made with --index: each shard's index, merged; the same
         // files as one archive of the tree finds; --similar not yet (refused)
         const QString s2 = T + "/t2", c2 = T + "/c2.stz", o2 = T + "/one2.stz";
         for (int d = 0; d < 4; ++d) for (int f = 0; f < 6; ++f)
@@ -164,7 +164,7 @@ void run(const chkf& chk) {
         const QStringList rc = rank5(mc.o), ro = rank5(mo.o);
         chk(mk.rc == 0 && sc.rc == 0 && !pc.empty() && pc == po && mc.rc == 0 && rc.size() == 5 && rc == ro,
             QString("--search through a catalog made with --index: %1 file(s), the same as one archive of the tree finds (%2); --similar: the same five files in the same order").arg(pc.size()).arg(po.size()));
-        //--diff with a catalog side: none against its folder or one archive of it; a file
+        // --diff with a catalog side: none against its folder or one archive of it; a file
         // changed in the folder is one change (--hash); --at on a catalog refused
         const out d1 = run({"--diff", c2, s2}), d2 = run({"--diff", c2, o2});
         wrall(s2 + "/e1/g2.txt", "changed after the catalog was made\n");

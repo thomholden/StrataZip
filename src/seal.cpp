@@ -50,7 +50,7 @@ const quint32   kdtmax      = 16;                       // the most Argon2id pas
 const quint32   kdmmax      = quint32(4) << 20;         // the most memory, KiB (4 GiB)
 const quint32   lnsmax      = 16;
 const char      pubpfx[]    = "hcy2pub:";
-const char      pub4pfx[]   = "hcy4pub:";                //the cryptography library's, with the ML-DSA-65 half
+const char      pub4pfx[]   = "hcy4pub:";                // the cryptography library's, with the ML-DSA-65 half
 const char      pprpfx[]    = "hcy2sec-";
 const char      b32[]       = "abcdefghijkmnpqrstuvwxyz23456789";
 // the cryptography library's labels: the same seed makes the same keys in both.
@@ -59,16 +59,16 @@ const char      lblx[]      = "hhhssscordatcry v2 x25519";
 const char      lbled[]     = "hhhssscordatcry v2 ed25519";
 const char      lblml[]     = "hhhssscordatcry v2 ml-kem-768";
 const char      lblppr[]    = "hhhssscordatcry v2 paper";
-const char      lbldsa[]    = "hhhssscordatcry v4 ml-dsa-65";       //the cryptography library's, so the same seed makes the same ML-DSA-65 key in both
+const char      lbldsa[]    = "hhhssscordatcry v4 ml-dsa-65";       // the cryptography library's, so the same seed makes the same ML-DSA-65 key in both
 // The seal's own.
 const char      lblcmt[]    = "hhhssscordatzipv11 lock commitment";
 const char      lblrky[]    = "hhhssscordatzipv11 lock records";
-const char      lblsel[]    = "HSE2";                               //the sealed record's version 2 (version 1's was "HSEL")
-const char      lblhky[]    = "hhhssscordatzipv11 lock record headers";     //the small header's key
+const char      lblsel[]    = "HSE2";                               // the sealed record's version 2 (version 1's was "HSEL")
+const char      lblhky[]    = "hhhssscordatzipv11 lock record headers";     // the small header's key
 const char      lblsig[]    = "hhhssscordatzipv11 signature";
 const char      lblrvk[]    = "hhhssscordatzipv11 way removed";   // stage 2
 const char      lblvia[]    = "hhhssscordatzipv11 way by a lock";
-const char      ctxsgr[]    = "hhhssscordatzipv11";                 //ML-DSA-65's context string for signature records
+const char      ctxsgr[]    = "hhhssscordatzipv11";                 // ML-DSA-65's context string for signature records
 
 void le16put(std::vector<quint8>& o, quint32 v) { o.push_back(quint8(v)); o.push_back(quint8(v >> 8)); }
 void le32put(std::vector<quint8>& o, quint32 v) { for (int i = 0; i < 4; ++i) o.push_back(quint8(v >> (8 * i))); }
@@ -226,7 +226,7 @@ stratazip::sel::kysfrm(const quint8* msd, kys& out) {
     e255pub(pk.data() + 32, es);
     mlkkey(pk.data() + 64, dk, dz.dat(), dz.dat() + 32);
     out.pub_ = QByteArray(reinterpret_cast<const char*>(pk.data()), qsizetype(publen));
-    //the ML-DSA-65 key pair, from the seed by the cryptography library's label (FIPS 204's 32-byte xi).
+    // the ML-DSA-65 key pair, from the seed by the cryptography library's label (FIPS 204's 32-byte xi).
     sbf xi(32);
     out.dsk_ = sbf(stratazip::crydsa::sklen);
     if (!xi.dat() || !out.dsk_.dat()) return QStringLiteral("cannot allocate secure memory");
@@ -446,7 +446,7 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
     if (stratazip::tst::set("STRATAZIP_HIDLCK")) flg |= krfhid;
     if (nw < 1 || nw > size_t(waymax)) return QStringLiteral("a lock has 1 to 1024 ways in");
     if (nam.size() > 64) return QStringLiteral("a lock's name is at most 64 bytes");
-    //'s test hooks, as STRATAZIP_HIDLCK: STRATAZIP_KRCV1 writes version 1 (no suite or KEM byte), as before 19
+    // 's test hooks, as STRATAZIP_HIDLCK: STRATAZIP_KRCV1 writes version 1 (no suite or KEM byte), as before 19
     // November; STRATAZIP_KRCSTE=<n> names suite n, as a later version would (and lets the writer read it back). Unset, version 2 with suite 1, KEM 1.
     const bool v1 = stratazip::tst::set("STRATAZIP_KRCV1");
     const int ste = stratazip::tst::set("STRATAZIP_KRCSTE") ? stratazip::tst::ival("STRATAZIP_KRCSTE") : krsx20;
@@ -455,7 +455,7 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
     put(pre, arc.data(), 16); put(pre, lck.data(), 16);
     pre.push_back(flg);
     if (!v1) {
-        pre.push_back(quint8(ste));                              //the suite and the KEM, named
+        pre.push_back(quint8(ste));                              // the suite and the KEM, named
         pre.push_back(krkxw7);
     }
     pre.push_back(quint8(nam.size()));
@@ -488,7 +488,7 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
     if (!eph.dat()) return QStringLiteral("cannot allocate secure memory");
     quint8* esk = eph.dat(); quint8* ssx = esk + 32; quint8* mm = ssx + 32; quint8* ssm = mm + 32; quint8* kek = ssm + 32;
     for (const QByteArray& pp : pubs) {
-        const QByteArray p = size_t(pp.size()) == hyblen ? pp.left(qsizetype(publen)) : pp;     //an hcy4pub key encrypts as its v02 half
+        const QByteArray p = size_t(pp.size()) == hyblen ? pp.left(qsizetype(publen)) : pp;     // an hcy4pub key encrypts as its v02 half
         if (size_t(p.size()) != publen) return QStringLiteral("a recipient's public key is malformed");
         const quint8* rx = u8(p); const quint8* rek = rx + 64;
         std::vector<quint8> w;
@@ -520,10 +520,10 @@ stratazip::sel::krcget(const quint8* p, size_t n, krc& out) {
     out.ver_ = p[4];
     std::memcpy(out.arc_.data(), p + 5, 16);
     std::memcpy(out.lck_.data(), p + 21, 16);
-    if (p[37] & ~(krfhid | krfpad)) return QStringLiteral("a key record with unknown flags");     //bits 0 and 1 are known
+    if (p[37] & ~(krfhid | krfpad)) return QStringLiteral("a key record with unknown flags");     // bits 0 and 1 are known
     out.flg_ = p[37];
     size_t h = 38;
-    if (out.ver_ >= 2) {                                         //the suite and the KEM, refused by name if unknown
+    if (out.ver_ >= 2) {                                         // the suite and the KEM, refused by name if unknown
         if (n < 40 + 32 + 2) return QStringLiteral("a key record cut short");
         out.ste_ = p[38]; out.kem_ = p[39]; h = 40;
         if (out.ste_ != krsx20 && !stratazip::tst::set("STRATAZIP_KRCSTE")) return QStringLiteral("a lock sealed with a cipher from a newer StrataZip (suite %1, unknown here): update StrataZip to open it").arg(out.ste_);
@@ -891,7 +891,7 @@ stratazip::sel::sgrmak(const kys& ks, quint64 cov, const h256& sha, std::vector<
     quint8 ph[64], s[64];
     sghsh(cov, sha, ph);
     e255sig(s, ph, 64, ks.sec_.dat() + 32, true);
-    //ML-DSA-65, pure, over the message itself.
+    // ML-DSA-65, pure, over the message itself.
     const std::vector<quint8> m = sgmsg(cov, sha);
     std::array<quint8, 32> r{};
     if (rn) std::memcpy(r.data(), rn, 32);
@@ -900,7 +900,7 @@ stratazip::sel::sgrmak(const kys& ks, quint64 cov, const h256& sha, std::vector<
     if (!stratazip::crydsa::sgn(ms.data(), ks.dsk_.dat(), m.data(), m.size(), lb(ctxsgr), sizeof ctxsgr - 1, r.data())) return QStringLiteral("ML-DSA-65 could not sign");
     wip(r.data(), r.size());
     out.assign(sgrmag, sgrmag + 4);
-    out.push_back(sgrvr2);                                       //version 2, cov the first copy's place
+    out.push_back(sgrvr2);                                       // version 2, cov the first copy's place
     le64put(out, cov);
     put(out, sha.data(), 32);
     out.push_back(2);                                            // two signatures, by one key

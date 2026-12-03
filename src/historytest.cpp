@@ -29,6 +29,7 @@
 #include "testswitch.h"
 #include "stratazip.h"
 #include "golden.h"
+#include "cm10.h"
 
 #include <QCoreApplication>
 #include <cstring>
@@ -44,9 +45,11 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QThread>
 #include <QtConcurrent>
 
+#include <algorithm>
 #include <atomic>
 #include <functional>
 #include <map>
@@ -359,7 +362,7 @@ quick(const chkf& chk, const QString& t, int step) {
     for (const stratazip::gld::one& g : stratazip::gld::all) {
         const QString f = t + QString("/gold%1.stz").arg(n++);
         wrall(f, QByteArray::fromHex(QByteArray(g.hex)));
-        for (const auto& [nm, by] : stratazip::gld::side(g)) wrall(t + "/" + QString::fromStdString(nm), QByteArray::fromStdString(by));   //its reference, its shards
+        for (const auto& [nm, by] : stratazip::gld::side(g)) wrall(t + "/" + QString::fromStdString(nm), QByteArray::fromStdString(by));   // its reference, its shards
         const out v = run({"-v", f}), q = run({"-v", "--quick", f});
         if (!agree(v.rc, q.rc, q.o.contains("DAMAGED"))) { ++bad; if (why.size() < 4) why << QString("%1 (-v %2, quick %3)").arg(g.nam).arg(v.rc).arg(q.rc); }
     }
@@ -547,7 +550,7 @@ group(const chkf& chk, const QString& t) {
             .arg(s0).arg(s1).arg(s2 == s0 ? "as the default" : "NOT as the default").arg(back ? "yes" : "NO"));
 }
 
-//reference archives: a tree coded at level 7 after a reference of like text is smaller; it
+// reference archives: a tree coded at level 7 after a reference of like text is smaller; it
 // names the reference by its content fingerprint (the same at any level); -v reads it with the reference beside
 // it or given by --ref, and refuses by name without; the tree comes back byte for byte.
 void
@@ -587,6 +590,27 @@ refs(const chkf& chk, const QString& t) {
 
 } // namespace
 
+// cm10's decoder reads exactly the bytes its encoder wrote, so a body asked for more than it
+// holds stops where its bytes run out: the bytes before come back right, and a claimed 16 MiB from a
+// 64 KiB body costs about what the 64 KiB cost (before, 256 times as much: minutes at level 10). Timed
+// against the honest read on the same machine, so the check holds under a sanitizer too.
+void
+overrun(const chkf& chk) {
+    std::vector<quint8> src(size_t(1) << 16);
+    std::mt19937 g(78);
+    for (auto& b : src) b = quint8("abcdefgh  \n"[g() % 11]);
+    const std::vector<quint8> c = stratazip::cm10::cmenc(src.data(), src.size(), 10, 22);
+    std::vector<quint8> o, o2;
+    QElapsedTimer t;
+    t.start();
+    const bool rt = stratazip::cm10::cmdec(c.data(), c.size(), src.size(), 10, o) && o == src;
+    const qint64 m1 = std::max<qint64>(1, t.restart());
+    stratazip::cm10::cmdec(c.data(), c.size(), size_t(16) << 20, 10, o2);
+    const qint64 m2 = t.elapsed();
+    const bool pre = o2.size() == (size_t(16) << 20) && std::equal(src.begin(), src.end(), o2.begin());
+    chk(rt && pre && m2 < 20 * m1 + 2000, QString("cm10, level 10: a 64 KiB body read back exactly (%1 ms); claimed as 16 MiB, its 64 KiB come back right and the decoder stops where its bytes run out (%2 ms, not 256 times as long)").arg(m1).arg(m2));
+}
+
 void
 run(const chkf& chk, int ncm, int step) {
     QTemporaryDir td;
@@ -599,6 +623,7 @@ run(const chkf& chk, int ncm, int step) {
     group(chk, t);
     refs(chk, t);
     quick(chk, t, step);
+    overrun(chk);
 }
 
 } // namespace p20

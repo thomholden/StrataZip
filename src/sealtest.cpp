@@ -347,7 +347,7 @@ stratazip::sel::slftst(QStringList& log) {
         const bool mk = o && selput(*o, arc, sid, 3, modsrc, 4321, 18, 0xdeadbeef, u8(pay), size_t(pay.size()), s) && s.size() == size_t(pay.size()) + selovr;
         shd h;
         std::vector<quint8> back;
-        //the small header alone, from only its first selpfx + selshd + 16 bytes.
+        // the small header alone, from only its first selpfx + selshd + 16 bytes.
         const bool pk = mk && selhed(*o, arc, sid, 3, modsrc, s.data(), s.size(), h) && h.imod_ == 18 && h.icrc_ == 0xdeadbeef && h.b0_ == 7 && h.raw_ == 4321 && h.len_ == 1000 && h.flg_ == 0;
         const bool op = mk && selget(*o, arc, sid, 3, modsrc, s.data(), s.size(), h, back) && h.imod_ == 18 && h.icrc_ == 0xdeadbeef && h.raw_ == 4321 && qb(back.data(), back.size()) == pay;
         lid a2 = arc, s2 = sid; a2[0] ^= 1; s2[5] ^= 1;
@@ -407,7 +407,7 @@ namespace {
 const char gold9ks[] = "6068587049d94e1e08ef6d4498b69fda98cebe9f795330b42c6cad555539e0f3";
 // Its signature record of covers 123456 and the SHA-256 i * 7, ML-DSA-65 deterministic: the record's SHA3-256
 // (its ML-DSA-65 signature byte for byte dilithium-py's).
-const char gold9dt[] = "1f8eed92f1fb71e0562e32354453fcc070176ac531068dbcb839859b116f63d4";   //version 2 (the first copy's place)
+const char gold9dt[] = "1f8eed92f1fb71e0562e32354453fcc070176ac531068dbcb839859b116f63d4";   // version 2 (the first copy's place)
 // The same, hedged, made in a second machine: the record itself (14 November: version 2).
 const char gold9hd[] =
     "485349470240e201000000000000070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d90201f8"

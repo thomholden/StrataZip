@@ -10,7 +10,7 @@
 // to 10: a core of its own, so other components can take it without the archive around it.
 // It is cm9 (mode 9, cm9.h, kept exactly as it is to read v09 and v10
 // archives) carried forward with what the lab measured for v11 (V4 to
-//(e)):
+// (e)):
 //
 //   X55  16-bit final probabilities: a map per bit position and 12-bit probability after the
 //        APMs, its counts starting from 1,024 imagined bits that agree with its input, gives
@@ -54,7 +54,7 @@
 #include <functional>
 #include "cm9.h"
 #include "x86model.h"
-#include "testswitch.h"                     //the test switches
+#include "testswitch.h"                     // the test switches
 #include <cstdint>
 #include <cstdlib>
 
@@ -98,7 +98,7 @@ struct mxr {
         }
     }
     void add(int a) { x[size_t(nx++)] = qint16(a); }
-    int  dot(const qint16* wp) const { return stratazip::smd::dot(x.data(), wp, nx); }   //SSE2, or plain C to the same bits
+    int  dot(const qint16* wp) const { return stratazip::smd::dot(x.data(), wp, nx); }   // SSE2, or plain C to the same bits
     void trn(qint16* wp, int err) { stratazip::smd::trn(x.data(), wp, nx, err); }
     void mix(const int* sel) {
         for (int j = 0; j < k; ++j) {
@@ -1057,7 +1057,7 @@ rawdec(prd& pr, const std::array<quint8, 256>& ut, const quint8* p, const quint8
     adec ad(p, e);
     for (size_t j = at; j < at + n; ++j) {
         if (stop && j > at && ((j - at) & 0xFFFF) == 0 && (*stop)(j)) return j;
-        //the decoder reads exactly the bytes the encoder wrote (four read first, four flushed last),
+        // the decoder reads exactly the bytes the encoder wrote (four read first, four flushed last),
         // so asking for more than the buffer holds means the body is corrupt, or its length is: the rest is
         // left zero, which the block's CRC refuses, without decoding a claimed 16 MiB from a few bytes.
         if (ad.ovr > 8) { std::fill(t.begin() + std::ptrdiff_t(j), t.begin() + std::ptrdiff_t(at + n), quint8(0)); return at + n; }

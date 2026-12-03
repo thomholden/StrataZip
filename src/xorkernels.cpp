@@ -13,7 +13,7 @@
 
 #include <array>
 #include <cstring>
-//the SIMD paths on x86 only (and not with STRATAZIP_NOSIMD, which checks the plain ones there);
+// the SIMD paths on x86 only (and not with STRATAZIP_NOSIMD, which checks the plain ones there);
 // elsewhere the plain loops, which give the same bytes.
 #if (defined(__x86_64__) || defined(__i386__)) && !defined(STRATAZIP_NOSIMD)
 #define STRATAZIP_XOR_X86 1

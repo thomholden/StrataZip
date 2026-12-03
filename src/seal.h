@@ -160,18 +160,18 @@ struct                                              kys {
     QByteArray                                                 pub_;       // 32 X25519 || 32 Ed25519 || 1184 ML-KEM ek
     sbf                                                        sec_;       // 32 X25519 || 32 Ed25519 seed || 2400 ML-KEM dk
     sbf                                                        msd_;       // 32, the master seed
-    QByteArray                                                 dpk_;       //the ML-DSA-65 public key (1952)
-    sbf                                                        dsk_;       //its secret key (4032)
+    QByteArray                                                 dpk_;       // the ML-DSA-65 public key (1952)
+    sbf                                                        dsk_;       // its secret key (4032)
 };
 // Argon2id's cost: 1 interactive (64 MiB, 2 passes), 2 moderate (256 MiB, 3), 3 sensitive
 // (1 GiB, 4). The tests use 0: 1 MiB, 1 pass, never written by the command line.
 const int                                           kdfint      = 1, kdfmod = 2, kdfsen = 3, kdftst = 0;
 const size_t                                        publen      = 1248;
-const size_t                                        dpklen      = 1952;                //ML-DSA-65's public key
+const size_t                                        dpklen      = 1952;                // ML-DSA-65's public key
 const size_t                                        hyblen      = publen + dpklen;     // an hcy4pub key's bytes, 3200
 
 QByteArray                                          kidof(const QByteArray& pub);                  // 8 bytes of BLAKE2b of the public key (of its first 1248)
-QByteArray                                          pubof(const kys& ks);                          //the hcy4pub key's bytes, pub_ || dpk_
+QByteArray                                          pubof(const kys& ks);                          // the hcy4pub key's bytes, pub_ || dpk_
 QString                                             kysgen(kys& out);                              // empty on success, else why not
 QString                                             kysfrm(const quint8* msd, kys& out);
 QString                                             pubtxt(const QByteArray& pub);                 // "hcy2pub:" for 1248 bytes, "hcy4pub:" for 3200
@@ -193,7 +193,7 @@ struct                                              opn;                        
 struct                                              krc {                                  // as read: needs no key
     lid                                                        arc_{};
     lid                                                        lck_{};
-    quint8                                                     flg_        = 0;       //krfhid, krfpad
+    quint8                                                     flg_        = 0;       // krfhid, krfpad
     quint8                                                     ver_        = 2;       // 1 or 2
     quint8                                                     ste_        = 1;       // the AEAD: 1 XChaCha20-Poly1305
     quint8                                                     kem_        = 1;       // a public-key way's KEM: 1 X25519 with ML-KEM-768
@@ -210,10 +210,10 @@ struct                                              krc {                       
     };
     std::vector<way>                                           way_;
 };
-//the key record's flags.
+// the key record's flags.
 const quint8                                        krfhid      = 1;                   // the lock's name hidden: reserved, set by nothing yet
 const quint8                                        krfpad      = 2;                   // the lock padded: its records' lengths are Padme's
-//the suites and KEMs this version knows.
+// the suites and KEMs this version knows.
 const quint8                                        krsx20      = 1;                   // suite 1: XChaCha20-Poly1305
 const quint8                                        krkxw7      = 1;                   // KEM 1: X25519 with ML-KEM-768
 // A way's id: a password's salt, a public key's key id padded to 16, a removal's target.
@@ -252,8 +252,8 @@ struct                                              opn {                       
     h256                                                       cmt_{};
     sbf                                                        key_;                  // the lock key
     sbf                                                        rky_;                  // its record key (a sealed record's payload)
-    sbf                                                        hky_;                  //its header key (a sealed record's small header)
-    bool                                                       pad_        = false;   //its records are padded (the key record's krfpad)
+    sbf                                                        hky_;                  // its header key (a sealed record's small header)
+    bool                                                       pad_        = false;   // its records are padded (the key record's krfpad)
 };
 struct                                              rng {
     // What to try on every key record met: a password, key sets; only the named locks, if

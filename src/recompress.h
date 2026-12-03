@@ -19,7 +19,7 @@
 // never meets the system's), used for nothing else, and the encoder checks its own output
 // with that same copy before choosing. Each stream's CRC-32 is kept and checked as well.
 //
-//"unwrap what we can see into; store what we can't". Deflate is the
+// "unwrap what we can see into; store what we can't". Deflate is the
 // kind we can see into.
 //
 // TLAs:  dfl  deflate recompression;   ent  one stream found and remade;   rdf  re-deflate

@@ -131,7 +131,7 @@ cc8b(const quint32 s[16], quint32 ctr, const quint8* in, quint8* out) {
 #undef STZRV
 
 void cc8g(const quint32 s[16], quint32 ctr, const quint8* in, quint8* out) { cc8b(s, ctr, in, out); }
-#if (defined(__x86_64__) || defined(__i386__)) && !defined(STRATAZIP_NOSIMD)   //the AVX2 build on x86 only
+#if (defined(__x86_64__) || defined(__i386__)) && !defined(STRATAZIP_NOSIMD)   // the AVX2 build on x86 only
 __attribute__((target("avx2"))) void cc8a(const quint32 s[16], quint32 ctr, const quint8* in, quint8* out) { cc8b(s, ctr, in, out); }
 
 void

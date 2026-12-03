@@ -44,7 +44,7 @@ inline bool has(const char* n, QByteArray* v) {
     return true;
 }
 inline bool& ses() { static bool v = false; return v; }   // in a self-test session
-inline int& tier() { static int t = 3; return t; }       //the self-test's tier: 1 quick, 2 medium, 3 the whole
+inline int& tier() { static int t = 3; return t; }       // the self-test's tier: 1 quick, 2 medium, 3 the whole
 inline int tsp() { return tier() >= 3 ? 1 : 10; }         //   the medium tier's damage loops: every 10th place of the whole's
 inline bool full() { return tier() >= 3; }               //   a check of the whole tier alone (the slowest coders)
 inline void skip(const char* what) { std::printf("skip  %s (in --test=full)\n", what); std::fflush(stdout); }

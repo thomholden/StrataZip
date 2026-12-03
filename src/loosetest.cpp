@@ -459,7 +459,7 @@ run(const chkf& chk) {
         s2 = state(a2, &t2);
         Z::idx x;
         { QFile f(ai); fl = fl && f.open(QIODevice::ReadOnly) && z.idxopn(f, x).oky_; }
-        fl = fl && !x.cmt_.empty() && flip(a3, x.cmt_.front().at_ - qint64(x.cmt_.front().len_) + 40);   //the first entry's own bytes (the base's digest follows the base)
+        fl = fl && !x.cmt_.empty() && flip(a3, x.cmt_.front().at_ - qint64(x.cmt_.front().len_) + 40);   // the first entry's own bytes (the base's digest follows the base)
         s3 = state(a3, &t3);
         const bool ok2 = fl && s1 == "torn_tail" && t1.contains("a torn tail of 77 bytes") && s2 == "needs_repair" && t2.contains("state: NEEDS REPAIR, nothing lost: 1 commit(s) read from their second copy")
                       && s3 == "damaged" && t3.contains("state: DAMAGED:");

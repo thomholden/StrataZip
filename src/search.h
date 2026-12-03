@@ -143,7 +143,7 @@ public:
         quint64                                                    mis_        = 0;       // live files the index has no document for (a refresh would add them)
         bool                                                       idx_        = false;   // the archive has an index
         double                                                     sec_        = 0;
-        std::map<std::string, quint64>                             dft_;                  //each query term's live text documents (its df)
+        std::map<std::string, quint64>                             dft_;                  // each query term's live text documents (its df)
     };
 
     // ---- The text, the words ----
@@ -264,8 +264,8 @@ public:
         ,int                                                        top
         ,std::vector<hit>&                                          out
         ,qrys*                                                      s           = nullptr
-        ,const std::vector<double>*                                 tgt         = nullptr   //the target's embedding given (another shard's file); pth only left out
-        ,std::vector<double>*                                       tvo         = nullptr   //the target's embedding, out
+        ,const std::vector<double>*                                 tgt         = nullptr   // the target's embedding given (another shard's file); pth only left out
+        ,std::vector<double>*                                       tvo         = nullptr   // the target's embedding, out
     );
     // The same answers from the decoded files, with no index (the checks' reference, and --brute):
     // every live file of the merged view read (its first 16 MiB), the text test, the words.

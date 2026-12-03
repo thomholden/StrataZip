@@ -288,7 +288,7 @@ srv(int fd, fsy& f, bool rw, const volatile std::sig_atomic_t* stp, int tck, std
             const fuse_mknod_in* mi = reinterpret_cast<const fuse_mknod_in*>(arg);
             std::string nm; att a;
             if (!names(arg + sizeof *mi, end, nm)) { reply(fd, unq, EINVAL); break; }
-            //FIFOs, sockets and devices are kept as empty files the list marks (the kernel has
+            // FIFOs, sockets and devices are kept as empty files the list marks (the kernel has
             // checked a device may be made: CAP_MKNOD); the nodev mount keeps devices from opening.
             const std::uint32_t ty = mi->mode & S_IFMT;
             const std::uint8_t sp = ty == S_IFIFO ? 1 : ty == S_IFSOCK ? 2 : ty == S_IFCHR ? 3 : ty == S_IFBLK ? 4 : 0;
@@ -357,7 +357,7 @@ srv(int fd, fsy& f, bool rw, const volatile std::sig_atomic_t* stp, int tck, std
             const int e = f.symlink(id, nm, tg, a);
             if (e) reply(fd, unq, e); else entry(fd, unq, a, w);
             break; }
-        case FUSE_LINK: {                                   //the format keeps hard links
+        case FUSE_LINK: {                                   // the format keeps hard links
             if (!w) { reply(fd, unq, EROFS); break; }
             if (!has(sizeof(fuse_link_in))) { reply(fd, unq, EINVAL); break; }
             const fuse_link_in* li = reinterpret_cast<const fuse_link_in*>(arg);

@@ -8,7 +8,7 @@
 //
 // format 11: a lossless block compressor for the scope. v11 reads every v06 to
 // v10 archive (HDZ6 to HDZ10) and writes format 11 (magic "HDZB") at every level since
-//format 9 only with --format 9 at levels 1 to 3; format 11 finished carries
+// format 9 only with --format 9 at levels 1 to 3; format 11 finished carries
 // its own properties twice, feature bits, a step-over range of record modes, file lists with an
 // extension area (owners, hard links) and the attic. Before:
 //
@@ -227,7 +227,7 @@
 
 #include "picture.h"
 #include "seal.h"
-#include "testswitch.h"                     //the test switches
+#include "testswitch.h"                     // the test switches
 #include "sha256.h"          // stage 2: a running SHA-256 for signing
 
 namespace stratazip {
@@ -261,7 +261,7 @@ public:
 
     // Repair an archive in place from its recovery records; io must be open for reading
     // and writing, and seekable. fix: the shards rebuilt.
-    //and then the bytes a repair of the data does not reach (change
+    // and then the bytes a repair of the data does not reach (change
     // 5): each recovery record's header made again from its own contents and the entry's shape,
     // its parity made again from the (repaired) data it covers, and each commit record from its
     // copy, so the repaired file is the original byte for byte. fix: the shards rebuilt; mnd:
@@ -272,12 +272,12 @@ public:
         ,int*                                                       fix         = nullptr
         ,int*                                                       mnd         = nullptr
     );
-    //--salvage. What a repair cannot mend: a new archive at out (written beside it and
+    // --salvage. What a repair cannot mend: a new archive at out (written beside it and
     // renamed in), holding every file of the last commit whose bytes can still be read, the
     // entries past damage applied in order where their own records are whole; lst: what was
     // lost, by path (or by entry, where an entry's list of changes cannot be read). The new
     // archive is made as a fresh one is, at this object's level, in the old one's block size.
-    //the base's digest checked (0 none, 1 good, 2 one copy damaged, -1 the base changed).
+    // the base's digest checked (0 none, 1 good, 2 one copy damaged, -1 the base changed).
     static int                                      arcdig(QIODevice& in, QString& why);
     struct                                          slvs {
         quint64                                                    fil_        = 0;       // files kept
@@ -286,8 +286,8 @@ public:
         quint64                                                    cmt_        = 0;       // commits applied (good, and past the damage)
         quint64                                                    skp_        = 0;       // entries that could not be applied at all
         QStringList                                                lst_;                  // what was lost
-        QStringList                                                nts_;                  //what was carried as it was (a lock's sealed segments)
-        QList<quint64>                                             sel_;                  //commits whose unreadable entry held sealed records
+        QStringList                                                nts_;                  // what was carried as it was (a lock's sealed segments)
+        QList<quint64>                                             sel_;                  // commits whose unreadable entry held sealed records
     };
     rsl                                             arcslv(
          const QString&                                             arc
@@ -464,8 +464,8 @@ public:
         int                                                        sgr_        = 0;       // segments copied from the base, still compressed
         int                                                        qck_        = 0;       // files the quick check spared from reading
         int                                                        skp_        = 0;       // entries neither file, directory nor link (pipes, devices): left out
-        int                                                        own_        = 0;       //owners that could not be given back (extraction)
-        int                                                        hln_        = 0;       //hard links made again (extraction)
+        int                                                        own_        = 0;       // owners that could not be given back (extraction)
+        int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
         quint64                                                    hsh_        = 0;       // bytes read to hash
     };
@@ -519,10 +519,10 @@ public:
         quint8                                                     mod_        = 0;
         quint64                                                    so_         = 0;       // offset of its bytes in the segment's block stream
         int                                                        grp_        = -1;      // a block of a group: the index of its group record here
-        bool                                                       sel_        = false;   //sealed; mod_, crc_, raw_ the inner record's (from its
+        bool                                                       sel_        = false;   // sealed; mod_, crc_, raw_ the inner record's (from its
                                                                                           //   small header once its tag has passed; checked again when it is read)
-        quint32                                                    six_        = 0;       //its index in its sealed segment (the header 0)
-        quint32                                                    ocr_        = 0;       //a sealed record's outer CRC (over its sealed bytes), checked at the read
+        quint32                                                    six_        = 0;       // its index in its sealed segment (the header 0)
+        quint32                                                    ocr_        = 0;       // a sealed record's outer CRC (over its sealed bytes), checked at the read
     };
     struct                                          isg {                                   // one segment
         qint64                                                     hat_        = 0;       // archive offset of its header record
@@ -530,11 +530,11 @@ public:
         std::vector<irc>                                           rec_;                  // its records after the header, in order
         quint64                                                    len_        = 0;       // its original data, bytes (files end to end)
         bool                                                       dfl_        = false;   // holds deflate records: read whole, in order
-        int                                                        lck_        = -1;      //a sealed segment's lock (idx::lks_); -1 plain
-        bool                                                       opq_        = false;   //sealed and its lock not open: members unknown, records listed
-        sel::lid                                                   sid_{};                //a sealed segment's id
-        qint64                                                     hln_        = 0;       //its header record's length, header included
-        bool                                                       srh_        = false;   //a search segment (search.h): one record, no members
+        int                                                        lck_        = -1;      // a sealed segment's lock (idx::lks_); -1 plain
+        bool                                                       opq_        = false;   // sealed and its lock not open: members unknown, records listed
+        sel::lid                                                   sid_{};                // a sealed segment's id
+        qint64                                                     hln_        = 0;       // its header record's length, header included
+        bool                                                       srh_        = false;   // a search segment (search.h): one record, no members
         bool                                                       atc_        = false;   // an attic segment: its members are the archive's, not the tree's
     };
     struct                                          ipc {                                   // one piece of a patched file's data (stage 2b)
@@ -548,7 +548,7 @@ public:
         int                                                        sg_         = -1;      // a file's data: its segment
         quint64                                                    off_        = 0;       //   and its offset in that segment's data
         std::vector<ipc>                                           pcs_;                  // a patched file: its pieces in order, covering it whole (sg_ unused)
-        int                                                        alk_        = -1;      //an attic member's lock (idx::lks_), -1 the plain attic's
+        int                                                        alk_        = -1;      // an attic member's lock (idx::lks_), -1 the plain attic's
         bool                                                       pnd_        = false;   // a pending patch's result: m_.sha_ is its pending id, not its content's hash
         bool                                                       hpid_       = false;   //   hashed when opened: m_.sha_ real, pid_ the pending id the journal still names it by
         std::array<quint8, 32>                                     pid_        {};
@@ -557,7 +557,7 @@ public:
     struct                                          idx {
         int                                                        fmt_        = 0;       // archive format
         quint32                                                    blk_        = 0;       // block size, bytes
-        quint32                                                    lim_        = 0;       //the largest a block may be (blkcap: format 11 lets a run of alike files have up to fklike)
+        quint32                                                    lim_        = 0;       // the largest a block may be (blkcap: format 11 lets a run of alike files have up to fklike)
         std::vector<isg>                                           sgs_;
         std::vector<ient>                                          ent_;                  // every member, in archive order (superseded ones too)
         size_t                                                     pnh_        = 0;       // pending files hashed when it was opened
@@ -578,13 +578,13 @@ public:
         qint64                                                     dat_        = 0;
         int                                                        cpb_        = 0;
         bool                                                       cpm_        = false;
-        qint64                                                     lgs_        = 0;       //where the last commit's last group begins (its second copy follows that group's recovery record)
-        qint64                                                     prr_        = 0;       //the last unit's last recovery record: the next entry's first group begins there
-        //locks. Every lock the journal names, open or not; the archive's id (from its key
+        qint64                                                     lgs_        = 0;       // where the last commit's last group begins (its second copy follows that group's recovery record)
+        qint64                                                     prr_        = 0;       // the last unit's last recovery record: the next entry's first group begins there
+        // locks. Every lock the journal names, open or not; the archive's id (from its key
         // records); the plain tree and each open lock's tree apart; signature records.
         struct                                                     ilk {
             sel::lid                                               id_{};
-            quint8                                                 flg_        = 0;       //its key record's flags (sel::krfhid, sel::krfpad)
+            quint8                                                 flg_        = 0;       // its key record's flags (sel::krfhid, sel::krfpad)
             QByteArray                                             nam_;
             sel::h256                                              cmt_{};
             std::vector<std::pair<qint64, qint64>>                 krc_;                  // its key records: offset, length with the header
@@ -606,12 +606,12 @@ public:
         std::map<int, lyr>                                         lyr_;                  // each lock's tree, by its index in lks_
         bool                                                       lyo_        = false;   // byp_ and byc_ are the merged view, pln_ the plain tree
         std::vector<std::pair<qint64, qint64>>                     sgr_;                  // signature records after commits: offset, length with the header
-        int                                                        srh_        = 0;       //search segments seen (plain, and sealed under open locks)
-        prp                                                        prp_;                  //the archive's properties, the journal's amendments applied
+        int                                                        srh_        = 0;       // search segments seen (plain, and sealed under open locks)
+        prp                                                        prp_;                  // the archive's properties, the journal's amendments applied
         lyr                                                        atl_;                  // the attic: its live members by name, its content by SHA-256 (every lock's open attic with the plain)
-        int                                                        atn_        = 0;       //attic segments seen (sealed ones of shut locks too)
-        int                                                        sov_        = 0;       //records of the step-over range passed (0x40 to 0x5F)
-        int                                                        hvm_        = 0;       //file lists read from their recovery records (damaged, mended in memory)
+        int                                                        atn_        = 0;       // attic segments seen (sealed ones of shut locks too)
+        int                                                        sov_        = 0;       // records of the step-over range passed (0x40 to 0x5F)
+        int                                                        hvm_        = 0;       // file lists read from their recovery records (damaged, mended in memory)
         int                                                        lkof(const sel::lid& l) const { for (size_t i = 0; i < lks_.size(); ++i) if (lks_[i].id_ == l) return int(i); return -1; }
         const ient*                                                find(const QByteArray& p) const { const auto i = byp_.find(p); return i == byp_.end() ? nullptr : &ent_[i->second]; }
         bool                                                       live(size_t i) const { const auto j = byp_.find(ent_[i].m_.pth_); return j != byp_.end() && j->second == i; }
@@ -671,7 +671,7 @@ public:
     // newest first: whether a read of all of e is best a prefix read (one cm10 block, the file ending
     // in its first half), so a reader that checks the file's SHA-256 (the drive) reads it so
     bool                                            pfxuse(const idx& x, const ient& e) const;
-    //near-copies of dense files grouped tree-wide: 1 --group-alike, -1 --no-group-alike, 0 the level's default
+    // near-copies of dense files grouped tree-wide: 1 --group-alike, -1 --no-group-alike, 0 the level's default
     void                                            setgrp(int g) { grp_ = g; }
     bool                                            grpon() const;
     // Decide Late: the record of use after a session's reads: the archive's last record decayed by 7/8, the
@@ -690,14 +690,14 @@ public:
     };
     static std::array<quint8, 32>                   treedig(const idx& x);
     QString                                         addref(const QString& path) const;
-    //for a reader, the references an archive names, looked for beside it by name where not given
+    // for a reader, the references an archive names, looked for beside it by name where not given
     // with --ref; the names of those still missing
     QStringList                                     refnxt(const QString& arc) const;
     const std::vector<rfa>&                         refs() const { return rfs_; }
-    //--embed-refs: the reference files an archive's blocks read (by their SHA-256), and their bytes
+    // --embed-refs: the reference files an archive's blocks read (by their SHA-256), and their bytes
     std::vector<std::array<quint8, 32>>             refused(QIODevice& in, const idx& x) const;
     std::shared_ptr<const std::vector<quint8>>      refbytes(const std::array<quint8, 32>& sha, QString& er) const { return refget(sha, er); }
-    void                                            setrus(bool f) { rus_ = f; }   //--resolve-refs: compaction writes an archive that needs no reference
+    void                                            setrus(bool f) { rus_ = f; }   // --resolve-refs: compaction writes an archive that needs no reference
     rsl                                             dirread(
          QIODevice&                                                 in
         ,const idx&                                                 x
@@ -744,7 +744,7 @@ public:
     struct                                          jcmt {                                  // one commit, as the walk finds it
         quint64                                                    num_        = 0;       // its number, 1 up
         qint64                                                     at_         = 0;       // archive offset of the commit record
-        qint64                                                     at2_        = 0;       //its second copy's (after the entry's last recovery record, with them)
+        qint64                                                     at2_        = 0;       // its second copy's (after the entry's last recovery record, with them)
         qint64                                                     prv_        = 0;       // offset of the previous commit (or of the base's end record)
         quint64                                                    len_        = 0;       // bytes of its entry before the record
         quint64                                                    mbn_        = 0;       // members in the tree after it
@@ -798,14 +798,14 @@ public:
     bool                                            jrnlck(
          QFile&                                                     io
     );
-    //a writer's refusal of a damaged journal (x.dmg_), naming what mends it; empty if the
+    // a writer's refusal of a damaged journal (x.dmg_), naming what mends it; empty if the
     // journal may be written. Every writer asks before it changes anything.
     static
     QString                                         jrnbad(
          const idx&                                                 x
         ,const QString&                                             arc         = QString()
     );
-    //before an append at x.end_: a torn tail cut (its bytes in cut), and a last commit whose
+    // before an append at x.end_: a torn tail cut (its bytes in cut), and a last commit whose
     // second copy is missing given it (x.end_ moves past it). Refuses a damaged journal (jrnbad).
     static
     QString                                         jrnprp(
@@ -813,7 +813,7 @@ public:
         ,idx&                                                       x
         ,quint64*                                                   cut         = nullptr
     );
-    //what the walks of this process met that the user must be told, for the exit code (3:
+    // what the walks of this process met that the user must be told, for the exit code (3:
     // done, but the archive needs --repair): the most commits out of reach in one archive, and
     // the commits read from one copy. jstclr starts over (each command, in main).
     static
@@ -823,7 +823,7 @@ public:
     );
     static
     void                                            jstclr();
-    //the journal's recovery records whose parity is damaged (their CRC over the payload): no
+    // the journal's recovery records whose parity is damaged (their CRC over the payload): no
     // commit's SHA-256 covers them (FORMAT: recovery records left out), so only -v sees them; --repair
     // makes them again. x: the archive's index (its commits).
     int                                             jrnrcv(
@@ -841,7 +841,7 @@ public:
         std::shared_ptr<const sel::opn>                            opn_;                  // its lock (null: x's open lock of this id)
         sel::lid                                                   lck_{};
         std::vector<jmbr>                                          ent_;
-        std::vector<std::vector<quint8>>                           srh_;                  //search segments sealed under the lock (their payloads); ent_ may then be empty
+        std::vector<std::vector<quint8>>                           srh_;                  // search segments sealed under the lock (their payloads); ent_ may then be empty
         std::vector<jmbr>                                          atc_;                  // attic members sealed under the lock (src's part -(3 + k))
     };
     struct                                          jent {
@@ -853,10 +853,10 @@ public:
         std::vector<jsel>                                          sel_;
         QIODevice*                                                 cpy_        = nullptr;
         std::vector<std::pair<qint64, qint64>>                     raw_;
-        std::vector<std::vector<quint8>>                           srh_;                  //plain search segments (their payloads)
-        bool                                                       nsx_        = false;   //no search index update after this commit (the update's own, compaction's)
+        std::vector<std::vector<quint8>>                           srh_;                  // plain search segments (their payloads)
+        bool                                                       nsx_        = false;   // no search index update after this commit (the update's own, compaction's)
         std::vector<jmbr>                                          atc_;                  // attic members, plain (src's part -2): in no listing, extraction, mount or search
-        //pek_(part, i, p, n): the first n bytes of member i of part, read apart from src's stream.
+        // pek_(part, i, p, n): the first n bytes of member i of part, read apart from src's stream.
         // Given (sealing from disk or from an archive, compaction writing an open lock afresh), a
         // sealed segment is cut where the kind of file changes, as a base's is, and a
         // plain entry too; not given (the drive), blocks fill as before.
@@ -987,8 +987,8 @@ public:
         bool                                                       hsh_        = false;   // its SHA-256 is the archive's up to it
         bool                                                       oky_        = false;   // and the key's signature over it is good
         bool                                                       all_        = false;   // and it covers every commit
-        quint64                                                    cmn_        = 0;       //the commits it covers (#1 to #cmn_)
-        quint64                                                    aft_        = 0;       //the commits after it, which it does not
+        quint64                                                    cmn_        = 0;       // the commits it covers (#1 to #cmn_)
+        quint64                                                    aft_        = 0;       // the commits after it, which it does not
         QString                                                    why_;
     };
     rsl                                             arcsgv(
@@ -1017,12 +1017,12 @@ public:
         int                                                        sgr_        = 0;       // segments copied still compressed
         int                                                        sgn_        = 0;       // segments coded again
         bool                                                       non_        = false;   // nothing to do: no journal, no torn tail, no level asked
-        int                                                        sgk_        = 0;       //sealed segments copied as they are
+        int                                                        sgk_        = 0;       // sealed segments copied as they are
         int                                                        lkw_        = 0;       // stage 2: open locks written afresh (their live trees only)
         int                                                        lkd_        = 0;       //   locks dropped (no ways in, no paths)
         int                                                        wyd_        = 0;       //   ways removed, dropped from the file
-        int                                                        sxd_        = -1;      //documents in the search index written again (-1: no index)
-        int                                                        atw_        = 0;       //attic members the keeper wrote afresh
+        int                                                        sxd_        = -1;      // documents in the search index written again (-1: no index)
+        int                                                        atw_        = 0;       // attic members the keeper wrote afresh
         int                                                        atd_        = 0;       //   and left out
     };
     // what a compaction writes into the attic afresh. The keeper
@@ -1212,21 +1212,21 @@ public:
     void                                            setexc(const QStringList& g);
     // --no-owners: no member written carries an owner (numbers or names), so the bit is not set.
     void                                            setnown(bool f) { nown_ = f; }
-    //-c --shards: only the members whose path this keeps are archived (a directory is
+    // -c --shards: only the members whose path this keeps are archived (a directory is
     // kept when it is, or when a kept member lies under it); unset, all.
     void                                            setshf(std::function<bool(const QByteArray&)> f) { shf_ = std::move(f); }
-    //whether every journal entry closes its spread recovery group (with -r). A command writes and
+    // whether every journal entry closes its spread recovery group (with -r). A command writes and
     // ends, so each of its entries is covered when written (the default); the drive writes many small
     // entries and closes when quiet, so it turns this off.
     void                                            setspread(bool on) { spr_ = on; }
-    //a diff side that is a shard catalog: 1 and its routed members filled, 0 not a catalog, -1 an error (said)
+    // a diff side that is a shard catalog: 1 and its routed members filled, 0 not a catalog, -1 an error (said)
     using catfn = std::function<int(const QString&, std::map<QByteArray, mbr>&, QString&)>;
     void                                            setcatlod(catfn f) { ctl_ = std::move(f); }
     const catfn&                                    catlod() const { return ctl_; }
-    //the archive written is a shard catalog (the must-read bit frshd): its tree is empty,
+    // the archive written is a shard catalog (the must-read bit frshd): its tree is empty,
     // its attic holds the shards and the route.
     void                                            setcat(bool c) { cat_ = c; }
-    //the tree under root as -c would archive it (sorted by path, --exclude honoured, files
+    // the tree under root as -c would archive it (sorted by path, --exclude honoured, files
     // not read): what --shards plans with.
     QString                                         treescan(const QString& root, std::vector<mbr>& m) const;
     // --read-back: run on a new archive's temporary name before it takes its own; a reason stops
@@ -1289,8 +1289,8 @@ public:
         quint64                                                    siz_        = 0;
         QString                                                    sig_;                  // what its first bytes say it is, empty for nothing known
         bool                                                       sgc_        = false;   //   a compressed format
-        quint8                                                     fkd_        = 0;       //the kind the block cutter gives it (fkd)
-        std::vector<QByteArray>                                    shr_;                  //in a folder, the files it shares a block (a run) with, in the order written
+        quint8                                                     fkd_        = 0;       // the kind the block cutter gives it (fkd)
+        std::vector<QByteArray>                                    shr_;                  // in a folder, the files it shares a block (a run) with, in the order written
         bool                                                       alk_        = false;   //   its run is alike: at levels 7 to 10, blocks up to fklike
         std::vector<anr>                                           reg_;
         std::vector<ane>                                           est_;
@@ -1325,8 +1325,8 @@ public:
     enum                                            fkd : quint8 { fknon = 0, fktxt, fktbl, fkpic, fkaud, fkdna, fkcod, fksig, fkden, fkbin };
     static constexpr quint64                        fkdmin      = quint64(64) << 10;    // a file this large has a kind; no cut leaves less on either side
     static constexpr size_t                         fkdsmp      = size_t(2) << 20;      // what the kind is read from
-    static constexpr quint64                        fkdbig      = quint64(1) << 20;     //a file this large may be cut from its run by the test of likeness
-    static constexpr quint64                        fklike      = quint64(64) << 20;    //at levels 7 to 10 a run of alike files has blocks up to this (level 10's block); format 11 allows it at every level
+    static constexpr quint64                        fkdbig      = quint64(1) << 20;     // a file this large may be cut from its run by the test of likeness
+    static constexpr quint64                        fklike      = quint64(64) << 20;    // at levels 7 to 10 a run of alike files has blocks up to this (level 10's block); format 11 allows it at every level
     static
     fkd                                             filknd(
          const quint8*                                              p
@@ -1335,7 +1335,7 @@ public:
     );
     static bool                                     fkown(fkd k) { return k == fktbl || k == fkpic || k == fkaud || k == fkdna || k == fksig || k == fkden; }
     static const char*                              fkdnam(fkd k);
-    //the archive's one text test (the analysis, the cutter and search share it): the first
+    // the archive's one text test (the analysis, the cutter and search share it): the first
     // 64 KiB, not behind a compressed format's signature, control bytes (NUL among them) under
     // one in a thousand.
     static bool                                     txtlik(
@@ -1352,7 +1352,7 @@ public:
 
 private:
 
-    friend class Search;                                                       //search segments coded and read by this class's coders
+    friend class Search;                                                       // search segments coded and read by this class's coders
 
     // v11, stage 4: the segments of a directory archive written from members already known
     // (sorted by path, hashed, their duplicate references set), shared by direnc (the files
@@ -1372,7 +1372,7 @@ private:
         ,dsts&                                                      d
         ,const std::function<bool(quint64)>&                        prg
         ,bool                                                       f11
-        ,const std::function<qint64(size_t, quint8*, qint64)>&      pek         = {}    //member i's first n bytes, for its kind; unset, no cuts by kind
+        ,const std::function<qint64(size_t, quint8*, qint64)>&      pek         = {}    // member i's first n bytes, for its kind; unset, no cuts by kind
     ) const;
 
     // One journal entry indexed: from est to its commit record at cat, the k-th (from 0).
@@ -1382,7 +1382,7 @@ private:
         ,qint64                                                     est
         ,qint64                                                     cat
         ,size_t                                                     k
-        ,bool                                                       mrg         = true     //the merged view brought up to date after it
+        ,bool                                                       mrg         = true     // the merged view brought up to date after it
     ) const;
 
     // One data record decoded through the cache (stage 4: segread's, and read-ahead's).
@@ -1442,10 +1442,10 @@ private:
         ,size_t                                                     len
         ,size_t                                                     rawlen
         ,QString&                                                   msg
-        ,const quint8*                                              pri         = nullptr   //bytes before the block its matches may reach (no filter then)
+        ,const quint8*                                              pri         = nullptr   // bytes before the block its matches may reach (no filter then)
         ,size_t                                                     pn          = 0
     ) const;
-    std::vector<quint8>                             lzrenc(const quint8* pri, size_t pn, const quint8* src, size_t len) const;   //LZ after a primer
+    std::vector<quint8>                             lzrenc(const quint8* pri, size_t pn, const quint8* src, size_t len) const;   // LZ after a primer
 
     std::vector<quint8>                             rawdec(
          quint8                                                     mod
@@ -1540,27 +1540,27 @@ private:
     mutable kst                                     kst_;       // what the last compression coded (v09)
     int                                             thr_;       // worker threads, 0 = all cores
     int                                             rcv_;       // recovery record, percent of the archive; 0 none
-    std::shared_ptr<sel::rng>                       rng_;       //the keys idxopn tries on the locks it meets
-    bool                                            pad_        = false;    //new locks padded
-    bool                                            fm9_        = false;    //--format 9, 1.1's format at levels 1 to 3
-    bool                                            sow_        = false;    //--same-owner
-    bool                                            nown_       = false;    //--no-owners
-    std::function<bool(const QByteArray&)>          shf_;                                //the shard filter (setshf)
-    catfn                                           ctl_;                                //setcatlod
-    bool                                            spr_        = false;                 //setspread
-    bool                                            cat_        = false;                 //writing a shard catalog (setcat)
-    int                                             grp_        = 0;        //setgrp
-    mutable std::vector<rfa>                        rfs_;                   //--ref, and those found beside an archive
-    bool                                            rus_        = false;    //--resolve-refs
+    std::shared_ptr<sel::rng>                       rng_;       // the keys idxopn tries on the locks it meets
+    bool                                            pad_        = false;    // new locks padded
+    bool                                            fm9_        = false;    // --format 9, 1.1's format at levels 1 to 3
+    bool                                            sow_        = false;    // --same-owner
+    bool                                            nown_       = false;    // --no-owners
+    std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)
+    catfn                                           ctl_;                                // setcatlod
+    bool                                            spr_        = false;                 // setspread
+    bool                                            cat_        = false;                 // writing a shard catalog (setcat)
+    int                                             grp_        = 0;        // setgrp
+    mutable std::vector<rfa>                        rfs_;                   // --ref, and those found beside an archive
+    bool                                            rus_        = false;    // --resolve-refs
     struct                                          rfk { std::mutex m; std::map<QByteArray, std::shared_ptr<const std::vector<quint8>>> c; quint64 b = 0; };
     std::shared_ptr<rfk>                            rfk_        = std::make_shared<rfk>();   //   the references' files read, kept (shared by copies)
     std::shared_ptr<const std::vector<quint8>>      refget(const std::array<quint8, 32>& sha, QString& er) const;
     std::vector<quint8>                             refenc(const quint8* src, size_t len) const;
     std::vector<quint8>                             refdec(const quint8* src, size_t len, size_t rawlen, QString& er) const;
-    std::vector<QRegularExpression>                 exc_;                   //--exclude on -c
-    std::function<QString(const QString&)>          rbk_;                   //--read-back
-    mutable prp                                     pkp_;       //compaction's: the id, generation and time the new archive keeps (has_ set)
-    //F8: what describes the archive (a file list, a journal entry's header) coded by level
+    std::vector<QRegularExpression>                 exc_;                   // --exclude on -c
+    std::function<QString(const QString&)>          rbk_;                   // --read-back
+    mutable prp                                     pkp_;       // compaction's: the id, generation and time the new archive keeps (has_ set)
+    // F8: what describes the archive (a file list, a journal entry's header) coded by level
     // 4's coder at levels 4 to 10 and the level's own below, stored when coding makes it no
     // smaller: the payload of a record whose first byte names its coder.
     // sml, a journal commit's: a small payload coded with a dictionary its own size (64
@@ -1570,7 +1570,7 @@ private:
          const std::vector<quint8>&                                 pay
         ,bool                                                       sml         = false
     ) const;
-    //the properties a new archive at this object's settings starts with.
+    // the properties a new archive at this object's settings starts with.
     prp                                             prpnew(
          quint64                                                    mr
         ,quint64                                                    mw

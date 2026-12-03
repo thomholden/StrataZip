@@ -151,7 +151,7 @@ pending(const chkf& chk, const QString& d) {
     const out v2 = run({"-v", arc});
     chk(r2.oky_ && o2 && x2.pnh_ == 0 && f2 != x2.byp_.end() && x2.ent_[f2->second].m_.sha_ == sha(B) && !x2.ent_[f2->second].pnd_ && v2.rc == 0,
         "the next commit, about another file, closes it: nothing pending after, its real hash in the journal, -v OK" + QString(v2.rc ? " [" + QString::fromUtf8(v2.o + v2.e).left(300) + "]" : QString()) + QString(r2.oky_ ? QString() : " [" + r2.msg_ + "]"));
-    //an entry refused leaves the kept index as it was (checked in place, then taken back).
+    // an entry refused leaves the kept index as it was (checked in place, then taken back).
     {
         QFile io(arc);
         Z::idx xk; bool ok = io.open(QIODevice::ReadWrite) && Z::jrnlck(io) && z.idxopn(io, xk).oky_;
@@ -176,7 +176,7 @@ run(const chkf& chk) {
     if (run({"-q", "-c", em, arc}).rc != 0) { chk(false, "an empty archive to mount"); return; }
     const bool root = geteuid() == 0;
     pending(chk, d);
-    //-c from a folder keeps special files (read from /dev/null: never opened, so a FIFO cannot hang it)
+    // -c from a folder keeps special files (read from /dev/null: never opened, so a FIFO cannot hang it)
     {
         const QString sf = d + "/spf", sa = d + "/spf.stz", sx = d + "/spfx";
         QDir().mkpath(sf);
@@ -193,7 +193,7 @@ run(const chkf& chk) {
                         && (geteuid() != 0 || (::lstat(p8(sx + "/c").constData(), &xc) == 0 && S_ISCHR(xc.st_mode) && xc.st_rdev == makedev(1, 3)));
         chk(ok, "-c from a folder keeps a FIFO, a socket" + QString(geteuid() == 0 ? " and a device" : "") + "; -v OK; -d makes them again");
     }
-    //--sync keeps them too. Its own walker once skipped them, so the first commit after
+    // --sync keeps them too. Its own walker once skipped them, so the first commit after
     // the base deleted every one; a FIFO that becomes a socket is a change, one removed a deletion.
     {
         const QString sf = d + "/sps", sa = d + "/sps.stz", sx = d + "/spsx";
@@ -347,7 +347,7 @@ run(const chkf& chk) {
         }
     }
 
-    //killed before its quiet close, an entry rests uncovered: damage there is not mended, and
+    // killed before its quiet close, an entry rests uncovered: damage there is not mended, and
     // --repair says so (exit 1, --salvage named) rather than "no damage found" and exit 0
     {
         const QString ks = d + "/qks", ka = d + "/qk.stz", kx = d + "/qkx.stz", kr = d + "/qkr.stz";

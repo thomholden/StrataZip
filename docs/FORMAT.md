@@ -96,7 +96,7 @@ anything.
 | 25 | 0 | a search segment (one record) |
 | 26 | 0 | **the properties** (below) |
 | 27 | header | **an attic segment's header** (below): a segment header whose members are the archive's |
-| 28 | data | **a block coded after a reference's files**: version (1) · the files read first (count, 1; each its SHA-256, 32) · how many of their last bytes, end to end (varint) · the level (1) · cm10's block, whose model read those bytes first without coding them. The files come from the archives the properties name (tag 10); a reader without them refuses the block, naming the reference |
+| 28 | data | **a block coded after a reference's files**: version (1) · the files read first (count, 1, at least 1; each its SHA-256, 32) · how many of their last bytes, end to end, at most 4 MiB (varint) · the level (1) · the block. **Version 1** (levels 7 to 10): cm10's block, whose model read those bytes first without coding them. **Version 2** (levels 1 to 6): mode 1's LZ block, unfiltered, decoded with those bytes before it as its history, so that its matches may reach into them; its repeat offsets start as mode 1's do. The files come from the archives the properties name (tag 10), or from the archive's own attic (`.stz-ref/`, below); a reader without them refuses the block, naming the reference. Any other version is refused |
 | 0x40 to 0x5F | 0 | **the step-over range**: a later version's records (below) |
 | 0x7E | 0 | a journal entry's commit (80 bytes, written twice) |
 | 0x7F | 0 | the end record (16 bytes) |
@@ -169,6 +169,7 @@ A writer sets a bit when it first writes what the bit names. The bits of 1.2:
 | must-read | 0 | journal | entries after the base's end record; a reader that stops at the end record shows an old tree |
 | must-read | 1 | references | blocks may be coded after other archives' files (mode 28): a reader needs those archives |
 | must-read | 2 | shard catalog | the tree is in other archives, its shards: the archive's own tree is empty and its attic member `.stz-shard/route` routes each path to a shard; a reader that does not route shows nothing |
+| must-read | 3 | pending hashes | journal members of kind 4, patches whose result's SHA-256 is pending (the journal, below); a reader that does not know them would match a later patch against a hash that is not the file's |
 | must-write | 0 | locks | key records and sealed segments (modes 21 to 23); a writer that does not carry them loses them |
 | must-write | 1 | attic | attic segments (mode 27) |
 | must-write | 2 | search index | search segments (mode 25), kept current by every commit |
@@ -204,6 +205,11 @@ None is used by 1.2. A record in the range has raw length 0 and its CRC over its
 reader skips it, still checking its CRC; it is still inside a commit's SHA-256 and under the
 recovery records, so a repair mends it as it mends any record. It is not part of the data and
 not counted in the end record. Compaction does not carry a record it does not know.
+
+**Numbers kept for tests.** StrataZip's self-test writes archives "from the future" with tag 200
+in the properties, tag 99 in the file lists' extension area, records of modes 0x41 and 0x60, and
+bit 40 of each feature word, to prove that readers handle what they do not know as this page says.
+No version assigns them.
 
 ## Recovery records (mode 3)
 
@@ -284,8 +290,8 @@ every byte column c of a group (byte i of every shard) the M sums S_k = Σ_x v_x
 zero. So a reader may, beyond rebuilding any M lost shards, decode a column for errors at shards it does not know,
 up to M/2 of them, among the shards whose CRCs failed, taking a shard back only when its CRC then passes. 1.2's
 `--repair` does so when more shards fail than there is parity, and mends a head whose two copies are both damaged
-from the bytes where they differ. `lab/rsc.py` holds the points, the multipliers and a decoder to check against;
-`lab/wlk.py --sums` checks a group's sums.
+from the bytes where they differ. `tools/rsc.py` holds the points, the multipliers and a decoder to check against;
+`tools/wlk.py --sums` checks a group's sums.
 
 **The size of a group and of its shards is the writer's choice.** A reader takes both from the
 record's head. 1.2 writes groups of up to 16 MiB and K + M at most 255; a later writer may write
@@ -378,6 +384,17 @@ commit's counts. `--info` shows them. In a journal entry an attic segment is a j
 as the lock's other segments are, its inner mode 27. StrataZip 1.2 keeps each synced folder's
 record there (a replica: what it last agreed to, by commit).
 
+**Its rooms.** The attic's members are named by the feature that keeps them, each under a folder
+of its own, a room:
+
+| Room | Kept by | Holds |
+|---|---|---|
+| `snc/` | `--sync` | each replica's record, and the texts a merge needs (below) |
+| `.stz-ref/` | `--embed-refs` | the files of a reference that the archive's blocks read (mode 28), each as `.stz-ref/<its SHA-256 in lower-case hex>`, mode 0600. A reader decoding a mode 28 block finds such a file here, by its content, when no reference archive is given |
+| `.stz-shard/` | a shard catalog | `.stz-shard/route` (the feature bits, above) |
+
+A later version adds rooms of its own, each named `.stz-` and three letters, and lists it here.
+
 #### The sync's members of the attic
 
 A folder synced two ways is a **replica**, named by 16 bytes: the first 16 bytes of the SHA-256
@@ -453,10 +470,24 @@ After the second copy comes the commit's **signature area**: signature records (
 or nothing. The base has one too, after its digest's place: the digest is its first record.
 
 **The journal header**, decoded: `HDSJ` (4), the count n (4), each member's kind in the entry
-(n bytes: 0 written, 1 same data as content already held, 2 patched, 3 deleted), the n members'
-columns as a file list has them (kinds, refs, paths, rests, modes, times, files, links), then
-for each patched member the SHA-256 of the content it patches (32), its run count (4) and its
-runs (offset 8, length 8; in order, apart, inside the new size), then the extension area.
+(n bytes: 0 written, 1 same data as content already held, 2 patched, 3 deleted, 4 patched with its
+result's hash pending), the n members' columns as a file list has them (kinds, refs, paths, rests,
+modes, times, files, links), then for each patched member (kinds 2 and 4) the SHA-256 of the
+content it patches (32), its run count (4) and its runs (offset 8, length 8; in order, apart, inside
+the new size), then the extension area.
+
+**A pending patch** (kind 4; 1.2 writes them on the drive). When an application calls `fsync`, the
+drive commits a file's changes without computing the new content's SHA-256: the member is laid out
+as a kind 2 patch, but its SHA-256 column holds a **pending id**, 32 bytes that are never any
+content's hash (1.2 makes it as the SHA-256 of `stz-pending`, a newline, the path, a newline and 16
+random bytes). A later patch of the same path may name that pending id as the content it patches.
+The next whole commit closes it: a patch of that path with no runs, naming the pending id as the
+content it patches and carrying the real SHA-256. A reader applies a pending patch as a patch, never
+takes a pending id for content (no member of kind 1 may name one), and, when the last commit still
+leaves a file pending (the drive stopped between an `fsync` and its next whole commit), hashes that
+file's content itself when it opens the archive; the next writer closes it. An entry that holds one
+sets must-read bit 3. A compaction writes every file's real content and hash, so a compacted archive
+has neither.
 
 **The commit record** (mode 0x7E): raw length 0, payload 80 bytes, CRC over the payload:
 
@@ -696,9 +727,11 @@ On extraction every file's SHA-256 is checked, and a path that is not safe (abso
 an empty, `.` or `..` part) is refused. `stratazip -v` decodes everything and checks every CRC
 and SHA-256. The self-test, in every build (`stratazip --test` in seconds, `--test=medium`,
 `--test=full`), keeps **golden archives**, archives of format 11 whose bytes are fixed, and proves
-that every build reads them; `lab/wlk.py` in the source tree
+that every build reads them; `tools/wlk.py` in the source tree
 is a walker written from this page alone, which reads every record, length, CRC, commit and
-property of an archive without decoding a block.
+property of an archive without decoding a block, and `tools/fmtchk.py` checks this page against
+the source: every record mode, journal kind, feature bit, tag and attic room the code defines must
+be named here.
 
 **Its verdicts are the reader's** (1.2): OK (exit 0); NEEDS REPAIR (exit 3) when everything can be
 read but something with a twin or its own parity is damaged (a properties or commit copy, a

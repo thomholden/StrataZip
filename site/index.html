@@ -161,7 +161,7 @@
     <p class="intro">Nothing is guessed from a file name. Each block goes to whichever coder
       measures smallest on that block.</p>
     <div class="features">
-      <div class="feature"><h3>The right coder per block</h3><p>Text, code and tables go to a context-mixing model with forty contexts; 16-bit images to a picture coder that finds their width itself; 16-bit audio to a waveform coder; DNA to a two-bit coder that learns both strands; ZIP and PDF contents are unwrapped first.</p></div>
+      <div class="feature"><h3>The right coder per block</h3><p>Text, code and tables go to a context-mixing model with forty contexts, and twelve more at levels 8 to 10 for words, numbers and machine code; 16-bit images to a picture coder that finds their width itself; 16-bit audio to a waveform coder; DNA to a two-bit coder that learns both strands; ZIP and PDF contents are unwrapped first.</p></div>
       <div class="feature"><h3>Verified, and repairable</h3><p>A CRC-32 on every block and a SHA-256 on every file. A damaged archive is refused, never silently mis-decoded, and optional Reed-Solomon recovery records (<code>-r 5</code>) can repair it.</p></div>
       <div class="feature"><h3>Whole trees, incrementally</h3><p>Permissions, times and links kept; identical files stored once. Give it last night's archive with <code>--from</code> and unchanged files are not even read again.</p></div>
       <div class="feature"><h3>One file out of many</h3><p><code>--get</code> decodes only the blocks that hold the file you asked for.</p></div>

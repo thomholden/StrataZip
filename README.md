@@ -36,8 +36,9 @@ Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
 ## Why StrataZip
 
 - **It picks the coder per block, by measurement.** Text, code and tables go to a
-  context-mixing model with forty contexts, among them one that knows where each byte
-  stands in its line and field; 16-bit images to a picture coder that finds the width
+  context-mixing model with forty contexts, and twelve more at levels 8 to 10 for words,
+  numbers and machine code, among them one that knows where each byte stands in its line
+  and field; 16-bit images to a picture coder that finds the width
   and byte order itself; 16-bit audio to a waveform coder; DNA to a two-bit coder that
   learns both strands. Nothing is guessed from a file name.
 <!-- bench:readme-measured -->

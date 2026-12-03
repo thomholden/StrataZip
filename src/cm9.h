@@ -717,8 +717,8 @@ private:
         qint64 p = v1;
         if (pok_[size_t(cl)] >= 2) {
             qint64 v2 = pv2_[size_t(cl)]; int d2 = pd2_[size_t(cl)];
-            while (d2 < d1) { v2 *= 10; ++d2; } while (d2 > d1) { v2 /= 10; --d2; }
-            p = v1 + (v1 - v2);
+            while (d2 < d1) { v2 = qint64(quint64(v2) * 10u); ++d2; } while (d2 > d1) { v2 /= 10; --d2; }
+            p = qint64(quint64(v1) + (quint64(v1) - quint64(v2)));  // wrapped in unsigned, defined: the bits the archives were written with
         }
         char t[40]; const bool ng = p < 0; quint64 u = ng ? quint64(0) - quint64(p) : quint64(p);
         char dg[32]; int nd = 0; do { dg[nd++] = char('0' + u % 10); u /= 10; } while (u && nd < 30);

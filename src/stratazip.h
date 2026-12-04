@@ -368,13 +368,31 @@ public:
     static constexpr quint64                        frpnd       = 8;                    // must-read: pending-hash patches in the journal
     static constexpr quint64                        frref       = 2;                    // must-read: references (blocks may draw on other archives, named by fingerprint)
     static constexpr quint64                        frshd       = 4;                    // must-read: a shard catalog (its tree is in the shards it lists, its attic's .stz-shard/route)
+    static constexpr quint64                        frcel       = 16;                   // must-read: rules in cells (decision 1): a must-read cell somewhere; 1.3 on refuses by its scope
     static constexpr quint64                        fwlck       = 1;                    // must-write: locks (key records, sealed segments)
     static constexpr quint64                        fwatc       = 2;                    // must-write: the attic (segments that are the archive's, not the tree's)
     static constexpr quint64                        fwsrh       = 4;                    // must-write: the search index (search segments)
     static constexpr quint64                        fiown       = 1;                    // may-ignore: owners in the file lists' extension area
     static constexpr quint64                        fihln       = 2;                    // may-ignore: hard links in the file lists' extension area
     static constexpr quint64                        fispc       = 4;                    // may-ignore: special files (FIFOs, sockets, devices) in the extension area
-    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd, fwlck | fwatc | fwsrh, fiown | fihln | fispc};
+    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel, fwlck | fwatc | fwsrh, fiown | fihln | fispc};
+    // (decision 1): the universal cell. Every tagged place holds cells: a tag, a
+    // length, a value (varints). From tag 128 up, the tag's two low bits are its rule (celrul): 0 carry
+    // (any writer copies it unchanged), 1 drop (a writer that rewrites what it describes leaves it
+    // out), 2 keep-out (a writer that does not know it refuses to write), 3 must-read (a reader that
+    // does not know it refuses, at the smallest unit that holds it). Below 128 an unknown tag is carry.
+    // Feature k under rule r is tag 128 + 4k + r. A cell kept here is one this version does not know.
+    struct                                          cel {
+        quint64                                                    tag_        = 0;
+        QByteArray                                                 val_;
+        int                                                        src_        = 0;       // a cell record's (mode 0x40): 1 the base's, 3 a journal entry's; else 0
+    };
+    static int                                      celrul(quint64 t) { return t < 128 ? 0 : int(t & 3); }
+    static quint64                                  celftr(quint64 t) { return t < 128 ? 0 : (t - 128) >> 2; }
+    // A cell named for a message: "tag 383 (feature 63, must-read)".
+    static QString                                  celnam(quint64 t, const QString& where = QString());
+    // The highest rule among the cells (-1 none), and the first cell of it.
+    static int                                      celmax(const std::vector<cel>& v, const cel** at = nullptr);
     struct                                          prp {
         bool                                                       has_        = false;   // a properties record was read (or is to be written)
         int                                                        src_        = 0;       // read from: 1 the first copy, 2 the second, 0 none (guessed from the blocks)
@@ -397,6 +415,11 @@ public:
         std::vector<std::array<quint32, 3>>                        use_;
         // the archives this one is built on, by content fingerprint (treedig) and name
         std::vector<std::pair<std::array<quint8, 32>, QByteArray>> ref_;
+        // the cells of a later version, kept by their rule: the properties' own (tags this version
+        // does not know, below 128 too), and the cell records' (mode 0x40), each with where it was.
+        std::vector<cel>                                           cel_;
+        std::vector<cel>                                           rcl_;
+        int                                                        rcb_        = 0;       // cell records that did not frame (taken as damage)
     };
     // The bits of a set the reader does not know, by word ("" when none), and the names of the known.
     static
@@ -454,6 +477,9 @@ public:
         // and a device's number (st_rdev). A reader that does not know the tag sees an empty file.
         quint8                                                     spc_        = 0;
         quint64                                                    dev_        = 0;
+        // member cells of a later version (tags from 128 in the list's extension area, one pair
+        // per member), kept by their rule through a re-cut: a carry cell goes with its member.
+        std::vector<cel>                                           cel_;
     };
     struct                                          dsts {
         int                                                        fil_        = 0;
@@ -464,6 +490,8 @@ public:
         int                                                        sgr_        = 0;       // segments copied from the base, still compressed
         int                                                        qck_        = 0;       // files the quick check spared from reading
         int                                                        skp_        = 0;       // entries neither file, directory nor link (pipes, devices): left out
+        int                                                        rfd_        = 0;       // files left out of an extraction, refused by a must-read cell of a later version
+        QString                                                    rfw_;                  //   the first of them, and the cell
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
@@ -611,6 +639,10 @@ public:
         lyr                                                        atl_;                  // the attic: its live members by name, its content by SHA-256 (every lock's open attic with the plain)
         int                                                        atn_        = 0;       // attic segments seen (sealed ones of shut locks too)
         int                                                        sov_        = 0;       // records of the step-over range passed (0x40 to 0x5F)
+        // the room register, from the attic's file lists (extension tag 4): each room a later
+        // version declared, its rule and feature. A room not in it is carry, as 1.2 has every room.
+        struct                                                     irm { int rul_ = 0; quint64 ftr_ = 0; };
+        std::map<QByteArray, irm>                                  rom_;
         int                                                        hvm_        = 0;       // file lists read from their recovery records (damaged, mended in memory)
         int                                                        lkof(const sel::lid& l) const { for (size_t i = 0; i < lks_.size(); ++i) if (lks_[i].id_ == l) return int(i); return -1; }
         const ient*                                                find(const QByteArray& p) const { const auto i = byp_.find(p); return i == byp_.end() ? nullptr : &ent_[i->second]; }
@@ -856,6 +888,7 @@ public:
         std::vector<std::vector<quint8>>                           srh_;                  // plain search segments (their payloads)
         bool                                                       nsx_        = false;   // no search index update after this commit (the update's own, compaction's)
         std::vector<jmbr>                                          atc_;                  // attic members, plain (src's part -2): in no listing, extraction, mount or search
+        std::map<QByteArray, idx::irm>                             rom_;                  // the rooms the attic header declares (a compaction's carried register)
         // pek_(part, i, p, n): the first n bytes of member i of part, read apart from src's stream.
         // Given (sealing from disk or from an archive, compaction writing an open lock afresh), a
         // sealed segment is cut where the kind of file changes, as a base's is, and a

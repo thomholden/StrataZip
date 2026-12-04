@@ -157,6 +157,21 @@ golden(const chkf& chk, const QString& t) {
                 const QString o = t + QString("/gold%1.out").arg(n), a2 = t + QString("/gold%1.re.stz").arg(n);
                 ok = run({"-v", f}).rc == 0 && run({"-d", f, o}).rc == 0 && run({"-q", "-c", o, a2}).rc == 0 && treedig(a2, &er) == dg;
             }
+        } else if (k == "cel") {                          // from the future, with rules: the tree, then what this version does
+            const QList<QByteArray> ps = e.split('|');
+            const QByteArray w = ps.value(1);
+            const QString cp = f + ".cp.stz", o = t + QString("/gold%1.out").arg(n);
+            QFile::copy(f, cp);
+            const out co = run({"--compact", cp});
+            if (w == "read") ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && co.rc == 0 && treedig(cp, &er) == ps[0];
+            else if (w == "wref") ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && co.rc != 0 && (co.o + co.e).contains("later version") && rdall(cp) == b;
+            else if (w.startsWith("mref:")) {
+                const out x = run({"-d", f, o});
+                ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && x.rc == 1 && x.e.contains(w.mid(5) + " member(s) left out") && co.rc != 0;
+            } else if (w == "aref") {
+                const out l = run({"--list", f});
+                ok = l.rc != 0 && l.e.contains("later version") && co.rc != 0 && rdall(cp) == b;
+            }
         } else if (k == "dmg") {
             const out v = run({"-v", f}), x = run({"--repair", f, f + ".rep"});
             ok = v.rc != 0 && x.rc == 0 && sha(rdall(f + ".rep")) == e && rdall(f + ".rep") == rcv;

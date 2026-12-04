@@ -33,7 +33,7 @@ CMT9 = bytes([0, 0, 0, 0, 0x50, 0, 0, 0, 0x7E])  # FORMAT: a commit record's fir
 NEEDS = {14: 10}                      # the format a mode needs; 15 to 28 need 11
 for m in range(15, 29):
     NEEDS[m] = 11
-FEATURES = [["journal", "references", "shard catalog", "pending hashes"], ["locks", "attic", "search index"],
+FEATURES = [["journal", "references", "shard catalog", "pending hashes", "rules in cells"], ["locks", "attic", "search index"],
             ["owners", "hard links", "special files"]]      # every bit 1.2 sets (FORMAT, the feature bits)
 WORDS = ["must-read", "must-write", "may-ignore"]
 

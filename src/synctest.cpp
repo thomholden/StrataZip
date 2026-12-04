@@ -310,7 +310,7 @@ S::slftst(
         const cli c = run1({"--sync", d1, a1, "--sign-with", t + "/me.key", "--pwfile", pf, "--plain-ok"});
         const cli v = run1({"--verify-sig", t + "/me.pub", a1});
         chk(c.rc == 0 && v.rc == 0 && v.o.contains("good"), "--sync --sign-with: the commit signed as it is made, --verify-sig good");
-        // Q2: a lock's password and the signing key's differ, in one command
+        // a lock's password and the signing key's differ, in one command
         const QString lp = t + "/lockpw";
         wrt(lp, "a different password for the lock\n");
         wrt(d1 + "/vault2/q2.bin", "Q2-SEALED-MARKER\n");
@@ -321,7 +321,7 @@ S::slftst(
         const cli g2 = run1({"--sync", d1, a1, "--sign-with", t + "/me.key", "--sign-pwfile", pf, "--pwfile", lp, "--plain-ok"});   // --plain-ok: lock v, emptied above, is not open
         const cli v2 = run1({"--verify-sig", t + "/me.pub", a1}), l2 = run1({"--list", a1, "--pwfile", lp});
         chk(s2.rc == 0 && bad.rc == 2 && bad.e.contains("--sign-pwfile") && g2.rc == 0 && v2.rc == 0 && v2.o.contains("good") && l2.o.contains("vault2/q2b.bin") && rd(a1).indexOf("Q2-SEALED-MARKER-B") < 0,
-            "Q2: --sync signing with one password and opening a lock with another (--sign-pwfile, --pwfile): signed, the new file sealed; with one file for both and -p it stops and names --sign-pwfile");
+            "--sync signing with one password and opening a lock with another (--sign-pwfile, --pwfile): signed, the new file sealed; with one file for both and -p it stops and names --sign-pwfile");
         run1({"--unseal", a1, "vault2", "--pwfile", lp});
     }
 

@@ -679,7 +679,22 @@ struct rep {
     std::map<QByteArray, ove>   ovl;
     std::set<QByteArray>        lks;                        // plain record: the locks (their ids) this folder had paths under
     quint64                     flg = 0;
+    std::vector<Z::cel>         cel;                        // a later version's fields, kept by their rule
 };
+// the test hook's cells in the records (STRATAZIP_CELLS's "snc:<rule>"; the test feature, 63).
+std::vector<int> snchk() {
+    static const QByteArray v = stratazip::tst::env("STRATAZIP_CELLS");
+    std::vector<int> o;
+    for (const QByteArray& i : v.split(',')) if (i.size() == 5 && i.startsWith("snc:")) { const char k = i[4]; const int r = k == 'c' ? 0 : k == 'd' ? 1 : k == 'k' ? 2 : k == 'r' ? 3 : -1; if (r >= 0) o.push_back(r); }
+    return o;
+}
+// what the records' cells forbid a writer of them: the first keep-out or must-read field, named.
+QString repcel(const rep& r, const QByteArray& nm) {
+    const Z::cel* c = nullptr;
+    if (Z::celmax(r.cel, &c) < 2) return {};
+    return "the sync's record " + QString::fromUtf8(nm) + " holds a " + (Z::celrul(c->tag_) == 3 ? "must-read" : "keep-out") + " field of a later version (" + Z::celnam(c->tag_)
+           + "): this version cannot write it faithfully: the tree reads, and a later version can sync or compact";
+}
 const quint64 rflstz = 1;                                   // an old .stratazip folder reported
 
 // Varints and tagged fields, as the properties have them: an unknown tag is stepped over.
@@ -723,6 +738,10 @@ QByteArray repput(const rep& r) {
     }
     for (const QByteArray& l : r.lks) tput(b, 11, l);
     if (r.flg) tput(b, 12, vb(r.flg));
+    // a later version's fields this record carries (a writer that rewrites it keeps the carry ones
+    // and leaves the drop ones out: the caller passes only what goes on), and the test hook's.
+    for (const auto& c : r.cel) tput(b, c.tag_, c.val_);
+    for (const int k : snchk()) { bool d = false; for (const auto& c : r.cel) d = d || c.tag_ == quint64(128 + 4 * 63 + k); if (!d) tput(b, quint64(128 + 4 * 63 + k), QByteArrayLiteral("replica")); }
     return b;
 }
 
@@ -769,7 +788,8 @@ bool repget(const QByteArray& b, rep& r, const QByteArray& trk = {}) {
         }
         case 11: if (v.size() == 16) r.lks.insert(v); break;
         case 12: if (!vget(v, k, r.flg)) return false; break;
-        default: break;                                     // the version (1), and a later version's tags: stepped over
+        case 1:  break;                                     // the version (1)
+        default: { Z::cel c; c.tag_ = tag; c.val_ = v; r.cel.push_back(std::move(c)); break; }   // a later version's: stepped over, kept
         }
     }
     r.ok = r.nam.size() == 16;
@@ -974,6 +994,8 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             if (arcall(z, in, *v.x, v.x->ent_[j->second], c, d).isEmpty() && S::istxt(d)) { need.insert({a.li, bn}); add[{a.li, bn}] = d; }
         }
         rep n = a.r;
+        { const QString ce = repcel(n, a.nam); if (!ce.isEmpty()) return ce; }   //
+        { std::vector<Z::cel> k; for (const auto& c : n.cel) if (Z::celrul(c.tag_) == 0) k.push_back(c); n.cel = std::move(k); }   // rebased, so rewritten
         n.ovl = std::move(nov);
         n.gen = x.prp_.gen_ + 1;
         n.num = 1;                                          // the compaction's first commit, which carries the attic
@@ -1307,6 +1329,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         QByteArray d;
         size_t ri = 0;
         if (atcget(jz, A.f, A.x, repnam(rid), -1, d, &ri) && repget(d, PR)) {
+            { const QString ce = repcel(PR, repnam(rid)); if (!ce.isEmpty()) return ce; }   //
             if (!idsame(PR, ino, btm)) { s.idc_ = true; PR = rep{}; }
             else if (!load(PR, ri, -1)) { const quint64 f0 = PR.flg; PR = rep{}; PR.flg = f0; }
         } else PR = rep{};
@@ -1317,7 +1340,10 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             QByteArray d;
             size_t ri = 0;
             rep R;
-            if (atcget(jz, A.f, A.x, repnam(rid, A.trkid(T)), T, d, &ri) && repget(d, R, A.trkid(T)) && load(R, ri, T)) LR[T] = R;
+            if (atcget(jz, A.f, A.x, repnam(rid, A.trkid(T)), T, d, &ri) && repget(d, R, A.trkid(T))) {
+                { const QString ce = repcel(R, repnam(rid, A.trkid(T))); if (!ce.isEmpty()) return ce; }   //
+                if (load(R, ri, T)) LR[T] = R;
+            }
         }
     // A lock this folder had paths under is not open: its paths are unseen on both sides, so a file
     // of the folder that neither the plain tree nor the context knows may be one of them; it is left
@@ -1549,6 +1575,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         np.tim = nowns;
         np.ino = ino; np.dev = dev; np.btm = btm;
         np.flg = PR.flg | (s.ost_ ? rflstz : 0);
+        for (const auto& c : PR.cel) if (Z::celrul(c.tag_) == 0) np.cel.push_back(c);   // rewritten: carry on, drop left out
         for (const auto& [T, m] : ag) if (T >= 0 && !m.empty()) np.lks.insert(A.trkid(T));
         for (const QByteArray& l : PR.lks) if (A.trkby(l) == -3) np.lks.insert(l);
         bool same = !(pd && pd->size()) && s.ncm_ == 0;
@@ -1568,6 +1595,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 if (ag[T].empty() && ov.empty() && li == LR.end()) continue;   // a lock this folder has nothing of
                 rep lr;
                 lr.nam = rid; lr.gen = np.gen; lr.num = num; lr.tim = nowns; lr.ovl = ov;
+                if (li != LR.end()) for (const auto& c : li->second.cel) if (Z::celrul(c.tag_) == 0) lr.cel.push_back(c);   //
                 same = same && li != LR.end() && fresh(li->second) && oveq(li->second.ovl, ov);
                 out.push_back({T, lr});
             }
@@ -1740,6 +1768,12 @@ S::repinf(
                      .arg(QString::fromLatin1(r.nam.left(4).toHex()), QString::fromUtf8(r.lab), r.mch.isEmpty() ? QString() : " on " + QString::fromUtf8(r.mch))
                      .arg(at, cur ? QStringLiteral(" (the tree now)") : QStringLiteral(" (behind)"), when).arg(r.ovl.size())
                      .arg(r.lks.empty() ? QString() : QString("; paths under %1 lock(s)").arg(r.lks.size()));
+            if (!r.cel.empty()) {                         // a later version's fields in the record, by their rule
+                static const char* const rn[4] = {"carry", "drop", "keep-out", "must-read"};
+                QStringList cl;
+                for (const auto& c : r.cel) cl << QString("tag %1, %2").arg(c.tag_).arg(QString::fromLatin1(rn[Z::celrul(c.tag_)]));
+                l.last() += "; fields of a later version: " + cl.join(", ");
+            }
         } else {
             ++nlr;
             l << QString("replica %1: its record under the lock %2 (sealed): agreed with %3%4; %5 path(s) where it knowingly differs")
@@ -2396,6 +2430,8 @@ S::merge(
                 if ((j != VC.end() && arcall(zr, B.f, *v.x, v.x->ent_[j->second], rc, t).isEmpty()) || atcget(zr, B.f, B.x, bn, bl2, t))
                     if (shaof(t) == ov.c.sha && istxt(t)) aw.push_back({T, bn, t});
             }
+            if (Z::celmax(R.cel) >= 2) continue;          // a record this version cannot write faithfully stays where it is
+            { std::vector<Z::cel> k; for (const auto& c : R.cel) if (Z::celrul(c.tag_) == 0) k.push_back(c); R.cel = std::move(k); }
             aw.push_back({T, nm, repput(R)});
         }
     }

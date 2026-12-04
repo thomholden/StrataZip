@@ -3566,6 +3566,26 @@ inline bool
 modsov(quint8 m) { return m >= 0x40 && m <= 0x5F; }
 
 bool prpget(const quint8* d, size_t n, stratazip::Archiver::prp& p);
+bool pvget(const quint8* p, size_t n, size_t& at, quint64& v);
+
+// (decision 1): mode 0x40, the cell record, the first of the step-over range: a record a
+// reader may skip whose payload is cells (tag, length, value; varints), each with its rule. Its first
+// use is a commit's cells; a base's describes the archive. 1.2 steps over it as any of the range.
+const quint8    modcel      = 0x40;
+
+// A cell record's payload framed into cells; false if it does not frame.
+bool
+celget(const quint8* d, size_t n, int src, std::vector<stratazip::Archiver::cel>& out) {
+    for (size_t at = 0; at < n;) {
+        quint64 t = 0, l = 0;
+        if (!pvget(d, n, at, t) || !pvget(d, n, at, l) || l > n - at) return false;
+        stratazip::Archiver::cel c;
+        c.tag_ = t; c.val_ = QByteArray(reinterpret_cast<const char*>(d + at), qsizetype(l)); c.src_ = src;
+        out.push_back(std::move(c));
+        at += size_t(l);
+    }
+    return true;
+}
 
 // A data block's mode this version decodes (its bytes are part of the data).
 inline bool
@@ -3583,6 +3603,11 @@ prpsov(QIODevice& in, quint32 rawlen, quint32 enclen, quint8 mod, quint32 crc, i
     if (stratazip::Archiver::crcclc(q.data(), q.size()) != crc) {
         if (mod == modprp) { ++p.bad_; return true; }      // what describes the archive never stands in the way of reading it
         err = QString("a record of mode %1 (a later version's, stepped over) is damaged: its CRC does not match").arg(mod); return false;
+    }
+    if (mod == modcel) {                                  // a cell record, its cells kept with where it was
+        std::vector<stratazip::Archiver::cel> v;
+        if (!celget(q.data(), q.size(), src == 3 ? 3 : 1, v)) { ++p.rcb_; err = QStringLiteral("a cell record (mode 0x40) whose cells do not frame"); return false; }
+        p.rcl_.insert(p.rcl_.end(), v.begin(), v.end());
     }
     if (mod == modprp) {
         if (src == 3) { if (!prpget(q.data(), q.size(), p)) ++p.bad_; else { p.has_ = true; ++p.amd_; } }
@@ -3609,6 +3634,71 @@ tagput(std::vector<quint8>& o, quint64 t, const quint8* v, size_t n) { pvput(o, 
 
 void
 tagput(std::vector<quint8>& o, quint64 t, quint64 v, int n) { quint8 b[8]; for (int i = 0; i < n; ++i) b[i] = quint8(v >> (8 * i)); tagput(o, t, b, size_t(n)); }
+
+// (decision 1): the universal cell's codec. The rule lives in the tag (celrul, in the
+// header); here, names for messages, the highest rule of a set, and a member cell's pairs: per
+// member, its index as the gap from the last (from 0 for the first), the value's length and the
+// value, so a writer that does not know the tag carries each value with its member through a re-cut.
+// A member cell's value: its pairs (member index from the list's first, value), in order. False if
+// they do not frame, an index is not inside the list, or two name one member.
+bool
+celprs(const quint8* v, size_t n, size_t cnt, std::vector<std::pair<size_t, QByteArray>>& out) {
+    out.clear();
+    size_t at = 0, lst = 0;
+    while (at < n) {
+        quint64 g = 0, l = 0;
+        if (!pvget(v, n, at, g) || !pvget(v, n, at, l) || l > n - at) return false;
+        if (!out.empty() && g == 0) return false;
+        if (g >= cnt || lst + g >= cnt) return false;
+        lst += size_t(g);
+        out.push_back({lst, QByteArray(reinterpret_cast<const char*>(v + at), qsizetype(l))});
+        at += size_t(l);
+    }
+    return true;
+}
+
+// set while a check of the bytes reads (-v): a file refused by a must-read cell is still checked.
+thread_local bool celvrf = false;
+
+// The test hook for a later version's cells (matrix): STRATAZIP_CELLS, a comma-separated list of
+// place:rule, where a writer puts a cell of the test feature (63; tags 380 to 383, reserved, never
+// assigned) as a later version would. Places: prp (the properties), lst (every file list of the
+// base), jrn (every journal header an entry writes), snc (the sync's records), rec (a cell record,
+// mode 0x40: the base's after its first properties, or an entry's first), rom (the attic: a room
+// .stz-tst/ registered under the rule, with one member). Rules: c, d, k, r. A must-read cell sets
+// must-read bit 4 where its writer sets bits; nothing else is set (STRATAZIP_FUTURE=mustwrite gives the
+// keep-out feature its must-write bit). Unset, as in all normal use, nothing is added.
+const quint64   celtst      = 128 + 4 * 63;             // the test feature: tag celtst + rule
+int
+futc(const char* place) {
+    static const QByteArray v = stratazip::tst::env("STRATAZIP_CELLS");
+    if (v.isEmpty()) return -1;
+    int r = -1;
+    for (const QByteArray& i : v.split(',')) {
+        const int c = i.indexOf(':');
+        if (c < 0 || i.left(c) != place || i.size() != c + 2) continue;
+        const char k = i[c + 1];
+        r = std::max(r, k == 'c' ? 0 : k == 'd' ? 1 : k == 'k' ? 2 : k == 'r' ? 3 : -1);
+    }
+    return r;
+}
+bool
+futcmr() { for (const char* p : {"prp", "lst", "jrn", "snc", "rec", "rom"}) if (futc(p) == 3) return true; return false; }
+std::vector<int> futcs(const char* place);
+// Every rule asked for in a place (a place may take several: "lst:c,lst:d").
+std::vector<int>
+futcs(const char* place) {
+    static const QByteArray v = stratazip::tst::env("STRATAZIP_CELLS");
+    std::vector<int> o;
+    for (const QByteArray& i : v.split(',')) {
+        const int c = i.indexOf(':');
+        if (c < 0 || i.left(c) != place || i.size() != c + 2) continue;
+        const char k = i[c + 1];
+        const int r = k == 'c' ? 0 : k == 'd' ? 1 : k == 'k' ? 2 : k == 'r' ? 3 : -1;
+        if (r >= 0) o.push_back(r);
+    }
+    return o;
+}
 
 // The test hook for archives "from the future" (checks): STRATAZIP_FUTURE, a comma-separated
 // list of what a writer adds as a later version would: "mayignore", "mustwrite", "mustread" (an
@@ -3665,6 +3755,17 @@ prpput(const stratazip::Archiver::prp& p, bool amd = false) {
         for (const auto& r : p.use_) { pvput(u, r[0]); pvput(u, r[1]); pvput(u, r[2]); }
         tagput(o, ptguse, u.data(), u.size());
     }
+    // the cells of a later version this archive holds (a compaction gives the new base only the
+    // carry ones), and the test hook's.
+    if (!amd) {
+        for (const auto& c : p.cel_) tagput(o, c.tag_, reinterpret_cast<const quint8*>(c.val_.constData()), size_t(c.val_.size()));
+        for (const int r : futcs("prp")) {
+            bool dup = false;
+            for (const auto& c : p.cel_) dup = dup || c.tag_ == celtst + quint64(r);
+            static const quint8 z[4] = {'c', 'e', 'l', 'l'};
+            if (!dup) tagput(o, celtst + quint64(r), z, 4);
+        }
+    }
     if (futr("tag")) { static const quint8 z[5] = {'l', 'a', 't', 'e', 'r'}; tagput(o, 200, z, 5); }
     return o;
 }
@@ -3720,7 +3821,15 @@ prpget(const quint8* d, size_t n, stratazip::Archiver::prp& p) {
             q.use_ = std::move(u); q.huse_ = true;
             break;
         }
-        default: ++q.unk_; break;                         // a later version's: stepped over
+        default: {                                        // a later version's: stepped over, and kept as a cell
+            ++q.unk_;
+            stratazip::Archiver::cel c;
+            c.tag_ = t; c.val_ = QByteArray(reinterpret_cast<const char*>(v), qsizetype(l));
+            bool rp = false;                              // an amendment's field replaces the one before
+            for (auto& o : q.cel_) if (o.tag_ == t) { o = c; rp = true; }
+            if (!rp) q.cel_.push_back(std::move(c));
+            break;
+        }
         }
     }
     q.has_ = true;
@@ -3884,6 +3993,12 @@ struct wrt {
         if (!p.has_) return true;
         if (!put(prprec(prpput(p, amd)))) return false;
         if (fst) { const std::vector<quint8> f = futrec(); if (!f.empty() && !put(f)) return false; }
+        if (fst && !amd) {                                // the base's cell record: the carried cells, and the test hook's
+            std::vector<quint8> c;
+            for (const auto& x : p.rcl_) if (x.src_ != 3) tagput(c, x.tag_, reinterpret_cast<const quint8*>(x.val_.constData()), size_t(x.val_.size()));
+            for (const int r : futcs("rec")) { static const quint8 z[6] = {'r', 'e', 'c', 'o', 'r', 'd'}; tagput(c, celtst + quint64(r), z, 6); }
+            if (!c.empty() && !rec(0, modcel, c)) return false;
+        }
         return rcvchk();
     }
     bool end(const sms& s) {
@@ -4371,6 +4486,16 @@ fnv(const QByteArray& p) { quint32 h = 2166136261u; for (char c : p) { h ^= quin
 const quint64   xtgown      = 1;
 const quint64   xtghln      = 2;
 const quint64   xtgspc      = 3;
+// ('s bars for A): tag 4, the room register, in an attic segment's list only: a count, then
+// per room its name (varint length, bytes: ".stz-xyz/"), its rule (0 to 3) and its feature (varints).
+// A room not in it is carry, as 1.2 has every room. Tags from 128 are member cells, as pairs (celprs).
+const quint64   xtgrom      = 4;
+// Where the list being written or read sits (set around the calls that make or read one): 0 a base's
+// file list, 1 a journal header, 2 an attic segment's (journal) header. For the test hook, and the
+// register: sgxrom, the rooms an attic header declares; sgxrgo, the rooms the last list read declared.
+thread_local int sgxplc = 0;
+thread_local const std::map<QByteArray, stratazip::Archiver::idx::irm>* sgxrom = nullptr;
+thread_local std::vector<std::pair<QByteArray, stratazip::Archiver::idx::irm>> sgxrgo;
 
 std::vector<quint8>
 sgxput(const std::vector<mbr>& m, size_t a, size_t b) {
@@ -4408,6 +4533,39 @@ sgxput(const std::vector<mbr>& m, size_t a, size_t b) {
         tagput(x, xtgspc, v.data(), v.size());
     }
     if (futr("listtag")) { static const quint8 z[4] = {'n', 'e', 'x', 't'}; tagput(x, 99, z, 4); }
+    // the room register (an attic header's), the rooms declared and the test hook's.
+    if (sgxplc == 2) {
+        std::map<QByteArray, stratazip::Archiver::idx::irm> rg;
+        if (sgxrom) rg = *sgxrom;
+        for (const int r : futcs("rom")) rg[QByteArrayLiteral(".stz-tst/")] = {r, 63};
+        if (!rg.empty()) {
+            std::vector<quint8> v;
+            pvput(v, rg.size());
+            for (const auto& [nm, ir] : rg) { pvput(v, quint64(nm.size())); v.insert(v.end(), nm.begin(), nm.end()); pvput(v, quint64(ir.rul_)); pvput(v, ir.ftr_); }
+            tagput(x, xtgrom, v.data(), v.size());
+        }
+    }
+    // member cells of a later version, carried with their members: a list written here is
+    // written again, so a carry cell goes on and a drop cell is left out (keep-out and must-read
+    // never reach a writer). Then the test hook's, on every member of the list.
+    {
+        std::map<quint64, std::vector<std::pair<size_t, const QByteArray*>>> bt;
+        for (size_t i = a; i < b; ++i) for (const auto& c : m[i].cel_) if (stratazip::Archiver::celrul(c.tag_) == 0 && c.tag_ >= 128) bt[c.tag_].push_back({i - a, &c.val_});
+        const char* plc = sgxplc == 0 ? "lst" : sgxplc == 1 ? "jrn" : "atc";
+        std::vector<std::vector<QByteArray>> hvs;
+        hvs.reserve(4);
+        for (const int r : futcs(plc)) if (!bt.count(celtst + quint64(r))) {
+            hvs.emplace_back(b - a);
+            std::vector<QByteArray>& hv = hvs.back();
+            for (size_t i = a; i < b; ++i) { hv[i - a] = "m" + QByteArray::number(qulonglong(i - a)); bt[celtst + quint64(r)].push_back({i - a, &hv[i - a]}); }
+        }
+        for (const auto& [t, v] : bt) {
+            std::vector<quint8> u;
+            size_t lst = 0;
+            for (const auto& [ix, val] : v) { pvput(u, ix - lst); lst = ix; pvput(u, quint64(val->size())); u.insert(u.end(), val->begin(), val->end()); }
+            tagput(x, t, u.data(), u.size());
+        }
+    }
     std::vector<quint8> o;
     pvput(o, x.size());
     o.insert(o.end(), x.begin(), x.end());
@@ -4418,6 +4576,7 @@ sgxput(const std::vector<mbr>& m, size_t a, size_t b) {
 // before ends at its columns). What follows the area is a later version's: stepped over.
 bool
 sgxget(const std::vector<quint8>& p, size_t at, std::vector<mbr>& m, size_t b, size_t n) {
+    sgxrgo.clear();
     if (at >= p.size()) return true;
     static const bool non = stratazip::tst::env("STRATAZIP_ATAGS") == "none";   // the test switch: a reader that knows none of the area's tags
     quint64 l = 0;
@@ -4430,6 +4589,26 @@ sgxget(const std::vector<quint8>& p, size_t at, std::vector<mbr>& m, size_t b, s
         size_t q = at;
         at = ve;
         if (non) continue;
+        if (t >= 128) {                                   // a member cell of a later version, kept with its members by its rule
+            std::vector<std::pair<size_t, QByteArray>> pr;
+            if (!celprs(p.data() + q, ve - q, n, pr)) return false;
+            for (auto& [ix, val] : pr) { stratazip::Archiver::cel c; c.tag_ = t; c.val_ = std::move(val); m[b + ix].cel_.push_back(std::move(c)); }
+            continue;
+        }
+        if (t == xtgrom) {                                // the room register
+            quint64 c = 0;
+            if (!pvget(p.data(), ve, q, c) || c > ve - q) return false;
+            for (quint64 i = 0; i < c; ++i) {
+                quint64 nl = 0, r = 0, f = 0;
+                if (!pvget(p.data(), ve, q, nl) || nl > ve - q) return false;
+                const QByteArray nm(reinterpret_cast<const char*>(&p[q]), qsizetype(nl));
+                q += size_t(nl);
+                if (!pvget(p.data(), ve, q, r) || r > 3 || !pvget(p.data(), ve, q, f)) return false;
+                sgxrgo.push_back({nm, {int(r), f}});
+            }
+            if (q != ve) return false;
+            continue;
+        }
         if (t == xtgown) {
             quint64 nn = 0;
             if (!pvget(p.data(), ve, q, nn) || nn > ve - q) return false;
@@ -4609,7 +4788,7 @@ struct kinf {
     std::vector<quint8>         smp;                // tbltry: a table's first bytes, for the trial
 };
 
-// tbltry, a measured variant (18 November; Q5): a table beside tables. A table is
+// tbltry, a measured variant (18 November): a table beside tables. A table is
 // coded alone (item 1), which keeps the table coder's rows and columns but loses what alike tables share
 // (samba's four codepages: 4.3% at level 4, 8.4% at level 9). Letting every neighbouring table share a run lost
 // the table coder where it matters most (Bike&Safe's tree doubled). The weighed answer: a table joins the tables
@@ -7380,6 +7559,7 @@ stratazip::Archiver::idxjrn(
             QString er;
             const std::vector<quint8> p = rawdec(c[0], c.data() + 1, c.size() - 1, rawlen, er);
             if (!er.isEmpty() || p.size() != rawlen || crcclc(p.data(), p.size()) != hcr || !jghget(p, cur.jm)) { return QString("journal entry %1: its header is corrupt").arg(k + 1); }
+            if (cur.g.atc_) for (const auto& [nm, ir] : sgxrgo) x.rom_[nm] = ir;   // the rooms this attic header declares
             for (const jmbr& j : cur.jm) { cur.g.mbr_.push_back(j.m_); cur.g.len_ += jdatsz(j); }
             pos += enclen;
             continue;
@@ -7505,7 +7685,9 @@ stratazip::Archiver::idxopn(
             isg g;
             g.hat_ = pos - qint64(rechdr);
             g.hln_ = qint64(rechdr) + qint64(enclen);          // for --test-pieces
-            if (!er.isEmpty() || p.size() != rawlen || crcclc(p.data(), p.size()) != crc || !sghget(p, g.mbr_)) {
+            const bool sok = er.isEmpty() && p.size() == rawlen && crcclc(p.data(), p.size()) == crc && sghget(p, g.mbr_);
+            if (sok && atc) for (const auto& [nm, ir] : sgxrgo) x.rom_[nm] = ir;   // the rooms an attic list declares
+            if (!sok) {
                 // a damaged file list read from its recovery record, mended in memory and said
                 std::vector<quint8> mr;
                 const qint64 sv = in.pos();
@@ -7987,6 +8169,10 @@ stratazip::Archiver::dirread(
     rsl res;
     out.clear();
     if (e.m_.knd_ != mfil) { res.msg_ = "not a file"; return res; }
+    {                                                     // a must-read cell of a later version: this file is not read (a check of the bytes, -v, still is)
+        const cel* c = nullptr;
+        if (!celvrf && celmax(e.m_.cel_, &c) == 3) { res.msg_ = "it holds a must-read field of a later version (" + celnam(c->tag_) + "), which this version cannot read: a later version can"; return res; }
+    }
     if (off >= e.m_.siz_ || len == 0) { res.oky_ = true; return res; }
     len = std::min(len, e.m_.siz_ - off);
     if (e.pcs_.empty()) return segread(in, x, e.sg_, e.off_ + off, len, out, cch, pfx);
@@ -8222,6 +8408,24 @@ stratazip::Archiver::jrnlck(
 #endif
 }
 
+// what a writer must refuse in the members' cells and the room register: the first keep-out or
+// must-read cell, named with where it is; empty when none.
+QString
+celwrt(const stratazip::Archiver::idx& x) {
+    using Z = stratazip::Archiver;
+    for (const auto& e : x.ent_) {
+        const Z::cel* c = nullptr;
+        if (Z::celmax(e.m_.cel_, &c) >= 2)
+            return "this archive holds what this version cannot write without losing it (a " + QString(Z::celrul(c->tag_) == 3 ? "must-read" : "keep-out") + " field of a later version, "
+                   + Z::celnam(c->tag_, "the list of " + QFile::decodeName(e.m_.pth_)) + "): it can be read, and only a later version can append to it, compact or repair it in place";
+    }
+    for (const auto& [nm, ir] : x.rom_)
+        if (ir.rul_ >= 2)
+            return "this archive holds what this version cannot write without losing it (the attic's room " + QString::fromUtf8(nm) + ", a later version's, feature " + QString::number(ir.ftr_)
+                   + ", " + (ir.rul_ == 3 ? "must-read" : "keep-out") + "): it can be read, and only a later version can append to it, compact or repair it in place";
+    return {};
+}
+
 QString
 stratazip::Archiver::jrnbad(
      const idx&                                                 x
@@ -8230,6 +8434,9 @@ stratazip::Archiver::jrnbad(
     const QString a = arc.isEmpty() ? QStringLiteral("<archive>") : arc;
     // a must-write bit this version does not know: read, never written.
     { const QString fe = prpchk(x.prp_, true); if (!fe.isEmpty()) return fe; }
+    // a keep-out or must-read cell of a later version, in a member's list or as a room's rule:
+    // every writer refuses, naming it (the archive's own cells, prpchk above).
+    { const QString fe = celwrt(x); if (!fe.isEmpty()) return fe; }
     // A commit read from one copy, or a recovery record from its own header: nothing is lost, but
     // what was damaged is mended first, so nothing is written over an archive that is not whole.
     if (!x.dmg_ && x.cpb_) return QString("%1 commit record(s), properties or recovery record header(s) of the archive are damaged (each was read from its copy or its own contents, so nothing is lost); nothing was written. "
@@ -8375,7 +8582,7 @@ stratazip::Archiver::jrnent(
      QFile&                                                     f
     ,idx&                                                       x
     ,const jent&                                                e0
-    ,const jsrc&                                                src
+    ,const jsrc&                                                src0
     ,jcmt*                                                      got
 ) const {
     rsl res;
@@ -8410,7 +8617,29 @@ stratazip::Archiver::jrnent(
             epn.pln_.push_back(std::move(c));
         }
     }
-    const jent& e = hpd ? epn : nown_ ? eno : e0;
+    const jent& e1 = hpd ? epn : nown_ ? eno : e0;
+    // the test hook's room (STRATAZIP_CELLS's "rom:<rule>"): a member .stz-tst/room in an entry that
+    // writes the plain attic, its room registered under the rule (sgxput).
+    jent eh;
+    jsrc sh;
+    quint64 shat = 0;
+    static const QByteArray rmd("room\n");
+    const bool hkr = !futcs("rom").empty() && !e1.atc_.empty();
+    if (hkr) {
+        eh = e1;
+        jmbr w; w.jk_ = jwrt; w.m_.pth_ = ".stz-tst/room"; w.m_.knd_ = mfil; w.m_.mod_ = 0600; w.m_.siz_ = quint64(rmd.size()); w.m_.mtm_ = 0;
+        w.m_.sha_ = cryprm::sha256(reinterpret_cast<const quint8*>(rmd.constData()), size_t(rmd.size()));
+        const size_t n0 = eh.atc_.size();
+        eh.atc_.push_back(w);
+        sh = [&, n0](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+            if (part != -2 || i != n0) return src0(part, i, p, n);
+            const qint64 k = std::min<qint64>(n, qint64(rmd.size()) - qint64(shat));
+            if (k > 0) { std::memcpy(p, rmd.constData() + shat, size_t(k)); shat += quint64(k); }
+            return std::max<qint64>(k, 0);
+        };
+    }
+    const jent& e = hkr ? eh : e1;
+    const jsrc& src = hkr ? sh : src0;
     if (e.pln_.size() > sghmbr) { res.msg_ = QString("a journal entry holds 1 to %1 members").arg(sghmbr); return res; }
     // an entry with nothing in it only to close a spread recovery group (the drive gone quiet)
     if (e.krc_.empty() && e.pln_.empty() && e.sel_.empty() && e.raw_.empty() && e.srh_.empty() && e.atc_.empty() && !(e.cls_ && x.rcv_)) { res.msg_ = "an empty journal entry"; return res; }
@@ -8524,6 +8753,7 @@ stratazip::Archiver::jrnent(
     prp np = x.prp_;
     np.ftr_[fmr] |= frjrn;
     for (const jmbr& j : e.pln_) if (j.jk_ == jpnd) { np.ftr_[fmr] |= frpnd; break; }   // plain members only
+    if (futcmr()) np.ftr_[fmr] |= frcel;                  // rules in cells (the test hook's must-read cells)
     if (!e.krc_.empty() || !e.sel_.empty()) np.ftr_[fmw] |= fwlck;
     bool srh = !e.srh_.empty();
     for (const jsel& s : e.sel_) srh = srh || !s.srh_.empty();
@@ -8537,6 +8767,11 @@ stratazip::Archiver::jrnent(
     if (e.huse_) { np.use_ = e.use_; np.huse_ = true; }  // Decide Late: the record of use rides in the amendment
     const bool amd = e.huse_ || np.ftr_[fmr] != x.prp_.ftr_[fmr] || np.ftr_[fmw] != x.prp_.ftr_[fmw] || np.ftr_[fmi] != x.prp_.ftr_[fmi];
     if (amd) { np.has_ = true; if (!w.prop(np, false, true)) return undo(w.err); }
+    {                                                     // the test hook's cell record, an entry's (its commit's cells)
+        std::vector<quint8> c;
+        for (const int r : futcs("rec")) { static const quint8 z[5] = {'e', 'n', 't', 'r', 'y'}; tagput(c, celtst + quint64(r), z, 5); }
+        if (!c.empty() && (!w.rec(0, modcel, c) || !w.rcvchk())) return undo(w.err);
+    }
     for (const auto& kb : e.krc_)
         if (!w.rec(0, sel::modkrc, kb) || !w.rcvchk()) return undo(w.err);
     if (e.cpy_)
@@ -8573,7 +8808,10 @@ stratazip::Archiver::jrnent(
         }
         struct off { wrt& w; ~off() { w.sel = nullptr; } } of{w};
         {
+            sgxplc = hm == modatc ? 2 : 1;                // where this header sits; an attic's carries the register
+            sgxrom = hm == modatc ? &e.rom_ : nullptr;
             const std::vector<quint8> pay = jghput(ent);
+            sgxplc = 0; sgxrom = nullptr;
             if (pay.size() > sghmax) return QStringLiteral("a journal entry's header too large: write fewer members at once");
             const std::vector<quint8> cod = jc.dscenc(pay, true);   // coded fast; a window its own size
             if (!w.rec(quint32(pay.size()), hm, cod, crcclc(pay.data(), pay.size())) || !w.rcvchk()) return w.err;   // an attic segment's header, mode 27
@@ -8895,6 +9133,7 @@ stratazip::Archiver::arcinfo(
     quint64 atb = 0;
     int atn = 0;
     int flm = 0;                                          // file lists read from their recovery records
+    QStringList cll;                                      // a later version's cells, by place and rule
     if ((flg & flgdir) && !in.isSequential() && fm >= 11) {
         idx x;
         const qint64 sv = in.pos();
@@ -8903,9 +9142,22 @@ stratazip::Archiver::arcinfo(
             atn = x.atn_;
             flm = x.hvm_;
             for (const auto& [p, i] : x.atl_.byp_) { atl << QString::fromUtf8(p); if (x.ent_[i].m_.knd_ == mfil) atb += x.ent_[i].m_.siz_; }
+            static const char* const rn[4] = {"carry", "drop", "keep-out", "must-read"};
+            auto byr = [&](const std::vector<cel>& v, const QString& w) {
+                std::map<std::pair<int, quint64>, int> n;
+                for (const cel& c : v) ++n[{celrul(c.tag_), c.tag_}];
+                for (const auto& [k, m] : n) cll << QString("%1: tag %2, %3%4").arg(w).arg(k.second).arg(QString::fromLatin1(rn[k.first])).arg(m > 1 ? QString(" (%1)").arg(m) : QString());
+            };
+            byr(x.prp_.cel_, "the properties");
+            { std::vector<cel> b, j; for (const cel& c : x.prp_.rcl_) (c.src_ == 3 ? j : b).push_back(c); byr(b, "the base's cell record"); byr(j, "journal entries' cell records"); }
+            std::map<std::pair<int, quint64>, int> mn;
+            for (const ient& e : x.ent_) for (const cel& c : e.m_.cel_) ++mn[{celrul(c.tag_), c.tag_}];
+            for (const auto& [k, m] : mn) cll << QString("members: tag %1, %2, on %3 member(s)").arg(k.second).arg(QString::fromLatin1(rn[k.first])).arg(m);
+            for (const auto& [nm, ir] : x.rom_) cll << QString("the room %1: feature %2, %3").arg(QString::fromUtf8(nm)).arg(ir.ftr_).arg(QString::fromLatin1(rn[std::clamp(ir.rul_, 0, 3)]));
         }
         in.seek(sv);
     }
+    if (!cll.isEmpty()) out << "cells of a later version (rules): " + cll.join("; ");
     if (atn || !atl.isEmpty()) out << QString("attic: %1 member(s), %2 bytes, in %3 segment(s) (the archive's own, in no listing, extraction, mount or search): %4")
                                           .arg(atl.size()).arg(atb).arg(atn).arg(atl.mid(0, 20).join(", ") + (atl.size() > 20 ? ", ..." : ""));
     if (pp.has_) {
@@ -9138,17 +9390,32 @@ stratazip::Archiver::arckind(
 
 // ----the properties, the feature words, what describes the archive coded fast ----
 
+QString
+stratazip::Archiver::celnam(quint64 t, const QString& where) {
+    static const char* const rn[4] = {"carry", "drop", "keep-out", "must-read"};
+    const QString w = where.isEmpty() ? QString() : " in " + where;
+    if (t < 128) return QString("tag %1%2").arg(t).arg(w);
+    return QString("tag %1 (feature %2, %3)%4").arg(t).arg(celftr(t)).arg(QString::fromLatin1(rn[celrul(t)])).arg(w);
+}
+
+int
+stratazip::Archiver::celmax(const std::vector<cel>& v, const cel** at) {
+    int r = -1;
+    for (const cel& c : v) { const int k = celrul(c.tag_); if (k > r) { r = k; if (at) *at = &c; } }
+    return r;
+}
+
 QStringList
 stratazip::Archiver::ftrnam(
      int                                                        w
     ,quint64                                                    b
 ) {
-    static const char* const nm[3][4] = {{"journal", "references", "shard catalog", "pending hashes"}, {"locks", "attic", "search index", nullptr}, {"owners", "hard links", "special files", nullptr}};
+    static const char* const nm[3][5] = {{"journal", "references", "shard catalog", "pending hashes", "rules in cells"}, {"locks", "attic", "search index", nullptr, nullptr}, {"owners", "hard links", "special files", nullptr, nullptr}};
     static const char* const wn[3] = {"must-read", "must-write", "may-ignore"};
     QStringList o;
     for (int i = 0; i < 64; ++i) {
         if (!(b >> i & 1)) continue;
-        const char* n = i < 4 && w >= 0 && w < 3 ? nm[w][i] : nullptr;
+        const char* n = i < 5 && w >= 0 && w < 3 ? nm[w][i] : nullptr;
         o << (n ? QString::fromLatin1(n) : QString("%1 bit %2 (unknown to this version)").arg(QString::fromLatin1(wn[std::clamp(w, 0, 2)])).arg(i));
     }
     return o;
@@ -9164,6 +9431,17 @@ stratazip::Archiver::prpchk(
     const quint64 ur = p.ftr_[fmr] & ~ftrknw[fmr], uw = p.ftr_[fmw] & ~ftrknw[fmw];
     if (ur) return a + "this archive needs what this version cannot read (" + ftrnam(fmr, ur).join(", ") + "): it was written by a later version, which can open it";
     if (wrt && uw) return a + "this archive holds what this version cannot write without losing it (" + ftrnam(fmw, uw).join(", ") + "): it can be read, listed and extracted, and only a later version can append to it, compact or repair it in place";
+    // the cells of a later version whose scope is the archive (the properties, a cell record):
+    // a must-read one refuses every read, a keep-out one every write; each named.
+    const cel* c1 = nullptr;
+    const cel* c2 = nullptr;
+    const int r1 = celmax(p.cel_, &c1), r2 = celmax(p.rcl_, &c2);
+    if (r1 == 3) return a + "this archive needs what this version cannot read (a must-read field of a later version, " + celnam(c1->tag_, "the properties") + "): a later version can open it";
+    if (r2 == 3) return a + "this archive needs what this version cannot read (a must-read cell of a later version, " + celnam(c2->tag_, c2->src_ == 3 ? QStringLiteral("a journal entry's cell record") : QStringLiteral("the base's cell record")) + "): a later version can open it";
+    if (wrt && (r1 == 2 || r2 == 2)) {
+        const cel* c = r1 == 2 ? c1 : c2;
+        return a + "this archive holds what this version cannot write without losing it (a keep-out field of a later version, " + celnam(c->tag_, r1 == 2 ? QStringLiteral("the properties") : QStringLiteral("a cell record")) + "): it can be read, listed and extracted, and only a later version can append to it, compact or repair it in place";
+    }
     return {};
 }
 
@@ -9224,7 +9502,7 @@ stratazip::Archiver::prpnew(
     p.lvl_ = lvl_;
     p.hid_ = true;
     const bool fix = stratazip::tst::set("STRATAZIP_PRPFIX"); // test aid: a fixed id and time, so two archives of one tree are the same bytes
-    if (pkp_.has_) { p.id_ = pkp_.id_; p.gen_ = pkp_.gen_; p.tim_ = pkp_.tim_; }
+    if (pkp_.has_) { p.id_ = pkp_.id_; p.gen_ = pkp_.gen_; p.tim_ = pkp_.tim_; p.cel_ = pkp_.cel_; p.rcl_ = pkp_.rcl_; }   // a compaction's carried cells
     else {
         // STRATAZIP_PRPFIX=<n> past 1: the fixed id varied by n (a catalog's shards, each its own id, reproducibly)
         const int fv = fix ? stratazip::tst::ival("STRATAZIP_PRPFIX") : 0;
@@ -9233,6 +9511,7 @@ stratazip::Archiver::prpnew(
     }
     p.wtr_ = QByteArrayLiteral("StrataZip 1.2.0");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
+    if (futcmr() || celmax(p.cel_) == 3 || celmax(p.rcl_) == 3) p.ftr_[fmr] |= frcel;   // rules in cells
     p.rcv_ = rcv_;
     p.enc_ = 1;
     return p;
@@ -9714,6 +9993,14 @@ stratazip::Archiver::arccmp(
     // the new archive keeps the id and the time it was made, one generation on; an
     // archive with no properties (an older format's) is given an id now.
     if (x.prp_.has_ && x.prp_.hid_) { z.pkp_ = prp(); z.pkp_.has_ = true; z.pkp_.id_ = x.prp_.id_; z.pkp_.gen_ = x.prp_.gen_ + 1; z.pkp_.tim_ = x.prp_.tim_; }
+    // a later version's cells by their rule. The properties and the base's cell record describe
+    // the archive, which the compaction writes again: carry cells go on, drop cells are left out. A
+    // journal entry's cell record describes its commit, which the compaction folds: it goes with it.
+    // (Keep-out and must-read cells never get here: jrnbad has refused.)
+    z.pkp_.cel_.clear(); z.pkp_.rcl_.clear();
+    for (const cel& c : x.prp_.cel_) if (celrul(c.tag_) == 0) z.pkp_.cel_.push_back(c);
+    for (const cel& c : x.prp_.rcl_) if (c.src_ == 1 && celrul(c.tag_) == 0) z.pkp_.rcl_.push_back(c);
+    if (!x.prp_.has_ || !x.prp_.hid_) z.pkp_.has_ = false;
     bool f11 = false;                                     // copied blocks of the newer coders keep format 11
     if (cpy)
         for (const isg& g : x.sgs_) {
@@ -9882,7 +10169,17 @@ stratazip::Archiver::arccmp(
         }
         {                                                 // the plain attic, carried
             std::vector<size_t> av;
-            for (const auto& [p, i] : x.atl_.byp_) if (x.ent_[i].alk_ < 0 && !atx.count({-1, p})) av.push_back(i);
+            // a room a later version registered goes by its rule: carry, carried with its register
+            // entry; drop, left out (the compaction rewrites the archive it describes). Keep-out and
+            // must-read rooms never get here (jrnbad).
+            auto room = [](const QByteArray& p) { const int k = p.indexOf('/'); return k < 0 ? QByteArray() : p.left(k + 1); };
+            for (const auto& [p, i] : x.atl_.byp_) {
+                if (x.ent_[i].alk_ >= 0 || atx.count({-1, p})) continue;
+                const auto rr = x.rom_.find(room(p));
+                if (rr != x.rom_.end() && rr->second.rul_ == 1) { ++c.atd_; continue; }
+                if (rr != x.rom_.end()) je.rom_[rr->first] = rr->second;
+                av.push_back(i);
+            }
             const std::vector<const atced*> ad = atcadd(-1);
             if (av.size() + ad.size() > sghmbr) return undo("the attic holds too many members");
             je.atc_ = atcmbr(av, ad);
@@ -10143,6 +10440,7 @@ stratazip::Archiver::dirdec(
         if (!r.oky_) return r;
         r.oky_ = false;
         bcache cch(quint64(64) << 20);
+        struct vg { bool o; vg(bool w) : o(celvrf) { celvrf = !w; } ~vg() { celvrf = o; } } vgd(wr || lst);
         for (size_t i = 0; i < x.ent_.size(); ++i) {
             if (!x.live(i)) continue;
             const ient& e = x.ent_[i];
@@ -10153,6 +10451,10 @@ stratazip::Archiver::dirdec(
                 continue;
             }
             if (!pthsaf(m.pth_)) { r.msg_ = "an unsafe path in the archive: " + QFile::decodeName(m.pth_); return r; }
+            if (wr) {                                     // refusal by scope: a must-read cell of a later version leaves its member out, named; the rest come out
+                const cel* c = nullptr;
+                if (celmax(m.cel_, &c) == 3) { if (!d.rfd_++) d.rfw_ = QFile::decodeName(m.pth_) + " (" + celnam(c->tag_) + ")"; continue; }
+            }
             if (m.knd_ == mdir) { ++d.dir_; if (wr) { const QString e2 = mkd(m.pth_); if (!e2.isEmpty()) { r.msg_ = e2; return r; } dirs.push_back(m); } continue; }
             if (m.knd_ == mlnk) { ++d.lnk_; if (wr) lnks.push_back(m); continue; }
             ++d.fil_;
@@ -10191,6 +10493,7 @@ stratazip::Archiver::dirdec(
     if (!in.isSequential()) {
         jwk jw;
         jrn = jwalk(in, jw).isEmpty() && (!jw.cmt.empty() || jw.dmg);   // a damaged journal is read through the index, which says so
+        if (!jrn) { prp pq; prpld(in, pq); jrn = pq.ftr_[fmr] & frcel; }   // rules in cells: through the index, which refuses by scope
         if (!in.seek(0)) { res.msg_ = "cannot seek"; return res; }
     }
     std::function<QString(std::vector<quint8>&)> dfn;
@@ -10369,6 +10672,11 @@ stratazip::Archiver::arcslv(
             if (!known(mod) || mod == modend || mod == modcmt || mod == modsgh) { pos = nxt; continue; }
         }
         if (mod == modend) { bend = true; if (eor < 0) eor = pos; break; }
+        if (mod == modcel && raw == 0 && enc <= (quint32(1) << 30)) {   // the base's cell record, its cells by their rule
+            std::vector<quint8> q(enc);
+            if (f.seek(pos + qint64(rechdr)) && rdful(f, q.data(), qint64(enc)) == qint64(enc) && crcclc(q.data(), q.size()) == crc && !celget(q.data(), q.size(), 1, x.prp_.rcl_))
+                v.lst_ << QString("the cell record at byte %1 does not frame: its cells are lost").arg(pos);
+        }
         if (mod == modrcv || mod == modprp || modsov(mod)) { pos = nxt; continue; }   // the properties are read below, by prpld
         if (mod == modsgh || mod == modatc) {
             isg g;
@@ -10575,6 +10883,10 @@ stratazip::Archiver::arcslv(
         const ient& e = x.ent_[i];
         mbr y = e.m_;
         y.ref_ = 0;
+        {                                                 // a keep-out or must-read cell of a later version: this version cannot write the file faithfully
+            const cel* c = nullptr;
+            if (celmax(y.cel_, &c) >= 2) { v.lst_ << QFile::decodeName(y.pth_) + ": it holds a later version's " + (celrul(c->tag_) == 3 ? "must-read" : "keep-out") + " field (" + celnam(c->tag_) + "), so it is left out: a later version can salvage it"; continue; }
+        }
         if (y.knd_ == mfil && y.siz_ == 0) y.sha_ = cryprm::sha256(nullptr, 0);
         if (y.knd_ == mfil && y.siz_) {
             cryprm::sha256ctx hc;
@@ -10609,6 +10921,14 @@ stratazip::Archiver::arcslv(
         prpld(f, op);
         if (op.has_ && op.hid_) { z.pkp_ = prp(); z.pkp_.has_ = true; z.pkp_.id_ = op.id_; z.pkp_.gen_ = op.gen_ + 1; z.pkp_.tim_ = op.tim_; }
         else if (x.hsa_) { z.pkp_ = prp(); z.pkp_.has_ = true; z.pkp_.hid_ = true; std::memcpy(z.pkp_.id_.data(), x.aid_.data(), 16); }   // the properties lost, the id the key records name, so a carried lock still belongs
+        // the archive's own cells, as a compaction takes them: carry on, drop left out; a keep-out
+        // or must-read one, which this version cannot write faithfully, stops the salvage, named.
+        if (op.has_ && celmax(op.cel_) >= 2) return undo(arc + ": " + prpchk(op, true));
+        for (const cel& c : op.cel_) if (celrul(c.tag_) == 0) z.pkp_.cel_.push_back(c);
+        for (const cel& c : x.prp_.rcl_) {
+            if (celrul(c.tag_) >= 2) return undo(arc + ": " + prpchk(x.prp_, true));
+            if (c.src_ == 1 && celrul(c.tag_) == 0) z.pkp_.rcl_.push_back(c);
+        }
     }
     const fsrc rs = [&](size_t i, quint64 off, quint8* p, qint64 n, QString& er) -> qint64 {
         std::vector<quint8> d;
@@ -13580,6 +13900,10 @@ stratazip::Archiver::dirsub(
         const mbr& m = e.m_;
         const QByteArray r = rel(p);
         if (r.isEmpty()) { if (m.knd_ == mdir) dirs.push_back({odr, m}); continue; }
+        {                                                 // refusal by scope, as in extraction
+            const cel* c = nullptr;
+            if (celmax(m.cel_, &c) == 3) { if (!d.rfd_++) d.rfw_ = QFile::decodeName(m.pth_) + " (" + celnam(c->tag_) + ")"; continue; }
+        }
         const int sl = int(r.lastIndexOf('/'));
         if (sl > 0) { const QString er = mkd(r.left(sl)); if (!er.isEmpty()) { res.msg_ = er; return res; } }
         const QString t = fp(r);
@@ -13869,6 +14193,16 @@ stratazip::Archiver::arcqck(
                 quint64 t = 0, l = 0;
                 if (!vi(q, t) || !vi(q, l) || l > quint64(e - q)) { ++badprops; notes << QString("%1: properties at %2 do not frame").arg(where).arg(at); break; }
                 if (t == 2 && aid.isEmpty()) aid = QByteArray(reinterpret_cast<const char*>(b + q), qsizetype(l));
+                if (celrul(t) == 3 && t >= 128) bad << QString("%1: the properties at %2 hold a must-read field of a later version (%3): this version cannot read the archive").arg(where).arg(at).arg(celnam(t));   // as -v refuses
+                q += qint64(l);
+            }
+        }
+        if (mod == 0x40 && raw == 0 && payok) {               // a cell record, its cells by their rules, as -v reads them
+            auto vi = [&](qint64& a, qint64 e, quint64& v) { v = 0; for (int sh = 0; a < e && sh < 64; sh += 7) { const quint8 c = b[a++]; v |= quint64(c & 127) << sh; if (!(c & 128)) return true; } return false; };
+            for (qint64 q = p, e = p + enc; q < e;) {
+                quint64 t = 0, l = 0;
+                if (!vi(q, e, t) || !vi(q, e, l) || l > quint64(e - q)) { bad << QString("%1: a cell record at %2 whose cells do not frame").arg(where).arg(at); break; }
+                if (celrul(t) == 3) bad << QString("%1: a cell record at %2 holds a must-read cell of a later version (%3): this version cannot read the archive").arg(where).arg(at).arg(celnam(t));
                 q += qint64(l);
             }
         }

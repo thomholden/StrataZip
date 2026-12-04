@@ -22,8 +22,8 @@ a coder can still walk, check and list every archive.
 - **Varints**, where used, are LEB128: 7 bits a byte, low bits first, the top bit set on every
   byte but the last.
 - **Format 11 is final from StrataZip 1.2 on.** Nothing in it is changed or taken away. What a
-  later version adds comes through the four ways of growing below (tags, feature bits, the
-  step-over range, the attic), never a format 12 for things a 1.2 can step over.
+  later version adds comes as cells, each with its rule, or as a new mode or bit (How format 11
+  grows, below), never a format 12 for things a 1.2 can step over.
 
 | Format | Magic | Written by | Adds |
 |---|---|---|---|
@@ -97,7 +97,8 @@ anything.
 | 26 | 0 | **the properties** (below) |
 | 27 | header | **an attic segment's header** (below): a segment header whose members are the archive's |
 | 28 | data | **a block coded after a reference's files**: version (1) · the files read first (count, 1, at least 1; each its SHA-256, 32) · how many of their last bytes, end to end, at most 4 MiB (varint) · the level (1) · the block. **Version 1** (levels 7 to 10): cm10's block, whose model read those bytes first without coding them. **Version 2** (levels 1 to 6): mode 1's LZ block, unfiltered, decoded with those bytes before it as its history, so that its matches may reach into them; its repeat offsets start as mode 1's do. The files come from the archives the properties name (tag 10), or from the archive's own attic (`.stz-ref/`, below); a reader without them refuses the block, naming the reference. Any other version is refused |
-| 0x40 to 0x5F | 0 | **the step-over range**: a later version's records (below) |
+| 0x40 | 0 | **a cell record** (1.3): cells, each with its rule (How format 11 grows, below); the first of the step-over range, so 1.2 steps over it |
+| 0x41 to 0x5F | 0 | **the step-over range**: a later version's records (below) |
 | 0x7E | 0 | a journal entry's commit (80 bytes, written twice) |
 | 0x7F | 0 | the end record (16 bytes) |
 
@@ -125,7 +126,8 @@ written just before the base's end record**, far from the first. Raw length 0, t
 stored (never coded), its CRC over the payload, at most 65,536 bytes.
 
 The payload is tagged fields: a tag (varint), a length (varint), then that many bytes. **A
-reader steps over a tag it does not know.** The tags of 1.2:
+reader steps over a tag it does not know**, and from 128 up obeys its rule (How format 11 grows,
+below). The tags of 1.2:
 
 | Tag | Length | |
 |---|---|---|
@@ -170,6 +172,7 @@ A writer sets a bit when it first writes what the bit names. The bits of 1.2:
 | must-read | 1 | references | blocks may be coded after other archives' files (mode 28): a reader needs those archives |
 | must-read | 2 | shard catalog | the tree is in other archives, its shards: the archive's own tree is empty and its attic member `.stz-shard/route` routes each path to a shard; a reader that does not route shows nothing |
 | must-read | 3 | pending hashes | journal members of kind 4, patches whose result's SHA-256 is pending (the journal, below); a reader that does not know them would match a later patch against a hash that is not the file's |
+| must-read | 4 | rules in cells | a must-read cell somewhere (How format 11 grows, below); 1.3 and later read on and refuse at the cell's scope, an older reader refuses the archive |
 | must-write | 0 | locks | key records and sealed segments (modes 21 to 23); a writer that does not carry them loses them |
 | must-write | 1 | attic | attic segments (mode 27) |
 | must-write | 2 | search index | search segments (mode 25), kept current by every commit |
@@ -189,27 +192,104 @@ routed to one shard, the one added last when two hold it.
 Every other bit is a later version's. Every reader of format 11 frames modes 21 to 27; the
 bits say what an archive holds, and let a later version name what an older one lacks.
 
-## The four ways format 11 grows
+## How format 11 grows: cells
 
-| A later version adds | Through | A 1.2 reader |
+Everything a later version adds to format 11 is a **cell**: a tag, a length and a value (varints for
+the tag and the length) in one of the tagged places below. The tag says what the cell is and, from
+128 up, what a program that does not know it must do with it: its **rule**. So a reader or a writer
+meets every unknown thing the same way, in every place, and the archive-wide feature bits are the
+summary of the cells beneath them. Only what cannot be stepped over at all (a new coder, a new kind of
+member or of patch) needs a mode or a bit of its own: the end of this chapter.
+
+### The rule, in the tag
+
+| Tag | Rule | A reader that does not know the tag | A writer that does not know it |
+|---|---|---|---|
+| below 128 | carry | steps over it | in a place it writes again whole (the properties, a sync record), copies it; in a file list, which it may cut differently, leaves it out |
+| 128 + 4k | carry | steps over it | copies it unchanged into what it writes again, with its member |
+| 128 + 4k + 1 | drop | steps over it | leaves it out of what it writes again (it describes that, and may then be stale) |
+| 128 + 4k + 2 | keep-out | steps over it | refuses to write: to append, compact or salvage (a repair, which only gives bytes back, still mends it) |
+| 128 + 4k + 3 | must-read | refuses at the cell's scope (below), naming the cell | refuses to write |
+
+`k` is the **feature**: tags 128 + 4k to 128 + 4k + 3 are one feature under its four rules, and a
+feature's rule is fixed when its number is given, as a version is. The rules are a ladder of how far a
+cell's meaning reaches (itself; what it describes; the archive's writes; every read), so a container's
+rule is the highest of its cells'. A tag from 128 takes two bytes as a varint.
+
+A writer **leaves** what it does not write again: an append adds an entry after the last and changes
+nothing before it, so every cell already written stands. A writer that **copies** records byte for byte
+(a repair from parity or a twin, a compaction copying a segment still compressed) keeps every cell in
+them, whatever its rule. Only what a writer **writes again** is sorted by the rules. And when a writer
+removes what a cell describes (a file deleted, a commit folded into a new base), the cell goes with it.
+
+### The places
+
+| Place | Its cells | A must-read cell's scope |
 |---|---|---|
-| a field of the archive's own | a tag in the properties | steps over it |
-| a field of a member (extended attributes, ACLs, birth times, sparse maps) | a tag in the file lists' extension area, with a may-ignore bit | steps over it, extracts everything else |
-| a record a reader may skip (a saved index, a manifest) | a mode of the step-over range | skips it, its CRC checked |
-| a new coder, a new kind of member, a new kind of patch | a new mode or tag, with a must-read bit | names the feature it lacks |
-| the archive's own files (notes, sync state) | members of the attic | leaves them out of the tree |
+| the properties (mode 26) | tagged fields, as before; below 128, 1.2's tags or carry | the archive |
+| a file list's or a journal header's extension area | from tag 128, **member cells**: per member, its index (the gap from the last, from 0 for the first), the value's length and the value, all varints, so a writer that cuts the members into other segments carries each value with its member | the members it names |
+| a sync record (`snc/rep/` in the attic) | tagged fields, as before | the sync of the folders it describes |
+| a cell record (mode 0x40) | its whole payload is cells | the archive |
+| an attic room | declared in the room register (below), with its rule and feature | the room: its feature stops, the tree reads |
 
-### The step-over range (modes 0x40 to 0x5F)
+**The cell record** (mode 0x40; raw length 0; its CRC over its payload) is a step-over record whose
+payload is cells. In the base, after the first properties, it describes the archive, and a compaction
+writes it again in the new base with its carry cells. As a journal entry's record it describes that
+entry's commit, and a compaction, folding the commit into the new base, folds the record with it. A
+cell record whose cells do not frame is damage. 1.2 steps over it as it steps over every record of the
+range.
 
-None is used by 1.2. A record in the range has raw length 0 and its CRC over its payload. A
-reader skips it, still checking its CRC; it is still inside a commit's SHA-256 and under the
-recovery records, so a repair mends it as it mends any record. It is not part of the data and
-not counted in the end record. Compaction does not carry a record it does not know.
+**The room register** (extension tag 4, in an attic segment's file list only): a count, then per room
+its name (a varint length and the bytes, `.stz-xyz/`), its rule (0 to 3) and its feature (varints). A
+room not in the register is carry, as 1.2 keeps every room. A compaction carries a carry room with its
+entry in the register and leaves out a drop room; a keep-out or must-read room stops every writer, and
+a must-read room stops its own feature in a reader while the tree reads.
 
-**Numbers kept for tests.** StrataZip's self-test writes archives "from the future" with tag 200
-in the properties, tag 99 in the file lists' extension area, records of modes 0x41 and 0x60, and
-bit 40 of each feature word, to prove that readers handle what they do not know as this page says.
-No version assigns them.
+### Refusal by scope, and must-read bit 4
+
+A reader refuses a must-read cell it does not know at the smallest unit that holds it, and names it:
+the members a list's cell names (the rest extract; those are left out and listed, and the exit code is
+1), a room or a sync record (that feature stops), or else the archive. A check of the bytes (`-v`)
+still checks every byte of a refused member. **Must-read bit 4, "rules in cells"**, is set whenever the
+archive holds a must-read cell anywhere, so a reader older than cells (1.2) refuses the archive and
+names the bit, while 1.3 and later know the bit and refuse by scope. A keep-out feature also takes a
+must-write bit of its own, so an older writer knows before it starts, and names it.
+
+### What each writer does with a cell it does not know
+
+| Writer | carry | drop | keep-out, must-read |
+|---|---|---|---|
+| an append (a sync, a mount writing, `--seal`, `--index`) | leaves every cell; a sync record it writes again keeps its carry cells | leaves every cell; a sync record it writes again loses its drop cells | refuses; a sync record's refuses only the sync of that folder and a compaction |
+| a compaction | carried: the properties, the base's cell record, member cells, sync records, rooms | left out | refuses, the file unchanged |
+| a repair (`--repair`) | every byte given back, every cell with it | the same | the same: a repair restores bytes and writes nothing new |
+| `--from` | carries no cell of the base, whatever its rule: it makes a new archive from the folder, reusing the base's coded bytes only where they are what it would write | the same | the same |
+| `--salvage` | carried: the archive's own cells and member cells (it writes the tree, so no sync record or room) | left out | the archive's own refuse the salvage; a member's leave that member out, named |
+
+### Numbers kept
+
+- **For tests, never assigned:** bit 40 of each feature word; tag 99 in the extension areas (below 128:
+  carry); tag 200 in the properties (feature 18, carry); modes 0x41 and 0x60; **feature 63** (tags 380
+  to 383), which StrataZip's self-test writes in every place under every rule, and the room `.stz-tst/`,
+  which it registers. The self-test writes archives "from the future" with all of them, to prove that
+  readers and writers handle what they do not know as this page says.
+- **Feature 0** is set aside for the commit index, the first feature after 1.3's cells: a drop cell in
+  a cell record, a checkpoint of the tree every so many commits, so an opening replays at most that
+  many.
+
+### A step-over record that is not a cell record
+
+Modes 0x41 to 0x5F are a later version's records with no cells: raw length 0, the CRC over the
+payload. A reader skips one, still checking its CRC; it is inside a commit's SHA-256 and under the
+recovery records, so a repair mends it as any record. It is not part of the data and not counted in
+the end record. A compaction does not carry one it does not know. 1.2 and 1.3 use none.
+
+### Beyond cells
+
+A new coder, a new kind of member or of patch, or anything else a reader cannot step over, is a new
+mode or kind with a must-read bit; anything every writer must keep, a must-write bit. A writer sets a
+bit when it first writes what the bit names, and **turns on a new must-read or must-write bit in an
+archive it did not create only when the user says so** (or uses an option that needs it, which says
+once what it costs older versions).
 
 ## Recovery records (mode 3)
 
@@ -353,7 +433,8 @@ same path (in the journal) wins.
 **The extension area** (format 11) is a varint length L, then L bytes of tagged fields: a tag
 (varint), a length (varint), a value. A list with nothing extra has L = 0, one byte. **An
 unknown tag is stepped over**, and so is anything after the area. A list written before the
-area existed ends at its last column; a reader takes that as an empty area. The tags of 1.2:
+area existed ends at its last column; a reader takes that as an empty area. Tags from 128 are
+member cells, with their rules (How format 11 grows, above). The tags below 128:
 
 - **1, owners.** A table of names: a count (varint), then each name as a length (varint) and
   its bytes. Then per member, in order: a varint 0 when its owner is not known; else its user
@@ -368,6 +449,9 @@ area existed ends at its last column; a reader takes that as an empty area. The 
   st_rdev). Each is an empty file in the columns (size 0, the SHA-256 of nothing), so a reader
   that does not know the tag has an empty file in its place. A member with this tag and a size
   is an error.
+- **4, rooms** (1.3; in an attic segment's list only). The room register (How format 11 grows,
+  above): a count (varint), then per room its name (a varint length and the bytes), its rule and
+  its feature (varints).
 
 Owners and hard links are given back only when asked (`--same-owner`), or as root: a user
 name is looked up first, its number used when the machine has no such name. A special file
@@ -392,8 +476,12 @@ of its own, a room:
 | `snc/` | `--sync` | each replica's record, and the texts a merge needs (below) |
 | `.stz-ref/` | `--embed-refs` | the files of a reference that the archive's blocks read (mode 28), each as `.stz-ref/<its SHA-256 in lower-case hex>`, mode 0600. A reader decoding a mode 28 block finds such a file here, by its content, when no reference archive is given |
 | `.stz-shard/` | a shard catalog | `.stz-shard/route` (the feature bits, above) |
+| `.stz-tst/` | StrataZip's self-test only | a room "from the future", registered under each rule in turn; never in an archive a user makes |
 
-A later version adds rooms of its own, each named `.stz-` and three letters, and lists it here.
+A later version adds rooms of its own, each named `.stz-` and three letters, lists it here, and
+declares it in the room register with its rule and feature. A room holds what the archive keeps for
+itself and cannot rebuild from the rest of it, and outlives one commit; derived data (an index, a
+checkpoint) is a cell, never a room.
 
 #### The sync's members of the attic
 
@@ -411,7 +499,8 @@ mode 0600:
 | `snc/bas/<lock id in hex>/<SHA-256 in hex>` | that lock's attic, sealed | the same, for the lock's paths |
 
 A record is tagged fields, as the properties are (varint tag, varint length, value; an unknown
-tag stepped over; signed numbers zigzag-coded):
+tag stepped over, and kept by its rule when the record is written again; signed numbers
+zigzag-coded):
 
 | Tag | Field | Value |
 |---|---|---|
@@ -711,9 +800,10 @@ metadata, the raw lengths, the inner modes or the data. Commits count only the p
 | an unknown must-read bit | refuses, naming the bit |
 | an unknown must-write bit | reads; refuses to append, compact or repair in place, naming the bit |
 | an unknown may-ignore bit | reads and writes as if it were not set |
-| an unknown tag in the properties | steps over it |
-| an unknown tag in a file list's extension area | steps over it |
-| a mode in 0x40 to 0x5F | steps over it, checking its CRC |
+| an unknown tag in the properties | steps over it (1.3: a must-read cell refuses the archive, naming it) |
+| an unknown tag in a file list's extension area | steps over it (1.3: a must-read cell leaves out the members it names, naming it) |
+| an unknown cell anywhere, when it writes | carries, drops or refuses by the cell's rule (How format 11 grows) |
+| a mode in 0x40 to 0x5F | steps over it, checking its CRC (1.3 reads 0x40's cells by their rules) |
 | any other unknown mode | refuses, naming the mode |
 | both copies of the properties damaged | warns, and reads on |
 | a key record with an unknown flag, or of an unknown version | refuses the archive, naming why (a later version that adds a flag also sets a feature bit) |

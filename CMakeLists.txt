@@ -29,6 +29,7 @@ set_target_properties(stratazip_c PROPERTIES LINKER_LANGUAGE C)
 target_compile_definitions(stratazip_c PRIVATE Z_PREFIX)
 
 add_executable(stratazip
+    src/celltest.cpp
     src/cuttest.cpp
     src/drivetest.cpp
     src/formattest.cpp

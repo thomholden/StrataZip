@@ -63,7 +63,7 @@ def code_kinds(src):
 
 def code_bits(src):
     h = read(os.path.join(src, "stratazip.h"))
-    names = need(re.search(r"nm\[3\]\[4\]\s*=\s*\{(.*?)\};", read(os.path.join(src, "stratazip.cpp")), re.S), "the bits' names in stratazip.cpp").group(1)
+    names = need(re.search(r"nm\[3\]\[\d+\]\s*=\s*\{(.*?)\};", read(os.path.join(src, "stratazip.cpp")), re.S), "the bits' names in stratazip.cpp").group(1)
     rows = re.findall(r"\{([^{}]*)\}", names)
     out = set()
     for w, pre in enumerate(("fr", "fw", "fi")):

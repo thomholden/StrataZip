@@ -60,7 +60,7 @@
 //                                  --compact: a command signs once, after its last commit;
 //                                  the drive at unmount, when a lock is shut, and once --sign-every
 //                                  seconds have passed with commits unsigned
-//   --sign-pwfile <f>              the signing key's password file (Q2): --pwfile is then the lock's
+//   --sign-pwfile <f>              the signing key's password file: --pwfile is then the lock's
 //                                  or --key's; without it, --pwfile with --sign-with is the key's
 //   --sign-every <s>              the drive's interval, 300 by default; 0 signs every commit
 //   --pad: a new lock padded: every record sealed under it has the
@@ -198,6 +198,7 @@ namespace p15 { void run(const std::function<void(bool, const QString&)>& chk, i
 namespace p17 { void run(const std::function<void(bool, const QString&)>& chk); }   // loosetest.cpp
 namespace p20 { void run(const std::function<void(bool, const QString&)>& chk, int ncm, int step); }   // historytest.cpp
 namespace p23 { void run(const std::function<void(bool, const QString&)>& chk); }   // shardtest.cpp
+namespace q01 { void run(const std::function<void(bool, const QString&)>& chk); }   // celltest.cpp (the cell matrix)
 namespace d2 { void run(const std::function<void(bool, const QString&)>& chk); }    // drivetest.cpp
 
 namespace {
@@ -6012,7 +6013,9 @@ slftst() {
     // shard collections: -c --shards, reading through the catalog, --add-shard (newest
     // wins, refresh), a missing shard, a foreign one, the commands that refuse; --test-p23 alone.
     p23::run(chk);
-    d2::run(chk);                                         // owners, hard links, special files on the drive
+    d2::run(chk);
+    // the cell matrix: four rules, seven places, five writers and the readers; --test-q1 alone.
+    q01::run(chk);                                         // owners, hard links, special files on the drive
 
     out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
     return bad ? 1 : 0;
@@ -7275,6 +7278,12 @@ mainrun(int argc, char* argv[]) {
         out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
         return bad ? 1 : 0;
     }
+    if (arg.value(0) == "--test-q1") {                     // the cell matrix
+        int bad = 0;
+        q01::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
+        out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
+        return bad ? 1 : 0;
+    }
     if (arg.value(0) == "--test-p23") {                    // shard collections
         int bad = 0;
         p23::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
@@ -7353,7 +7362,7 @@ mainrun(int argc, char* argv[]) {
     // stage 2: removing ways, signing as commits are made.
     bool rpw = false;
     QStringList rks;
-    QString sgw, rpf, sgpf;                                 // Q2: --sign-pwfile, the signing key's own password file
+    QString sgw, rpf, sgpf;                                 // --sign-pwfile, the signing key's own password file
     // the sync's options.
     stratazip::Sync::opt so;
     bool scf = false, sun = false, ivg = false;
@@ -7519,7 +7528,7 @@ mainrun(int argc, char* argv[]) {
     QTextStream err(stderr);
     stratazip::Sync::cmpset(rag, rfg);                // what this command's compactions do with replicas
     if (ixf && mod.isEmpty()) mod = "IX";                   // --index alone is the command
-    // Q2: one password file cannot be two secrets. With --sign-with and
+    // one password file cannot be two secrets. With --sign-with and
     // --pwfile, the file is the signing key's (as before) unless --sign-pwfile names the key's own; asked
     // for a lock (-p) or a key (--key) too with only the one file, the command stops and says so.
     if (!sgw.isEmpty() && sgpf.isEmpty() && !pwfile.isEmpty() && (spw || !kys.isEmpty())) {
@@ -8528,6 +8537,10 @@ mainrun(int argc, char* argv[]) {
             const stratazip::Archiver::rsl r = sp.empty() ? zip.dirdec(lv, pos[1], &d) : zip.dirsub(lv, sp, pos[1], {}, &d);
             if (!r.oky_) { err << "error: " << whyfal(r.msg_, pos[1]) << "\n"; return 1; }
             err << dstprn(d) << "\n";
+            if (d.rfd_) {                                 // refusal by scope: the rest came out, these did not
+                err << "error: " << d.rfd_ << " member(s) left out: each holds a must-read field of a later version, which this version cannot read (the first: " << d.rfw_ << "); a later version can extract them\n";
+                return 1;
+            }
             return 0;
         }
         // One stream: written to a temporary name beside <out>, renamed when whole.

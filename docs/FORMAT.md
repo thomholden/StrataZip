@@ -164,7 +164,7 @@ Three 64-bit words in the properties, as the ext file systems have them:
 - **may-ignore**: a reader that does not know a set bit carries on. (1.2's compaction drops a
   may-ignore bit it does not know, as it drops what the bit names.)
 
-A writer sets a bit when it first writes what the bit names. The bits of 1.2:
+A writer sets a bit when it first writes what the bit names. The bits of 1.2 and 1.3:
 
 | Word | Bit | Name | What it names |
 |---|---|---|---|
@@ -176,6 +176,7 @@ A writer sets a bit when it first writes what the bit names. The bits of 1.2:
 | must-write | 0 | locks | key records and sealed segments (modes 21 to 23); a writer that does not carry them loses them |
 | must-write | 1 | attic | attic segments (mode 27) |
 | must-write | 2 | search index | search segments (mode 25), kept current by every commit |
+| must-write | 3 | commit records | commits named (writer, count) by their cell records and the writer table (Names and time, below); a writer that does not know them would add an unnamed commit, or fold names a later commit relies on. Set from the start in an archive 1.3 makes; in an older one only by `--upgrade` |
 | may-ignore | 0 | owners | owners in the file lists' extension area |
 | may-ignore | 1 | hard links | hard links in the file lists' extension area |
 | may-ignore | 2 | special files | FIFOs, sockets and devices in the file lists' extension area |
@@ -265,6 +266,103 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 | `--from` | carries no cell of the base, whatever its rule: it makes a new archive from the folder, reusing the base's coded bytes only where they are what it would write | the same | the same |
 | `--salvage` | carried: the archive's own cells and member cells (it writes the tree, so no sync record or room) | left out | the archive's own refuse the salvage; a member's leave that member out, named |
 
+### Names and time: the cells 1.3 knows
+
+1.3 writes cells of five features of its own (tag 128 + 4 × feature + rule):
+
+| Feature | Tag | Rule | Where | Value |
+|---|---|---|---|---|
+| 0 | 129 | drop | an entry's cell record | the **commit index**: the tree as it stood before the entry, and where its data lies (below) |
+| 1 | 132 | carry | an entry's cell record; the base's | a commit's **name** when it is not the expected one: the writer's index and its count, two varints. In the base's cell record, the base's name |
+| 2 | 136 | carry | an entry's cell record | the writer's **own clock** (8 bytes, ns since the epoch, little-endian) when the commit's recorded time had to be later (time rule 1, below) |
+| 3 | 140 | carry | an entry's cell record | a **time from outside**: a varint kind (1 an author's time, 2 a committer's, as git keeps them) and 8 bytes of ns; shown, never what `--at` resolves by |
+| 4 | 144 | carry | an entry's cell record | a writer's **arrival**: its index (a varint), its id (16 bytes) and its label (UTF-8, to the end) |
+
+**A commit's name** is a path: the archive (its id, tag 2 of the properties), the writer, and the
+writer's own count, which never starts again. It is read as `writer:count`, the writer by its label
+(`laptop:42`). Writer 0 is what wrote before the archive named its commits: the base of a new archive
+is `0:0`, and every commit of an archive made by StrataZip 1.2 is `0:<its number>`. Each commit is
+**expected** to be the writer before it, its count plus one (the first after the base: the base's
+name, plus one); its name is written (feature 1) only when it is not. A writer's next count is one more
+than the highest it has reached in the archive: in the writer table, in the base's name, in the
+journal.
+
+**The writer table.** A writer is 16 bytes of id (StrataZip takes them from SHA-256 over
+`stratazip writer`, the machine's id and the user's name) and a label (the host's name). One new to
+the archive **arrives** as a cell of its first commit (feature 4), with the next free index (1 up). A
+compaction consolidates the arrivals into the room **`.stz-wtr/`** of the new base's own attic
+segment: a member `.stz-wtr/<index>` per writer (decimal), mode 0600, holding its id (16 bytes), the
+highest count it had reached (a varint) and its label; the room registered (carry, feature 1). The new
+base's cell record holds its name: the name of the last commit it folded. So no count is ever used
+twice, and a compaction leaves no journal of its own for the names.
+
+**The base's attic segment.** A base may hold attic segments (mode 27) after the tree's segments,
+framed as the tree's are; every reader of format 11 frames them, and their data counts in the end
+record's totals. 1.3 writes one there for `.stz-wtr/`; a journal entry's attic segment is as before.
+
+**Time.** A commit's recorded time (the commit record's) obeys three rules:
+1. it is the writer's clock, **never before the commit before it** (nor the base's time): a writer
+   whose clock is behind records that time plus one nanosecond and keeps its own reading (feature 2).
+   One behind by more than an hour says so once ("one of the clocks is wrong");
+2. `--at <time>` reads the journal as a **prefix**: the commits before the first one recorded later
+   than the time asked. A commit written by its writer's clock before that time but recorded after it
+   (rule 1 dragged it) is named in a note;
+3. times from outside (git's author and committer times) are kept in cells (feature 3), shown, and
+   never resolved by `--at`.
+
+### The commit index (feature 0)
+
+An archive that names its commits (must-write bit 3) holds, in the cell record of every 256th entry after
+the first (the 257th, the 513th, ...), a cell of feature 0: the index as it stood **before that entry**.
+An opening may start from the newest one and replay only the entries from it on; it still **hashes every
+entry**, as a walk always has, so what an opening proves is unchanged. It is a drop cell: derived from the
+journal, rebuilt by whoever knows it, left out by any writer that rewrites what it describes (a compaction
+leaves none), stepped over by 1.2 with its cell record. An archive with a lock (a key record anywhere in
+its journal) has none written after the lock, and an opening never starts from one in it: a sealed tree is
+never described in clear.
+
+Its value, all varints unless said:
+1. its version, 1; the entries it stands after (the entry it is in, counted from 0); the base's segment
+   count (the base lays them out first);
+2. the journal's segments it needs (every one a live member's data lies in, and every search segment), in
+   the archive's order, each: its header's place (from the base's end for the first, then from the one
+   before), the header record's whole length, its data's length, one byte of flags (1 it holds deflate
+   streams unwrapped, 2 a search segment, 4 the attic's), its records' count, and each record: its
+   payload's place (from the end of the record before, or of the header), its raw and payload lengths,
+   its CRC-32 (4 bytes, little-endian), its mode (1 byte), and its group record's number in the segment
+   plus 1 (0 for none). A segment's number is the base's own for the base's, then the base's count plus
+   its place in this list;
+3. the live members, the tree's and the attic's, in the order the journal last wrote them, each: its path
+   front-coded on the one before (the bytes shared, the bytes that follow, those bytes); one byte, the
+   kind (0 to 2) plus 8 (the same content as an earlier file), 16 (the attic's) and 32 (owners known);
+   its permission bits; its time (zigzag: 2n, or −2n−1 for negative n); a file's size and its SHA-256
+   (32 bytes); a link's target (its length, its bytes); with owners, the user and group numbers, the
+   user's and the group's names (each its length, its bytes); its hard-link group; its special kind
+   (1 byte) and device number. Then, for a file that is not empty, where its data lies: 0, its segment's
+   number and its offset in that segment's data; or its pieces' count and each piece: its place in the
+   file, its length, its segment's number plus 1 (0 for zeros) and its offset;
+4. the room register (rooms' count, then each: the name's length, the name, its rule, its feature);
+5. three counts: attic segments, search segments, and records of the step-over range;
+6. the properties records (amendments) and the step-over records of the entries before it, other than
+   cell records with no cell but this one: their count, then each: its entry and its place. An opening
+   reads them again, in order, as the replay would have.
+
+Where a file's data lies is part of the index, so 1.3 fixes which copy a reference takes: a journal member
+that refers to earlier content (by its SHA-256) takes the data of the **earliest member still live** with
+that content, and only when none is live, the first file ever stored with it. An index lists live members
+only, so an opening from it finds the same copy the whole replay does. A writer that opened from an index
+knows live content only, and stores again content no live file holds; a reference to content it does not
+know sends the reader back to the whole replay. 1.2 takes the first copy ever; the bytes are the same.
+
+A member with a later version's cells, a file whose content is still pending (its result not yet
+hashed), a tree of more than 65,536 members, or a lock: no commit index. A reader checks every number in
+it against the file and against itself (places inside the file, records inside their segments, data
+inside their segments, a file's pieces covering it once, paths safe and each once, the entries named
+before it); one that does not hold, or an entry after it that does not apply to the tree it gives, and
+the reader replays the whole journal instead. `-v` replays the whole journal and checks that every commit
+index is, byte for byte, the index the entries before it give (the encoding is canonical: the same tree
+gives the same bytes, however it was opened).
+
 ### Numbers kept
 
 - **For tests, never assigned:** bit 40 of each feature word; tag 99 in the extension areas (below 128:
@@ -272,9 +370,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
   to 383), which StrataZip's self-test writes in every place under every rule, and the room `.stz-tst/`,
   which it registers. The self-test writes archives "from the future" with all of them, to prove that
   readers and writers handle what they do not know as this page says.
-- **Feature 0** is set aside for the commit index, the first feature after 1.3's cells: a drop cell in
-  a cell record, a checkpoint of the tree every so many commits, so an opening replays at most that
-  many.
+- **Features 0 to 4** are 1.3's: the commit index (above), and Names and time.
 
 ### A step-over record that is not a cell record
 
@@ -476,6 +572,7 @@ of its own, a room:
 | `snc/` | `--sync` | each replica's record, and the texts a merge needs (below) |
 | `.stz-ref/` | `--embed-refs` | the files of a reference that the archive's blocks read (mode 28), each as `.stz-ref/<its SHA-256 in lower-case hex>`, mode 0600. A reader decoding a mode 28 block finds such a file here, by its content, when no reference archive is given |
 | `.stz-shard/` | a shard catalog | `.stz-shard/route` (the feature bits, above) |
+| `.stz-wtr/` | the writer table (1.3) | `.stz-wtr/<index>`: a writer's id, the highest count it had reached and its label, written by a compaction into the base (Names and time, above) |
 | `.stz-tst/` | StrataZip's self-test only | a room "from the future", registered under each rule in turn; never in an archive a user makes |
 
 A later version adds rooms of its own, each named `.stz-` and three letters, lists it here, and
@@ -531,7 +628,9 @@ After the base's end record (and the recovery record after it, if any) a directo
 of format 11 may have **journal entries**, each ending in a commit. The state of the archive
 is the state at its last good commit. Each entry:
 
-1. optionally, a properties record that amends the base's (mode 26);
+1. optionally, a properties record that amends the base's (mode 26), then a cell record (mode 0x40):
+   its commit's cells (1.3: its name when unexpected, its writer's own clock, outside times, a
+   writer's arrival);
 2. optionally, key records (mode 22);
 3. optionally, records copied byte for byte from another archive (compaction's sealed segments);
 4. the plain segment: a **journal header** (mode 6), then the data of its written files end to

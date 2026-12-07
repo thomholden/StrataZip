@@ -390,7 +390,7 @@ run(const chkf& chk) {
         const out g3 = run({"--test-attic-get", t + "/atr.stz", "replica/one"});
         const out l = run({"--list", f}), x = run({"-d", f, t + "/at.out"}), ix = run({"--index", f}), sr = run({"--search", "replica", f});
         chk(p.rc == 0 && s.rc == 0 && g1.o == "replica record\n" && c.rc == 0 && g2.o == g1.o && r.rc == 0 && rdall(t + "/atr.stz") == b && g3.o == g1.o
-                && !l.o.contains("replica") && x.rc == 0 && !QFileInfo(t + "/at.out/replica").exists() && ix.rc == 0 && !sr.o.contains("replica/") && info(f).contains("attic: 1 member(s)")
+                && !l.o.contains("replica") && x.rc == 0 && !QFileInfo(t + "/at.out/replica").exists() && ix.rc == 0 && !sr.o.contains("replica/") && info(f).contains("attic: 2 member(s)") && info(f).contains(".stz-wtr/1")
                 && info(f).contains("must-write: attic"),
             "F6: an attic member survives a sync, a compaction and a repair (to the byte); it is in no listing, extraction or search, and --info shows it");
     }

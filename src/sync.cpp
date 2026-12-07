@@ -1128,7 +1128,8 @@ QString arcopn(const Z& z, const QString& arc, bool rw, arv& A) {
     if (!A.f.open(rw ? QIODevice::ReadWrite : QIODevice::ReadOnly)) return "cannot open " + arc + ": " + A.f.errorString();
     if (Z::arckind(A.f) != 2) return arc + " is not a directory archive";
     if (rw && !Z::jrnlck(A.f)) return "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)";
-    const Z::rsl r = z.idxopn(A.f, A.x);
+    Z::rsl r;
+    { Z::ckpon on; r = z.idxopn(A.f, A.x); }                // a sync opens from the commit index
     if (!r.oky_) return r.msg_;
     A.trees();
     return {};
@@ -2246,20 +2247,27 @@ S::forks(
     const QFileInfo ai(arc);
     const QString base = ai.completeBaseName(), suf = ai.suffix();
     const QDir d(ai.absolutePath());
-    QFile af(arc);
-    Z::idx ax;
-    if (!af.open(QIODevice::ReadOnly) || !z.idxopn(af, ax).oky_) return r;
-    const QByteArray sd = sid(af, ax);
+    // the copies a sync service makes are looked for first, and the archive opened only if there
+    // are any (it was opened, whole, before every sync); each open from the commit index (the id is the base's).
+    QStringList cd;
     for (const QFileInfo& fi : d.entryInfoList(QDir::Files | QDir::Hidden)) {
         const QString n = fi.fileName();
         if (n == ai.fileName() || !n.startsWith(base) || n.contains(".stz-") || (!suf.isEmpty() && !n.endsWith("." + suf))) continue;
         const QString mid = n.mid(base.size(), n.size() - base.size() - (suf.isEmpty() ? 0 : suf.size() + 1));
         static const QRegularExpression cp(R"(^(\s*\(.*conflict.*\)|\.sync-conflict-.*|\s*\(\d+\)|.*conflicted copy.*)$)", QRegularExpression::CaseInsensitiveOption);
-        if (!cp.match(mid).hasMatch()) continue;
-        QFile f(fi.absoluteFilePath());
+        if (cp.match(mid).hasMatch()) cd << fi.absoluteFilePath();
+    }
+    if (cd.isEmpty()) return r;
+    Z::ckpon on;
+    QFile af(arc);
+    Z::idx ax;
+    if (!af.open(QIODevice::ReadOnly) || !z.idxopn(af, ax).oky_) return r;
+    const QByteArray sd = sid(af, ax);
+    for (const QString& c : cd) {
+        QFile f(c);
         Z::idx x;
         if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) continue;
-        if (sid(f, x) == sd) r << fi.absoluteFilePath();
+        if (sid(f, x) == sd) r << c;
     }
     return r;
 }

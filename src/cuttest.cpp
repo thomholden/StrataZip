@@ -205,8 +205,12 @@ run(const chkf& chk) {
     } else stratazip::tst::skip("a tree of 40 small files at levels 1, 4, 5 and 9");
 
     // Compaction: a fresh archive of the tree it compacts to, byte for byte but the properties;
-    // --from: every segment of an unchanged tree copied.
+    // --from: every segment of an unchanged tree copied. on archives that name no commits
+    // (STRATAZIP_NONAMES, as 1.2 makes them), so the archive's own description (the base's name, the writer
+    // table's room) is not counted as the tree's; checks compact named archives.
     {
+        qputenv("STRATAZIP_NONAMES", "1");
+        struct nn { ~nn() { qunsetenv("STRATAZIP_NONAMES"); } } nnu;
         QString why;
         bool ok = round(d, t + "/c.stz", t + "/cx", 4, why);
         const QString d2 = t + "/mix2";

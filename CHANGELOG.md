@@ -4,6 +4,23 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## Unreleased (1.3, in development; builds from `main` say 1.2.90)
+
+Not a release: `main` carries 1.3's work as it lands, and 1.3.0 is tagged when its checks
+are met. Archives written by a build of `main` read in 1.2.0, which refuses to change one
+that uses a feature it does not know, and says so.
+
+- **Cells: how format 11 grows.** One rule for every place a later version adds something
+  (tags from 128, their rule in the tag's two low bits), so an older reader steps over what
+  it may and refuses by name what it must. FORMAT.md's chapter "How format 11 grows".
+- **Commit names and time.** Every commit has a lasting name, writer:count, read as
+  label:count; `--log` shows them and `--at` takes one. A commit's recorded time never goes
+  back. `--upgrade` brings a 1.2 archive to commit records.
+- **The commit index.** Every 256th entry holds the tree as it stood, so an open of the
+  present replays only the entries after it; every entry is still hashed, and `-v` checks
+  each index against the whole journal. On a 10,000-commit history an open is about five
+  times faster than 1.2.0's; archives 1.2.0 wrote open faster too, without an upgrade.
+
 ## 1.2.0 (2026-12-03)
 
 Writes format 11; reads formats 6 to 11 (`--format 9` still writes an archive 1.1 opens).

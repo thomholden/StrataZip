@@ -199,6 +199,7 @@ namespace p17 { void run(const std::function<void(bool, const QString&)>& chk); 
 namespace p20 { void run(const std::function<void(bool, const QString&)>& chk, int ncm, int step); }   // historytest.cpp
 namespace p23 { void run(const std::function<void(bool, const QString&)>& chk); }   // shardtest.cpp
 namespace q01 { void run(const std::function<void(bool, const QString&)>& chk); }   // celltest.cpp (the cell matrix)
+namespace q02 { void run(const std::function<void(bool, const QString&)>& chk); }   // namestest.cpp (names and time)
 namespace d2 { void run(const std::function<void(bool, const QString&)>& chk); }    // drivetest.cpp
 
 namespace {
@@ -1133,6 +1134,11 @@ run(const std::function<void(bool, const QString&)>& chk, int kills) {
     struct var { int lvl, blk, rcv; };
     QString cpa;                                          // a level 4 archive with a journal, for the checks after
     mdl cpm;                                              //   and its tree
+    // the checks that a compaction gives a fresh archive of its tree, byte for byte but the
+    // archive's own records, run on archives that name no commits (STRATAZIP_NONAMES, as 1.2 makes them): a named
+    // one's description (the base's name, the writer table's room) is its own, as its properties are.
+    // checks compact named archives; the crash loops below run on named ones.
+    qputenv("STRATAZIP_NONAMES", "1");
     for (const var v : {var{4, 64, 0}, var{7, 256, 10}}) {
         const QString tag = QString("level %1, %2 KiB blocks%3").arg(v.lvl).arg(v.blk).arg(v.rcv ? QString(", recovery %1%").arg(v.rcv) : QString());
         const QString arc = t + QString("/c%1.stz").arg(v.lvl);
@@ -1210,6 +1216,7 @@ run(const std::function<void(bool, const QString&)>& chk, int kills) {
             QString("compaction copies unchanged segments still compressed: 40 files in 64 KiB blocks, one rewritten and one deleted: %1 segment(s) copied, %2 coded again; %3%4")
                 .arg(c.sgr_).arg(c.sgn_).arg(sz).arg(e.isEmpty() ? QString() : ": " + e));
     }
+    qunsetenv("STRATAZIP_NONAMES");
 
     // The level each archive was made at, found from its blocks.
     {
@@ -6016,6 +6023,7 @@ slftst() {
     d2::run(chk);
     // the cell matrix: four rules, seven places, five writers and the readers; --test-q1 alone.
     q01::run(chk);                                         // owners, hard links, special files on the drive
+    q02::run(chk);                                         // names and time
 
     out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
     return bad ? 1 : 0;
@@ -6161,6 +6169,11 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
     if (!r.oky_) { err << arc << ": " << r.msg_ << "\n"; return 2; }
     const std::map<quint64, QString> rp = stratazip::Sync::repcmt(z, f, x);
     auto when = [](qint64 ns) { return QDateTime::fromMSecsSinceEpoch(ns / 1000000).toUTC().toString(Qt::ISODate); };
+    // names, from the writer table (`--log` shows a commit as laptop:42 · its date)
+    std::map<quint64, Zc::wtr> tb;
+    { QString we; if (!z.wtrtbl(f, x, tb, we)) err << arc << ": note: the writer table could not be read (" << we << "): writers shown by number\n"; }
+    auto nm = [&](quint64 w, quint64 c) { return Zc::cmtnm(w, c, &tb); };
+    auto otk = [](quint64 k) { return k == 1 ? QStringLiteral("author") : k == 2 ? QStringLiteral("committer") : QString("kind %1").arg(k); };
     const QString from = x.prp_.gen_ ? QString("since the last compaction (generation %1): the base is the tree as it stood then; the history before it is not kept").arg(x.prp_.gen_)
                                      : QString("since the archive was made%1").arg(x.prp_.tim_ ? " (" + when(x.prp_.tim_) + ")" : QString());
     int shown = 0;
@@ -6171,6 +6184,10 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
             ++shown;
             QJsonObject o;
             o["number"] = double(g.num_); o["time"] = when(g.tim_); o["time_ns"] = QString::number(g.tim_);
+            o["name"] = nm(g.wtr_, g.cnt_); o["writer"] = double(g.wtr_); o["count"] = double(g.cnt_);   //
+            if (g.wtr_ && tb.count(g.wtr_)) o["writer_label"] = QString::fromUtf8(tb[g.wtr_].lbl_);
+            if (g.own_) { o["dragged"] = true; o["own_clock"] = when(g.own_); o["own_clock_ns"] = QString::number(g.own_); }
+            if (!g.otm_.empty()) { QJsonArray ta; for (const auto& [k, t] : g.otm_) { QJsonObject q; q["kind"] = otk(k); q["time"] = when(t); q["time_ns"] = QString::number(t); ta.append(q); } o["outside_times"] = ta; }
             o["added"] = g.add_; o["changed"] = g.chg_; o["deleted"] = g.del_; o["attic"] = g.atc_;
             o["bytes"] = double(g.siz_); o["members"] = double(g.mbn_); o["data_bytes"] = double(g.dat_);
             o["signed"] = g.sig_; o["key_records"] = g.lck_; o["sealed_unread"] = g.shut_;
@@ -6186,6 +6203,7 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
         }
         QJsonObject t;
         t["archive"] = arc; t["generation"] = double(x.prp_.gen_); t["history"] = from;
+        t["names"] = x.nam(); t["base_name"] = nm(x.bnw_, x.bnc_);   //
         if (x.prp_.tim_) t["made_ns"] = QString::number(x.prp_.tim_);
         if (!u.isEmpty()) t["path"] = QFile::decodeName(u);
         if (x.dmg_) t["damaged_at"] = double(x.dat_);
@@ -6193,11 +6211,16 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
         out << QJsonDocument(t).toJson(QJsonDocument::Indented);
     } else {
         out << arc << ": " << v.size() << " commit(s)" << (v.empty() ? QString() : QString(", #%1 to #%2").arg(v.front().num_).arg(v.back().num_)) << ", " << from << "\n";
+        // an archive that names its commits shows each by its name; one 1.3 did not make, by number
+        if (x.nam()) out << "the base is " << nm(x.bnw_, x.bnc_) << "; each commit is named writer:count\n";
+        else if (!v.empty()) out << "(commits named by their numbers only: --upgrade gives this archive lasting names, after which StrataZip 1.2 can read it but no longer write it)\n";
         for (const Zc::jlg& g : v) {
             if (!u.isEmpty() && g.pth_.empty()) continue;
             ++shown;
-            out << QString("#%1  %2  +%3 ~%4 -%5  %6 bytes; %7 member(s) after it")
-                       .arg(g.num_).arg(when(g.tim_)).arg(g.add_).arg(g.chg_).arg(g.del_).arg(g.siz_).arg(g.mbn_);
+            out << QString("#%1  %2%3  +%4 ~%5 -%6  %7 bytes; %8 member(s) after it")
+                       .arg(g.num_).arg(x.nam() ? nm(g.wtr_, g.cnt_) + " · " : QString()).arg(when(g.tim_)).arg(g.add_).arg(g.chg_).arg(g.del_).arg(g.siz_).arg(g.mbn_);
+            if (g.own_) out << "; dated after the commit before (this writer's clock said " << when(g.own_) << ")";   // dragged by rule 1
+            for (const auto& [k, t] : g.otm_) out << "; " << otk(k) << " time " << when(t);
             if (g.atc_) out << QString("; %1 in the attic").arg(g.atc_);
             if (g.lck_) out << QString("; %1 key record(s)").arg(g.lck_);
             if (g.shut_) out << QString("; %1 sealed segment(s) of a lock not open").arg(g.shut_);
@@ -7278,6 +7301,12 @@ mainrun(int argc, char* argv[]) {
         out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
         return bad ? 1 : 0;
     }
+    if (arg.value(0) == "--test-q2") {                     // names and time
+        int bad = 0;
+        q02::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
+        out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
+        return bad ? 1 : 0;
+    }
     if (arg.value(0) == "--test-q1") {                     // the cell matrix
         int bad = 0;
         q01::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
@@ -7376,6 +7405,7 @@ mainrun(int argc, char* argv[]) {
     int shn = 0;                                          // --shards
     QString sdir;                                         // --shard-dir
     bool rres = false;                                    // --resolve-refs
+    bool upg = false;                                     // --upgrade
     QString pbk;                                          // -v --quick --pubkey <key>
     int top = 20;
     bool psf = false, tpg = false;                        // --passages; --top given
@@ -7449,7 +7479,8 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--add-shard")               mod = "AS";             //
         else if (a == "--shard-dir" && i + 1 < arg.size()) sdir = arg[++i];  //
         else if (a == "--fingerprint")             mod = "FP";               // an archive's content fingerprint
-        else if (a == "--resolve-refs")            { rres = true; mod = "C"; }   // compact into an archive that needs no reference
+        else if (a == "--resolve-refs")            { rres = true; mod = "C"; }
+        else if (a == "--upgrade")                 { upg = true; if (mod.isEmpty()) mod = "UP"; }   // the compatibility rule (correction 1)   //compact into an archive that needs no reference
         else if (a == "--embed-refs")              mod = "ER";              // carry the reference files used inside the archive
         else if (a == "--quick")                   qck = true;               // -v --quick
         else if (a == "--no-owners")               nown = true;              //
@@ -7576,6 +7607,7 @@ mainrun(int argc, char* argv[]) {
     zip.setgrp(grpa);                                     //
     for (const QString& r : refs) { const QString e = zip.addref(r); if (!e.isEmpty()) { err << e << "\n"; return 2; } }   //
     zip.setrus(rres);
+    zip.setupg(upg);
     if (mod != "c")                                       // the references an archive names, found beside it where not given
         for (const QString& p : pos)
             if (QFileInfo(p).isFile()) {
@@ -8447,6 +8479,12 @@ mainrun(int argc, char* argv[]) {
         const auto d = stratazip::Archiver::treedig(x);
         out << QByteArray(reinterpret_cast<const char*>(d.data()), 32).toHex() << "  " << pos[0] << "\n";
         return 0;
+    }
+    if (mod == "UP") {                                    // --upgrade <archive>
+        if (pos.size() != 1) { err << "--upgrade <archive>: one archive\n"; return 2; }
+        const Zc::rsl r = zip.arcupg(pos[0]);
+        if (r.oky_) QTextStream(stdout) << r.msg_ << "\n"; else err << r.msg_ << "\n";
+        return r.oky_ ? 0 : 2;
     }
     if (mod == "LG" && (pos.size() == 1 || pos.size() == 2)) return logcmd(zip, pos[0], pos.size() == 2 ? QFile::encodeName(pos[1]) : QByteArray(), jsn);
     if ((mod == "W" || mod == "Z" || mod == "E" || mod == "O") ) { hlp(); return 2; }

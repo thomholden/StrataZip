@@ -372,10 +372,11 @@ public:
     static constexpr quint64                        fwlck       = 1;                    // must-write: locks (key records, sealed segments)
     static constexpr quint64                        fwatc       = 2;                    // must-write: the attic (segments that are the archive's, not the tree's)
     static constexpr quint64                        fwsrh       = 4;                    // must-write: the search index (search segments)
+    static constexpr quint64                        fwcmt       = 8;                    // must-write: commit records (to): commits named by (writer, count), the writer table in .stz-wtr/
     static constexpr quint64                        fiown       = 1;                    // may-ignore: owners in the file lists' extension area
     static constexpr quint64                        fihln       = 2;                    // may-ignore: hard links in the file lists' extension area
     static constexpr quint64                        fispc       = 4;                    // may-ignore: special files (FIFOs, sockets, devices) in the extension area
-    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel, fwlck | fwatc | fwsrh, fiown | fihln | fispc};
+    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel, fwlck | fwatc | fwsrh | fwcmt, fiown | fihln | fispc};
     // (decision 1): the universal cell. Every tagged place holds cells: a tag, a
     // length, a value (varints). From tag 128 up, the tag's two low bits are its rule (celrul): 0 carry
     // (any writer copies it unchanged), 1 drop (a writer that rewrites what it describes leaves it
@@ -420,6 +421,9 @@ public:
         std::vector<cel>                                           cel_;
         std::vector<cel>                                           rcl_;
         int                                                        rcb_        = 0;       // cell records that did not frame (taken as damage)
+        // the cells of the last cell record read whose features this version knows (a commit's name,
+        // its writer's own clock, outside times; the base's name): taken by the walk to their commit.
+        std::vector<cel>                                           kcl_;
     };
     // The bits of a set the reader does not know, by word ("" when none), and the names of the known.
     static
@@ -591,6 +595,7 @@ public:
         size_t                                                     pnh_        = 0;       // pending files hashed when it was opened
         std::map<QByteArray, size_t>                               byp_;                  // path -> ent_, the live tree: a later entry wins, a tombstone removes
         std::map<QByteArray, size_t>                               byc_;                  // content held, by its SHA-256 -> an ent_ that has it (stage 2b)
+        std::map<QByteArray, std::vector<size_t>>                  cby_;                  // every ent_ with content, by its SHA-256, in order; a same-content reference takes the earliest live one
         std::vector<jcmt>                                          cmt_;                  // the journal's good commits, in order (stage 2b)
         qint64                                                     eor_        = 0;       // offset of the base's end record
         qint64                                                     bse_        = 0;       // where the base ends (its end record and the recovery record after it)
@@ -644,6 +649,17 @@ public:
         struct                                                     irm { int rul_ = 0; quint64 ftr_ = 0; };
         std::map<QByteArray, irm>                                  rom_;
         int                                                        hvm_        = 0;       // file lists read from their recovery records (damaged, mended in memory)
+        // names. The base's name (its writer, its count: (0, 0) unless a compaction named it after the
+        // last commit it folded); each commit's known cells by its place in the walk, for cmtnam.
+        quint64                                                    bnw_        = 0;
+        quint64                                                    bnc_        = 0;
+        std::map<size_t, std::vector<cel>>                         kcc_;
+        // the properties and step-over records the journal's entries hold (an amendment, a cell
+        // record with cells other than the commit index), by entry and place: the commit index names them, so
+        // an open that starts from it reads them again in order rather than replaying every entry.
+        std::vector<std::pair<size_t, qint64>>                     pso_;
+        size_t                                                     ckk_        = 0;       // the entries the open did not replay: the commit index it started from is in entry ckk_ (0: none)
+        bool                                                       nam() const { return (prp_.ftr_[1] & 8) != 0; }   // the archive names its commits (must-write bit "commit records")
         int                                                        lkof(const sel::lid& l) const { for (size_t i = 0; i < lks_.size(); ++i) if (lks_[i].id_ == l) return int(i); return -1; }
         const ient*                                                find(const QByteArray& p) const { const auto i = byp_.find(p); return i == byp_.end() ? nullptr : &ent_[i->second]; }
         bool                                                       live(size_t i) const { const auto j = byp_.find(ent_[i].m_.pth_); return j != byp_.end() && j->second == i; }
@@ -651,6 +667,25 @@ public:
         // the live tree only.
         std::vector<const ient*>                                   kids(const QByteArray& dir) const;
     };
+
+    // while one of these lives on a thread, idxopn there may start from the newest commit index
+    // (feature 0, a drop cell in an entry's cell record: the live tree before that entry and where its data
+    // lies), replaying only the entries from it on. Every entry is still hashed by the walk. The present's
+    // readers and the writers that append take it (--list, -d, --get, --sync, appends); -v, --log, --at,
+    // compaction, repair and the drive open by the whole replay, -v checking every commit index against it.
+    struct                                          ckpon {
+                                                    ckpon();
+                                                    ~ckpon();
+        bool                                                       old_        = false;
+    };
+    // The commit index of x as it stands after ne entries (the live tree, the attic, where their data lies, the
+    // records an open reads again), canonical: the same bytes from any open of the same archive at the same place.
+    // Empty when x cannot have one (a lock, a pending file, a later version's member cells, too many members).
+    static std::vector<quint8>                      ckpput(const idx& x, size_t ne);
+    // The tests' hook: while set (on this thread), an open that starts from a commit index reads v in place of the newest.
+    static void                                     ckptst(const std::vector<quint8>* v);
+    // The commit index in entry k of the archive x indexes, as it is stored (false: none there).
+    static bool                                     ckpred(QIODevice& in, const idx& x, size_t k, std::vector<quint8>& v);
 
     // Build the index of a directory archive (a file, not a pipe: the reads seek).
     rsl                                             idxopn(
@@ -729,7 +764,9 @@ public:
     // --embed-refs: the reference files an archive's blocks read (by their SHA-256), and their bytes
     std::vector<std::array<quint8, 32>>             refused(QIODevice& in, const idx& x) const;
     std::shared_ptr<const std::vector<quint8>>      refbytes(const std::array<quint8, 32>& sha, QString& er) const { return refget(sha, er); }
-    void                                            setrus(bool f) { rus_ = f; }   // --resolve-refs: compaction writes an archive that needs no reference
+    void                                            setrus(bool f) { rus_ = f; }
+    // a compaction of an archive 1.3 did not make given its bits (--compact --upgrade)
+    void                                            setupg(bool f) { upg_ = f; }   // --resolve-refs: compaction writes an archive that needs no reference
     rsl                                             dirread(
          QIODevice&                                                 in
         ,const idx&                                                 x
@@ -784,6 +821,14 @@ public:
         qint64                                                     tim_        = 0;       // when, ns since the epoch
         std::array<quint8, 32>                                     sha_{};                // of every byte of the entry before the record
         quint64                                                    cut_        = 0;       // jrnapp only: bytes of torn tail cut before it appended
+        // its name, (writer, count), as the index works it out: written in its cell
+        // record only when it is not the expected one (nmx_); the writer's own clock when the recorded
+        // time had to be later (rule 1: never before the commit before), 0 when they agree; outside times.
+        quint64                                                    wtr_        = 0;
+        quint64                                                    cnt_        = 0;
+        bool                                                       nmx_        = false;
+        qint64                                                     own_        = 0;
+        std::vector<std::pair<quint64, qint64>>                    otm_;                  // outside times: (kind, ns); 1 author, 2 committer
     };
     // Walk the commits after the base: every good one in order, and where the good archive
     // ends (the end of the last good commit, or of the base). A torn tail is reported, not an
@@ -888,6 +933,12 @@ public:
         std::vector<std::vector<quint8>>                           srh_;                  // plain search segments (their payloads)
         bool                                                       nsx_        = false;   // no search index update after this commit (the update's own, compaction's)
         std::vector<jmbr>                                          atc_;                  // attic members, plain (src's part -2): in no listing, extraction, mount or search
+        // the commit's name given (a compaction's own entry, whose writer table rides in atc_), and the
+        // must-write bit "commit records" turned on by this entry (--upgrade)
+        bool                                                       nmo_        = false;
+        quint64                                                    nmw_        = 0;
+        quint64                                                    nmc_        = 0;
+        bool                                                       upg_        = false;
         std::map<QByteArray, idx::irm>                             rom_;                  // the rooms the attic header declares (a compaction's carried register)
         // pek_(part, i, p, n): the first n bytes of member i of part, read apart from src's stream.
         // Given (sealing from disk or from an archive, compaction writing an open lock afresh), a
@@ -1219,6 +1270,11 @@ public:
         int                                                        lck_        = 0;       // key records (locks made or changed)
         bool                                                       sig_        = false;   // a signature record follows it (checked only with --pubkey)
         QString                                                    rep_;                  // the replica that made it, where the attic says
+        quint64                                                    wtr_        = 0;       // its name, (writer, count), and the writer's label
+        quint64                                                    cnt_        = 0;
+        QString                                                    lbl_;
+        qint64                                                     own_        = 0;       //   the writer's own clock, where rule 1 dragged its time
+        std::vector<std::pair<quint64, qint64>>                    otm_;
         std::vector<std::pair<char, QByteArray>>                   pth_;                  // with a path asked: 'A', 'M' or 'D' and each path under it
     };
     // under: only paths equal to it or below it are kept in pth_ (and a commit that touched none
@@ -1229,6 +1285,35 @@ public:
         ,std::vector<jlg>&                                          out
         ,const QByteArray&                                          under       = {}
     ) const;
+    // ====names and time ====
+    // A commit's name is a path: the archive (its id, once), the writer (an index into the writer table),
+    // the writer's own count, which never starts again. Writer 0 is what wrote before the table: the base
+    // of a new archive, every commit of an archive 1.2 wrote. The table is the middle of two views
+    // a writer arrives as a cell of its first commit (the journal's, an event in time), and
+    // each compaction consolidates the arrivals into the room .stz-wtr/ inside the new base (the attic's,
+    // the archive's lasting fact): a member .stz-wtr/<n> each, its 16-byte id, the highest count it had
+    // reached, its label.
+    struct                                          wtr {
+        std::array<quint8, 16>                                     id_{};
+        quint64                                                    hwm_        = 0;
+        QByteArray                                                 lbl_;
+    };
+    // The writer table of an open index, decoded from .stz-wtr/ (writer 0 implied). False with why.
+    bool                                            wtrtbl(QIODevice& in, const idx& x, std::map<quint64, wtr>& out, QString& why) const;
+    // This machine's writer: its id (the first 16 bytes of SHA-256 over "stratazip writer", the machine's
+    // id and the user's name) and its label (the host's name). STRATAZIP_WRITER=<label> (a test switch) gives
+    // both from the label, so a test can be several machines.
+    static wtr                                      wtrme();
+    // A commit's name as people read it: "label:count" ("0:count" for writer 0).
+    static QString                                  cmtnm(quint64 w, quint64 c, const std::map<quint64, wtr>* t);
+    // Names worked out for the commits of x from index k on, from the cells the walk kept.
+    static void                                     namfix(idx& x, size_t k = 0);
+    // --upgrade: an archive 1.3 did not make given its bits (commit records), in one commit that names
+    // its writer; nothing else changes. Says what it costs 1.2 in msg_ when done.
+    rsl                                             arcupg(const QString& arc) const;
+    // time rule 1's bound: a writer whose clock is behind the last commit's time by more
+    // than this says so once. ns.
+    static constexpr qint64                         clkbnd      = qint64(3600) * 1000000000;
     // -d with paths, --get of a folder: the live members equal to or under each path, written
     // under outdir from the index (only their blocks decoded, each file's SHA-256 checked).
     // strip: a prefix taken off every path written (--get <folder>: the folder becomes outdir).
@@ -1585,6 +1670,9 @@ private:
     int                                             grp_        = 0;        // setgrp
     mutable std::vector<rfa>                        rfs_;                   // --ref, and those found beside an archive
     bool                                            rus_        = false;    // --resolve-refs
+    bool                                            upg_        = false;    // --upgrade (a compaction gives an archive 1.3 did not make its bits)
+    mutable std::vector<std::pair<QByteArray, QByteArray>> bat_;           // attic members the next base dirwrt writes, in an attic segment of the base (compaction's writer table)
+    bool                                            nmb_        = true;     // a base dirwrt writes names its commits (the bit); a compaction keeps what the archive had
     struct                                          rfk { std::mutex m; std::map<QByteArray, std::shared_ptr<const std::vector<quint8>>> c; quint64 b = 0; };
     std::shared_ptr<rfk>                            rfk_        = std::make_shared<rfk>();   //   the references' files read, kept (shared by copies)
     std::shared_ptr<const std::vector<quint8>>      refget(const std::array<quint8, 32>& sha, QString& er) const;

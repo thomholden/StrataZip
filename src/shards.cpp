@@ -100,10 +100,19 @@ bool catdec(const QByteArray& b, cat& c, QString& er) {
 }
 
 bool iscat(Z& z, const QString& arc) {
+    if (!QFileInfo(arc).isFile()) return false;
+    {   // the base's properties without the catalog's bit say no, unopened (only a base is written as a
+        // catalog); it was a whole open of every archive a command named, before the command's own
+        QFile g(arc);
+        Z::prp p;
+        if (!g.open(QIODevice::ReadOnly) || Z::arckind(g) != 2) return false;
+        Z::prpld(g, p);
+        if (p.has_ && !(p.ftr_[Z::fmr] & Z::frshd)) return false;
+    }
     QFile f;
     Z::idx x;
     QString er;
-    return QFileInfo(arc).isFile() && opnidx(z, arc, f, x, er) && (x.prp_.ftr_[Z::fmr] & Z::frshd);
+    return opnidx(z, arc, f, x, er) && (x.prp_.ftr_[Z::fmr] & Z::frshd);
 }
 
 Z::rsl catred(Z& z, const QString& arc, cat& c) {

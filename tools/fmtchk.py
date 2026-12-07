@@ -150,6 +150,19 @@ def page_sync(page):
     return {int(v) for v in re.findall(r"^\|\s*(\d+)\s*\|", s, re.M)}
 
 
+def code_cells(src):
+    """the cell features this version knows (const quint64 cf... = 128 + 4 * k + r): their tags"""
+    t = read(os.path.join(src, "stratazip.cpp"))
+    v = {128 + 4 * int(k) + int(r) for k, r in re.findall(r"^const quint64\s+cf\w+\s*=\s*128 \+ 4 \* (\d+) \+ (\d+);", t, re.M)}
+    return need(v or None, "the cell features (const quint64 cf...) in stratazip.cpp")
+
+
+def page_cells(page):
+    s = section(page, "Names and time: the cells 1.3 knows")
+    return {128 + 4 * int(k) + {"carry": 0, "drop": 1, "keep-out": 2, "must-read": 3}[r]
+            for k, t, r in re.findall(r"^\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(carry|drop|keep-out|must-read)\s*\|", s, re.M) if 128 + 4 * int(k) + {"carry": 0, "drop": 1, "keep-out": 2, "must-read": 3}[r] == int(t)}
+
+
 def page_ref_versions(page):
     row = need(re.search(r"^\|\s*28\s*\|.*$", page, re.M), "mode 28's row on the page").group(0)
     return {int(v) for v in re.findall(r"\*\*Version (\d+)\*\*", row)}
@@ -170,6 +183,7 @@ def main():
             ("extension-area tags", code_ext(a.src), page_ext(page), lambda v: "tag %d" % v),
             ("sync-record tags", code_sync(a.src), page_sync(page), lambda v: "tag %d" % v),
             ("mode 28's versions", code_ref_versions(a.src), page_ref_versions(page), lambda v: "version %d" % v),
+            ("cell features", code_cells(a.src), page_cells(page), lambda v: "tag %d (feature %d, rule %d)" % (v, (v - 128) >> 2, v & 3)),
         ]
         bits = code_bits(a.src)
         pbits = page_bits(page)

@@ -20,6 +20,14 @@ that uses a feature it does not know, and says so.
   present replays only the entries after it; every entry is still hashed, and `-v` checks
   each index against the whole journal. On a 10,000-commit history an open is about five
   times faster than 1.2.0's; archives 1.2.0 wrote open faster too, without an upgrade.
+- **The compaction summary.** A compaction folds its commits, and their names and times go
+  with them; it now leaves a summary in the new base of what it folded: the span and its
+  writers, what was added, changed and deleted, the paths changed most, rising and cooling,
+  and folders changed together. Each compaction merges into the summary before it, and its
+  totals stay exact. `--log` shows it first, `--log --json` and `--info` too, and the
+  compaction says what it folded. Sealed data is counted as one figure, never described.
+  About half a kilobyte on the histories measured (more where paths are long), built from
+  what the compaction already reads.
 
 ## 1.2.0 (2026-12-03)
 

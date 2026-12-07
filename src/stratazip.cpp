@@ -3583,8 +3583,9 @@ const quint64   cfnam       = 128 + 4 * 1 + 0;
 const quint64   cfclk       = 128 + 4 * 2 + 0;
 const quint64   cfotm       = 128 + 4 * 3 + 0;
 const quint64   cfwtr       = 128 + 4 * 4 + 0;          // 4, a writer's arrival (carry): its index, its id (16 bytes), its label
+const quint64   cfsum       = 128 + 4 * 5 + 0;          // 5, the compaction summary (carry), in the base's cell record only
 inline bool
-celkn(quint64 t) { return t == cfidx || t == cfnam || t == cfclk || t == cfotm || t == cfwtr; }
+celkn(quint64 t) { return t == cfidx || t == cfnam || t == cfclk || t == cfotm || t == cfwtr || t == cfsum; }
 
 // A cell record's payload framed into cells; false if it does not frame.
 bool
@@ -6609,8 +6610,12 @@ thread_local bool slvbad = false;
 // to a copy when they must keep the original.
 // (--log): while set (on the logging thread), every entry applied is told here first, with the
 // tree it applies to as it stands before it: the entry's index, whether it is the attic's.
-struct jlhk { std::function<void(const idxt&, const std::vector<jmbr>&)> f; long k = -1; bool atc = false; };
+struct jlhk { std::function<void(const idxt&, const std::vector<jmbr>&)> f; long k = -1; bool atc = false; int lk = -1; };   // lk: an open lock's tree (the summary counts the plain tree only)
 thread_local jlhk* jlhook = nullptr;
+// what a compaction's replay saw of one folded entry, for its summary: the plain tree's changes
+// (path, 'A' 'M' or 'D', raw bytes written), the attic's members, every tree's raw bytes, whether it held sealed data.
+struct smyent { std::vector<std::pair<QByteArray, std::pair<char, quint64>>> ch_; quint64 atc_ = 0, raw_ = 0; bool sel_ = false; quint64 seb_ = 0; };   // raw_: the plain tree's
+stratazip::Archiver::smy smyspn(const stratazip::Archiver::idx& x, std::map<long, smyent>& acc, const stratazip::Archiver::smy* old);
 
 QString
 idxapl(idxt& x, const std::vector<jmbr>& jm, int sg) {
@@ -6710,7 +6715,9 @@ idxapp(idxt& x, int li, const std::vector<jmbr>& jm, int sg) {
     idxt::lyr* L = li >= 0 ? &x.lyr_[li] : x.lyo_ ? &x.pln_ : nullptr;
     if (!L) return idxapl(x, jm, sg);
     std::swap(x.byp_, L->byp_); std::swap(x.byc_, L->byc_);
+    if (jlhook) jlhook->lk = li;
     const QString e = idxapl(x, jm, sg);
+    if (jlhook) jlhook->lk = -1;
     std::swap(x.byp_, L->byp_); std::swap(x.byc_, L->byc_);
     return e;
 }
@@ -8097,6 +8104,7 @@ stratazip::Archiver::idxopn(
     }
     // the base's known cells (its name, when a compaction gave it one)
     for (const cel& c : x.prp_.kcl_) if (c.tag_ == cfnam && !nmget(c.val_, x.bnw_, x.bnc_)) { x.bnw_ = x.bnc_ = 0; }
+    for (const cel& c : x.prp_.kcl_) if (c.tag_ == cfsum) x.bsm_ = c.val_;   // the compaction summary, decoded where it is shown
     x.prp_.kcl_.clear();
     // v11, stage 2b: the journal. Each good commit's entry, its records read as a segment's
     // are, its members applied in order to the live tree.
@@ -9581,6 +9589,7 @@ stratazip::Archiver::arcinfo(
     int atn = 0;
     int flm = 0;                                          // file lists read from their recovery records
     QStringList cll;                                      // a later version's cells, by place and rule
+    QString smi;                                          // the compaction summary, as a line
     if ((flg & flgdir) && !in.isSequential() && fm >= 11) {
         idx x;
         const qint64 sv = in.pos();
@@ -9601,10 +9610,19 @@ stratazip::Archiver::arcinfo(
             for (const ient& e : x.ent_) for (const cel& c : e.m_.cel_) ++mn[{celrul(c.tag_), c.tag_}];
             for (const auto& [k, m] : mn) cll << QString("members: tag %1, %2, on %3 member(s)").arg(k.second).arg(QString::fromLatin1(rn[k.first])).arg(m);
             for (const auto& [nm, ir] : x.rom_) if (nm != ".stz-wtr/") cll << QString("the room %1: feature %2, %3").arg(QString::fromUtf8(nm)).arg(ir.ftr_).arg(QString::fromLatin1(rn[std::clamp(ir.rul_, 0, 3)]));
+            if (!x.bsm_.isEmpty()) {
+                smy sm;
+                std::map<quint64, wtr> tb;
+                QString we;
+                if (!dz.wtrtbl(in, x, tb, we)) tb.clear();
+                smi = smyget(x.bsm_, sm) ? QString("compaction summary (feature 5, %1 bytes): %2").arg(x.bsm_.size()).arg(smytxt(sm, &tb))
+                                         : QString("compaction summary (feature 5, %1 bytes): does not frame").arg(x.bsm_.size());
+            }
         }
         in.seek(sv);
     }
     if (!cll.isEmpty()) out << "cells of a later version (rules): " + cll.join("; ");
+    if (!smi.isEmpty()) out << smi;
     if (atn || !atl.isEmpty()) out << QString("attic: %1 member(s), %2 bytes, in %3 segment(s) (the archive's own, in no listing, extraction, mount or search): %4")
                                           .arg(atl.size()).arg(atb).arg(atn).arg(atl.mid(0, 20).join(", ") + (atl.size() > 20 ? ", ..." : ""));
     if (pp.has_) {
@@ -10410,8 +10428,28 @@ stratazip::Archiver::arccmp(
     // a lock the caller's keys open is written afresh instead, its live tree only.
     Archiver k0(*this);
     k0.rng_.reset();
+    // the summary's statistics, gathered from the replay this open does anyway
+    std::map<long, smyent> sac;
+    jlhk sh;
+    sh.f = [&](const idxt& t, const std::vector<jmbr>& jm) {
+        if (sh.k < 0) return;
+        smyent& e = sac[sh.k];
+        for (const jmbr& j : jm) {
+            if (sh.lk >= 0) { e.sel_ = true; continue; }    // an open lock's tree: nothing of it counted but that it is there (its bytes by its segments)
+            if (sh.atc) { ++e.atc_; continue; }
+            quint64 raw = 0;
+            if (j.jk_ == jwrt && j.m_.knd_ == mfil) raw = j.m_.siz_;
+            else if (j.jk_ == jpat) for (const jrun& u : j.run_) raw += u.len_;
+            e.raw_ += raw;
+            const bool had = t.byp_.count(j.m_.pth_) != 0;
+            if (j.jk_ == jdel && !had) continue;
+            e.ch_.push_back({j.m_.pth_, {j.jk_ == jdel ? 'D' : had ? 'M' : 'A', raw}});
+        }
+    };
     {
+        jlhook = &sh;
         const rsl r = (rng_ ? *this : k0).idxopn(f, x);
+        jlhook = nullptr;
         if (!r.oky_) { res.msg_ = arc + ": " + r.msg_; return res; }
         // compaction writes the new archive from what the walk reached; on a damaged journal
         // that would leave every commit past the damage behind. Refused, as every writer refuses.
@@ -10531,6 +10569,28 @@ stratazip::Archiver::arccmp(
         z.bat_.clear();
         for (const auto& [i, t] : tb) z.bat_.push_back({".stz-wtr/" + QByteArray::number(qulonglong(i)), wtrval(t, hw[i])});
         for (const auto& [p, i] : x.atl_.byp_) if (p.startsWith(".stz-wtr/") && x.ent_[i].alk_ < 0) atx.insert({-1, p});
+        // last part: the folded commits' summary, merged into the base's. A base summary
+        // that does not frame is not merged (said); with no commit folded the base's is carried as it was.
+        smy old;
+        const bool obad = !x.bsm_.isEmpty() && !smyget(x.bsm_, old);
+        if (!x.cmt_.empty()) {
+            const smy ns = smyspn(x, sac, old.has_ ? &old : nullptr);
+            const std::vector<quint8> v = smyput(ns);
+            cel q; q.tag_ = cfsum; q.val_ = QByteArray(reinterpret_cast<const char*>(v.data()), qsizetype(v.size())); q.src_ = 1;
+            z.pkp_.rcl_.push_back(q);
+            quint64 dk = 0;
+            for (const jcmt& k : x.cmt_) dk += k.nmx_ || k.own_ || !k.otm_.empty();
+            std::map<quint64, wtr> tn = tb;
+            c.fld_ = QString("folded %1 to %2 (%3 to %4)").arg(cmtnm(x.cmt_.front().wtr_, x.cmt_.front().cnt_, &tn), cmtnm(x.cmt_.back().wtr_, x.cmt_.back().cnt_, &tn),
+                                                           QDateTime::fromMSecsSinceEpoch(x.cmt_.front().tim_ / 1000000).toUTC().toString(Qt::ISODate),
+                                                           QDateTime::fromMSecsSinceEpoch(x.cmt_.back().tim_ / 1000000).toUTC().toString(Qt::ISODate))
+                   + (dk ? QString("; %1 of them had their own names or times, gone with them").arg(dk) : QString())
+                   + QString("; the base's summary (%1 bytes, --log) says what they changed").arg(v.size())
+                   + (obad ? QStringLiteral("; the summary before did not frame and was not merged") : QString());
+        } else if (old.has_ || obad) {
+            cel q; q.tag_ = cfsum; q.val_ = x.bsm_; q.src_ = 1;
+            z.pkp_.rcl_.push_back(q);
+        }
     }
 
     // The new archive under a temporary name beside it, its permissions the old one's, locked
@@ -14470,6 +14530,274 @@ QString
 stratazip::Archiver::cmtnm(quint64 w, quint64 c, const std::map<quint64, wtr>* t) {
     if (t && w) { const auto i = t->find(w); if (i != t->end() && !i->second.lbl_.isEmpty()) return QString::fromUtf8(i->second.lbl_) + ':' + QString::number(c); }
     return QString::number(w) + ':' + QString::number(c);
+}
+
+// ==============================================================================
+// last part: the compaction summary
+// ==============================================================================
+
+namespace {
+const quint64 smyver = 1;                                 // the summary's own version: a reader frames exactly this, else refuses it whole
+void
+smyp8(std::vector<quint8>& o, qint64 v) { for (int i = 0; i < 8; ++i) o.push_back(quint8(quint64(v) >> (8 * i))); }
+void
+smyps(std::vector<quint8>& o, const QByteArray& b) { pvput(o, quint64(b.size())); o.insert(o.end(), b.begin(), b.end()); }
+// A path's depth: the slashes inside it (a folder's own trailing one not counted); its parent folder ("a/b/c" -> "a/b/").
+int
+smydep(const QByteArray& k) { int d = 0; for (qsizetype i = 0; i + 1 < k.size(); ++i) d += k[i] == '/'; return d; }
+QByteArray
+smypar(const QByteArray& k) { const qsizetype e = k.endsWith('/') ? k.size() - 1 : k.size(); const qsizetype i = k.lastIndexOf('/', e - 1); return i < 0 ? k : k.left(i + 1); }
+// The folder a pair is counted at: the first two levels ("src/lib/x.c" -> "src/lib/"), "/" for a file at the root.
+QByteArray
+smyfld(const QByteArray& p) {
+    const qsizetype a = p.indexOf('/');
+    if (a < 0) return QByteArrayLiteral("/");
+    const qsizetype b = p.indexOf('/', a + 1);
+    return b < 0 ? p.left(a + 1) : p.left(b + 1);
+}
+// a * b / c without overflow (c > 0): both scaled down to 32 bits first; deterministic integers only.
+quint64
+smymul(quint64 a, quint64 b, quint64 c) {
+    while (a >> 32 || b >> 32) { if (a > b) a >>= 1; else b >>= 1; c >>= 1; if (!c) return 0; }
+    return a * b / c;
+}
+}
+
+std::vector<quint8>
+stratazip::Archiver::smyput(const smy& s) {
+    std::vector<quint8> o;
+    for (quint64 v : {smyver, s.n_, s.sn_, s.cmp_, s.fw_, s.fc_, s.lw_, s.lc_}) pvput(o, v);
+    smyp8(o, s.ft_); smyp8(o, s.lt_);
+    for (quint64 v : {s.add_, s.chg_, s.del_, s.atc_, s.byt_, s.raw_, s.cel_, s.shc_, s.shb_}) pvput(o, v);
+    pvput(o, s.wtr_.size());
+    for (const auto& [w, n] : s.wtr_) { pvput(o, w); pvput(o, n); }
+    pvput(o, s.wto_);
+    pvput(o, s.pth_.size());
+    for (const smy::pth& p : s.pth_) { smyps(o, p.k_); pvput(o, p.chg_); pvput(o, p.byt_); pvput(o, p.rec_); }
+    pvput(o, s.och_); pvput(o, s.oby_); pvput(o, s.orc_);
+    pvput(o, s.prs_.size());
+    for (const auto& [ab, n] : s.prs_) { smyps(o, ab.first); smyps(o, ab.second); pvput(o, n); }
+    return o;
+}
+
+bool
+stratazip::Archiver::smyget(const QByteArray& v, smy& s) {
+    s = smy();
+    const quint8* d = reinterpret_cast<const quint8*>(v.constData());
+    const size_t n = size_t(v.size());
+    size_t at = 0;
+    if (n > 65536) return false;
+    auto u = [&](quint64& x) { return pvget(d, n, at, x); };
+    auto t8 = [&](qint64& x) { if (n - at < 8 || at > n) return false; quint64 y = 0; for (int i = 0; i < 8; ++i) y |= quint64(d[at + size_t(i)]) << (8 * i); at += 8; x = qint64(y); return true; };
+    auto str = [&](QByteArray& b) { quint64 L = 0; if (!u(L) || L > 4096 || L > n - at) return false; b = QByteArray(reinterpret_cast<const char*>(d + at), qsizetype(L)); at += size_t(L); return true; };
+    quint64 ver = 0, c = 0;
+    if (!u(ver) || ver != smyver) return false;
+    for (quint64* x : {&s.n_, &s.sn_, &s.cmp_, &s.fw_, &s.fc_, &s.lw_, &s.lc_}) if (!u(*x)) return false;
+    if (!t8(s.ft_) || !t8(s.lt_)) return false;
+    for (quint64* x : {&s.add_, &s.chg_, &s.del_, &s.atc_, &s.byt_, &s.raw_, &s.cel_, &s.shc_, &s.shb_}) if (!u(*x)) return false;
+    if (!u(c) || c > quint64(smywtr)) return false;
+    for (quint64 i = 0; i < c; ++i) { quint64 w = 0, k = 0; if (!u(w) || !u(k)) return false; s.wtr_.push_back({w, k}); }
+    if (!u(s.wto_)) return false;
+    if (!u(c) || c > quint64(smypth)) return false;
+    for (quint64 i = 0; i < c; ++i) { smy::pth p; if (!str(p.k_) || p.k_.isEmpty() || !u(p.chg_) || !u(p.byt_) || !u(p.rec_)) return false; s.pth_.push_back(std::move(p)); }
+    if (!u(s.och_) || !u(s.oby_) || !u(s.orc_)) return false;
+    if (!u(c) || c > quint64(smyprs)) return false;
+    for (quint64 i = 0; i < c; ++i) { QByteArray a, b; quint64 k = 0; if (!str(a) || !str(b) || !u(k)) return false; s.prs_.push_back({{a, b}, k}); }
+    if (at != n) return false;
+    // what the numbers must say of each other: the latest span inside the whole, the first commit before the last
+    if (s.sn_ > s.n_ || !s.n_ || !s.cmp_ || s.cmp_ > s.n_ || s.ft_ > s.lt_) return false;
+    s.has_ = true;
+    return true;
+}
+
+namespace {
+QString
+smyday(qint64 ns) { return QDateTime::fromMSecsSinceEpoch(ns / 1000000).toUTC().toString("yyyy-MM-dd"); }
+QString
+smyesc(const QByteArray& k) { QString p = QString::fromUtf8(k); p.replace('\n', "\\n"); return p; }
+// Rising: changed in the latest span at least half again its share of the whole, twice at least; by the
+// latest span's changes. Cooling: much changed before, not at all in the latest span; by all changes.
+// Neither when the summary holds one compaction only (nothing to compare).
+std::vector<const stratazip::Archiver::smy::pth*>
+smyris(const stratazip::Archiver::smy& s, bool up) {
+    std::vector<const stratazip::Archiver::smy::pth*> v;
+    if (s.cmp_ < 2 || s.n_ <= s.sn_) return v;
+    for (const auto& p : s.pth_) {
+        if (up && p.rec_ >= 2 && 2 * p.rec_ * s.n_ >= 3 * p.chg_ * s.sn_) v.push_back(&p);
+        if (!up && !p.rec_ && p.chg_ >= 4) v.push_back(&p);
+    }
+    std::stable_sort(v.begin(), v.end(), [&](auto a, auto b) { return up ? a->rec_ > b->rec_ : a->chg_ > b->chg_; });
+    if (v.size() > 3) v.resize(3);
+    return v;
+}
+}
+
+QString
+stratazip::Archiver::smytxt(const smy& s, const std::map<quint64, wtr>* t) {
+    if (!s.has_) return QString();
+    QStringList part;
+    part << QString("%1 commit(s) folded in %2 compaction(s), %3 to %4 (%5 to %6), by %7 writer(s); +%8 ~%9 -%10 paths, %11 bytes as coded")
+                .arg(s.n_).arg(s.cmp_).arg(cmtnm(s.fw_, s.fc_, t), cmtnm(s.lw_, s.lc_, t), smyday(s.ft_), smyday(s.lt_))
+                .arg(quint64(s.wtr_.size()) + (s.wto_ ? 1 : 0)).arg(s.add_).arg(s.chg_).arg(s.del_).arg(s.byt_);
+    QStringList m;
+    for (size_t i = 0; i < s.pth_.size() && i < 4; ++i) m << smyesc(s.pth_[i].k_) + ' ' + QString::number(s.pth_[i].chg_);
+    if (!m.isEmpty()) part << "most changed: " + m.join(", ");
+    for (int up = 1; up >= 0; --up) {
+        QStringList r;
+        for (const auto* p : smyris(s, up)) r << smyesc(p->k_) + ' ' + QString::number(up ? p->rec_ : p->chg_);
+        if (!r.isEmpty()) part << (up ? "rising: " : "cooling: ") + r.join(", ");
+    }
+    QStringList g;
+    for (size_t i = 0; i < s.prs_.size() && i < 2; ++i) g << smyesc(s.prs_[i].first.first) + " with " + smyesc(s.prs_[i].first.second) + ' ' + QString::number(s.prs_[i].second);
+    if (!g.isEmpty()) part << "changed together: " + g.join(", ");
+    if (s.shc_) part << QString("%1 commit(s) with sealed data (%2 bytes), not described").arg(s.shc_).arg(s.shb_);
+    if (s.cel_) part << QString("%1 commit(s)' own names and times gone with them").arg(s.cel_);
+    QString o = part[0];
+    for (qsizetype i = 1; i < part.size(); ++i) if (o.size() + 2 + part[i].size() <= smylin) o += "; " + part[i];
+    if (o.size() > smylin) o = o.left(smylin - 3) + "...";
+    return o;
+}
+
+QJsonObject
+stratazip::Archiver::smyjsn(const smy& s, const std::map<quint64, wtr>* t) {
+    QJsonObject o;
+    if (!s.has_) return o;
+    auto when = [](qint64 ns) { return QDateTime::fromMSecsSinceEpoch(ns / 1000000).toUTC().toString(Qt::ISODate); };
+    o["commits"] = double(s.n_); o["latest_compaction_commits"] = double(s.sn_); o["compactions"] = double(s.cmp_);
+    o["first"] = QJsonObject{{"name", cmtnm(s.fw_, s.fc_, t)}, {"time", when(s.ft_)}, {"time_ns", QString::number(s.ft_)}};
+    o["last"] = QJsonObject{{"name", cmtnm(s.lw_, s.lc_, t)}, {"time", when(s.lt_)}, {"time_ns", QString::number(s.lt_)}};
+    o["added"] = double(s.add_); o["changed"] = double(s.chg_); o["deleted"] = double(s.del_); o["attic"] = double(s.atc_);
+    o["bytes_coded"] = double(s.byt_); o["bytes_written"] = double(s.raw_); o["cells_gone_dark"] = double(s.cel_);
+    o["sealed_commits"] = double(s.shc_); o["sealed_bytes"] = double(s.shb_);
+    QJsonArray w;
+    for (const auto& [i, n] : s.wtr_) { QJsonObject q{{"writer", double(i)}, {"commits", double(n)}}; if (t && t->count(i)) q["label"] = QString::fromUtf8(t->at(i).lbl_); w.append(q); }
+    o["writers"] = w; o["other_writers_commits"] = double(s.wto_);
+    auto pj = [](const smy::pth& p) { return QJsonObject{{"path", QString::fromUtf8(p.k_)}, {"changes", double(p.chg_)}, {"bytes_coded", double(p.byt_)}, {"latest_compaction_changes", double(p.rec_)}}; };
+    QJsonArray pa, ra, ca, ga;
+    for (const auto& p : s.pth_) pa.append(pj(p));
+    for (const auto* p : smyris(s, true)) ra.append(pj(*p));
+    for (const auto* p : smyris(s, false)) ca.append(pj(*p));
+    for (const auto& [ab, n] : s.prs_) ga.append(QJsonObject{{"a", QString::fromUtf8(ab.first)}, {"b", QString::fromUtf8(ab.second)}, {"commits", double(n)}});
+    o["paths"] = pa; o["other_paths"] = QJsonObject{{"changes", double(s.och_)}, {"bytes_coded", double(s.oby_)}, {"latest_compaction_changes", double(s.orc_)}};
+    o["rising"] = ra; o["cooling"] = ca; o["changed_together"] = ga;
+    o["line"] = smytxt(s, t);
+    return o;
+}
+
+// The summary of one compaction's span merged into the base's (old, when it framed): what the replay saw
+// of each folded entry (acc, by entry: its plain paths' changes with their raw bytes, the attic's members,
+// whether it held sealed data), the commits' names, times, cells and coded bytes from x.
+namespace {
+stratazip::Archiver::smy
+smyspn(const stratazip::Archiver::idx& x, std::map<long, smyent>& acc, const stratazip::Archiver::smy* old) {
+    using Z = stratazip::Archiver;
+    Z::smy s;
+    if (old && old->has_) s = *old;
+    for (auto& p : s.pth_) p.rec_ = 0;
+    s.orc_ = 0;
+    // sealed data: the segments of a lock and the key records, by the commit that holds them
+    auto cmof = [&](qint64 o) -> long { for (size_t i = 0; i < x.cmt_.size(); ++i) if (x.cmt_[i].at_ > o) return long(i); return -1; };
+    for (const Z::isg& g : x.sgs_) {
+        if (g.lck_ < 0 || g.hat_ < x.bse_) continue;
+        const long k = cmof(g.hat_);
+        if (k < 0) continue;
+        quint64 b = quint64(std::max<qint64>(0, g.hln_));
+        for (const Z::irc& r : g.rec_) b += r.enc_;
+        acc[k].sel_ = true; acc[k].seb_ += b;
+    }
+    for (const Z::idx::ilk& L : x.lks_) for (const auto& kr : L.krc_) { if (kr.first < x.bse_) continue; const long k = cmof(kr.first); if (k >= 0) { acc[k].sel_ = true; acc[k].seb_ += quint64(kr.second); } }
+    // What a seal took from the plain tree: the paths a commit with sealed data deleted from it (--seal leaves a
+    // tombstone where the plain copy was). Counted, never listed: no key and no pair names them or holds them,
+    // the old summary's included, so a compaction after a seal leaves no plain trace of what was sealed.
+    std::set<QByteArray> hid;
+    for (size_t i = 0; i < x.cmt_.size(); ++i) {
+        const auto it = acc.find(long(i));
+        if (it != acc.end() && it->second.sel_) for (const auto& [p, kr] : it->second.ch_) if (kr.first == 'D') hid.insert(p);
+    }
+    auto hidden = [&](const QByteArray& k) {
+        if (hid.empty()) return false;
+        const QByteArray b = k.endsWith('/') ? k.left(k.size() - 1) : k;
+        for (const QByteArray& h : hid) if (b == h || b.startsWith(h + '/') || (k.endsWith('/') && h.startsWith(k))) return true;
+        return false;
+    };
+    std::map<QByteArray, std::array<quint64, 3>> sp;      // the span's paths: changes, coded bytes, changes (this span)
+    std::map<std::pair<QByteArray, QByteArray>, quint64> pr;
+    for (const auto& [ab, n] : s.prs_) pr[ab] += n;
+    std::array<quint64, 3> hdo{};                         // the hidden keys' counts, into the other
+    std::map<quint64, quint64> wc;
+    for (const auto& [w, n] : s.wtr_) wc[w] += n;
+    bool any = false;
+    for (size_t i = 0; i < x.cmt_.size(); ++i) {
+        const Z::jcmt& c = x.cmt_[i];
+        if (!any) { if (!s.has_) { s.fw_ = c.wtr_; s.fc_ = c.cnt_; s.ft_ = c.tim_; } any = true; }
+        s.lw_ = c.wtr_; s.lc_ = c.cnt_; s.lt_ = std::max(s.lt_, c.tim_);
+        ++s.n_; ++s.sn_; ++wc[c.wtr_];
+        s.byt_ += c.len_;
+        if (c.nmx_ || c.own_ || !c.otm_.empty()) ++s.cel_;
+        const auto it = acc.find(long(i));
+        if (it == acc.end()) continue;
+        const smyent& e = it->second;
+        s.atc_ += e.atc_;
+        if (e.sel_) { ++s.shc_; s.shb_ += e.seb_; }
+        std::set<QByteArray> fs;
+        for (const auto& [p, kr] : e.ch_) {
+            if (kr.first == 'A') ++s.add_; else if (kr.first == 'D') ++s.del_; else ++s.chg_;
+            s.raw_ += kr.second;
+            auto& a = sp[p];
+            ++a[0]; ++a[2];
+            if (e.raw_) a[1] += smymul(c.len_ > e.seb_ ? c.len_ - e.seb_ : 0, kr.second, e.raw_);   // the entry's plain bytes, by raw share
+            fs.insert(smyfld(p));
+        }
+        if (fs.size() <= 32) for (auto a = fs.begin(); a != fs.end(); ++a) for (auto b = std::next(a); b != fs.end(); ++b) ++pr[{*a, *b}];
+    }
+    s.sn_ = x.cmt_.size();
+    s.n_ = (old && old->has_ ? old->n_ : 0) + x.cmt_.size();
+    s.cmp_ = (old && old->has_ ? old->cmp_ : 0) + 1;
+    if (!old || !old->has_) { s.ft_ = x.cmt_.empty() ? 0 : x.cmt_.front().tim_; }
+    // the paths: the old keys (a folder takes every path under it), the span's added, folded past the cap, the top kept
+    std::map<QByteArray, std::array<quint64, 3>> m;
+    std::set<QByteArray> ofl;
+    for (const auto& p : s.pth_) {
+        if (hidden(p.k_)) { hdo[0] += p.chg_; hdo[1] += p.byt_; continue; }
+        m[p.k_] = {p.chg_, p.byt_, 0};
+        if (p.k_.endsWith('/')) ofl.insert(p.k_);
+    }
+    for (const auto& [p, a] : sp) {
+        if (hidden(p)) { for (int j = 0; j < 3; ++j) hdo[size_t(j)] += a[size_t(j)]; continue; }
+        QByteArray k = p;
+        for (QByteArray q = smypar(p); !ofl.empty(); ) { if (ofl.count(q)) { k = q; break; } const QByteArray r = smypar(q); if (r == q) break; q = r; }
+        auto& t = m[k];
+        for (int j = 0; j < 3; ++j) t[size_t(j)] += a[size_t(j)];
+    }
+    while (m.size() > size_t(4 * Z::smypth)) {
+        int d = 0;
+        for (const auto& [k, a] : m) d = std::max(d, smydep(k));
+        if (!d) break;
+        std::map<QByteArray, std::array<quint64, 3>> n;
+        for (const auto& [k, a] : m) { auto& t = n[smydep(k) == d ? smypar(k) : k]; for (int j = 0; j < 3; ++j) t[size_t(j)] += a[size_t(j)]; }
+        m.swap(n);
+    }
+    std::vector<std::pair<QByteArray, std::array<quint64, 3>>> v(m.begin(), m.end());
+    std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second[0] != b.second[0] ? a.second[0] > b.second[0] : a.second[1] > b.second[1]; });
+    s.pth_.clear();
+    s.och_ += hdo[0]; s.oby_ += hdo[1]; s.orc_ += hdo[2];
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (i < size_t(Z::smypth)) { Z::smy::pth p; p.k_ = v[i].first; p.chg_ = v[i].second[0]; p.byt_ = v[i].second[1]; p.rec_ = v[i].second[2]; s.pth_.push_back(std::move(p)); }
+        else { s.och_ += v[i].second[0]; s.oby_ += v[i].second[1]; s.orc_ += v[i].second[2]; }
+    }
+    std::vector<std::pair<std::pair<QByteArray, QByteArray>, quint64>> pv;
+    for (const auto& [ab, n] : pr) if (!hidden(ab.first) && !hidden(ab.second)) pv.push_back({ab, n});
+    std::stable_sort(pv.begin(), pv.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    if (pv.size() > size_t(Z::smyprs)) pv.resize(size_t(Z::smyprs));
+    s.prs_ = std::move(pv);
+    std::vector<std::pair<quint64, quint64>> wv(wc.begin(), wc.end());
+    std::stable_sort(wv.begin(), wv.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    s.wtr_.clear();
+    for (size_t i = 0; i < wv.size(); ++i) { if (i < size_t(Z::smywtr)) s.wtr_.push_back(wv[i]); else s.wto_ += wv[i].second; }
+    std::sort(s.wtr_.begin(), s.wtr_.end());
+    s.has_ = true;
+    return s;
+}
 }
 
 stratazip::Archiver::rsl

@@ -353,6 +353,131 @@ run(const chkf& chk) {
         }
         chk(tries == 1001 && wrong == 0 && took > 1 && took < 1001 && ctl, QString("the commit index: its reader given 1,000 damaged ones: no crash, no wrong bytes (%1 taken, the rest refused and the journal replayed whole; %2 extractions finished, the rest refused by a file's SHA-256)").arg(took).arg(ext));
     }
+
+    // 7. The compaction summary: each compaction writes one, merged into the base's; its totals
+    // are exact whichever way the history was compacted; the same archive gives the same bytes whoever compacts
+    // it; the report says what was folded; a lock's data is one figure, and the summary made with the lock open
+    // is the one made with it shut; the commit index holds across a compaction (-v clean on a history compacted
+    // and then continued); and the reader, given damaged summaries, never crashes and never runs past its line.
+    {
+        using Z = stratazip::Archiver;
+        auto smj = [&](const QString& arc) { return QJsonDocument::fromJson(run({"--log", "--json", arc}).o).object()["summary"].toObject(); };
+        auto num = [](const QJsonObject& o, const char* k) { return qint64(o[k].toDouble()); };
+        // A history by two writers: files added, changed, deleted, in folders; compacted three times by turns (a),
+        // and a copy of the same history compacted once at its end (b).
+        const QString w = D + "/w7", a = D + "/a7.stz", b = D + "/b7.stz";
+        QDir().mkpath(w + "/src/lib"); QDir().mkpath(w + "/doc");
+        for (int i = 0; i < 6; ++i) app(w + QString("/src/lib/m%1.c").arg(i), "int m;\n");
+        app(w + "/README", "r\n");
+        run({"-c", w, a});
+        QFile::copy(a, b);
+        int made = 0;
+        QString cr;
+        auto step = [&](int i) {
+            const char* who = i % 3 ? "alpha" : "beta";
+            app(w + QString("/src/lib/m%1.c").arg(i % 6), "x\n");
+            if (i % 4 == 0) app(w + QString("/doc/d%1.md").arg(i), "d\n");
+            if (i % 7 == 6) QFile::remove(w + QString("/doc/d%1.md").arg(i - 2));
+            if (i % 5 == 0) app(w + "/README", "+\n");
+            for (const QString& arc : {a, b}) run({"--sync", w, arc}, {QString("STRATAZIP_WRITER=") + who});
+            ++made;
+        };
+        for (int i = 0; i < 12; ++i) step(i);
+        const out c1 = run({"--compact", a}, {"STRATAZIP_WRITER=gamma"});
+        cr = QString::fromUtf8(c1.all());
+        for (int i = 12; i < 20; ++i) step(i);
+        run({"--compact", a}, {"STRATAZIP_WRITER=alpha"});
+        for (int i = 20; i < 31; ++i) step(i);
+        run({"--compact", a}, {"STRATAZIP_WRITER=beta"});
+        const lg la = log(a);
+        const QJsonObject sa = smj(a);
+        run({"--compact", b}, {"STRATAZIP_WRITER=beta"});
+        const QJsonObject sb = smj(b);
+        // the paths' changes plus the other's: the plain tree's changes, exactly
+        auto sum = [&](const QJsonObject& s) { qint64 t = num(s["other_paths"].toObject(), "changes"); for (const QJsonValue& v : s["paths"].toArray()) t += qint64(v.toObject()["changes"].toDouble()); return t; };
+        const qint64 ka = num(sa, "added") + num(sa, "changed") + num(sa, "deleted"), kb = num(sb, "added") + num(sb, "changed") + num(sb, "deleted");
+        // commits folded: every commit but each compaction's own (the attic's), which the next one folds too
+        chk(!sa.isEmpty() && num(sa, "compactions") == 3 && num(sb, "compactions") == 1 && num(sa, "commits") >= made && num(sb, "commits") == made
+                && num(sa, "added") == num(sb, "added") && num(sa, "changed") == num(sb, "changed") && num(sa, "deleted") == num(sb, "deleted")
+                && sum(sa) == ka && sum(sb) == kb && ka > 30 && sa["first"].toObject()["name"] == sb["first"].toObject()["name"],
+            QString("the summary: three compactions merged give the totals one compaction gives (+%1 ~%2 -%3; %4 commits folded against %5); the paths and the other add up to them exactly")
+                .arg(num(sa, "added")).arg(num(sa, "changed")).arg(num(sa, "deleted")).arg(num(sa, "commits")).arg(num(sb, "commits")));
+        const QString ln = sa["line"].toString();
+        const QByteArray tl = run({"--log", a}).o;
+        chk(ln.size() <= Z::smylin && ln.contains("folded in 3 compaction(s)") && tl.contains("before the base: " + ln.toUtf8()) && run({"--info", a}).o.contains("compaction summary (feature 5")
+                && cr.contains("folded beta:1 to ") && cr.contains("the base's summary ("),
+            "the summary: its line (" + QString::number(ln.size()) + " characters) in --log, --log --json and --info; the report says what was folded (" + cr.section("; folded ", 1).left(90) + ")");
+        // the same archive, compacted by two machines: the same summary, to the byte
+        const QString c = D + "/c7.stz", d = D + "/d7.stz";
+        QFile::copy(a, c);
+        for (int i = 31; i < 36; ++i) { app(w + "/src/lib/m1.c", "y\n"); run({"--sync", w, c}, {"STRATAZIP_WRITER=alpha"}); }
+        QFile::copy(c, d);
+        run({"--compact", c}, {"STRATAZIP_WRITER=alpha"}); run({"--compact", d}, {"STRATAZIP_WRITER=delta"});
+        const QJsonObject s1 = smj(c), s2 = smj(d);
+        QString h1, h2;
+        { Z::idx x; QFile f(c); if (f.open(QIODevice::ReadOnly) && Z().idxopn(f, x).oky_) h1 = QString::fromLatin1(x.bsm_.toHex()); }
+        { Z::idx x; QFile f(d); if (f.open(QIODevice::ReadOnly) && Z().idxopn(f, x).oky_) h2 = QString::fromLatin1(x.bsm_.toHex()); }
+        chk(!h1.isEmpty() && h1 == h2 && s1 == s2 && num(s1, "compactions") == 4 && run({"-v", c}).rc == 0,
+            QString("the summary: deterministic: the same archive compacted by two machines gives the same summary, byte for byte (%1 bytes), and -v is clean").arg(h1.size() / 2));
+        // Sealed data: one figure. The summary made with the lock open (its key given) is the one made with it shut.
+        const QString e = D + "/e7.stz", we = D + "/we7", pf = D + "/pw7.txt";
+        QDir().mkpath(we + "/secret"); QDir().mkpath(we + "/open");
+        app(pf, "q2 summary\n");
+        app(we + "/secret/plans.txt", "plans\n"); app(we + "/open/a", "a\n");
+        run({"-c", we, e});
+        for (int k = 0; k < 2; ++k) { app(we + "/secret/plans.txt", "plain plans\n"); run({"--sync", we, e}); }   // plain before the seal
+        const out se = run({"--seal", e, "secret", "--lock", "s", "--pwfile", pf, "--kdf", "interactive"});
+        for (int k = 0; k < 4; ++k) { app(we + "/secret/plans.txt", "more plans\n"); app(we + "/open/a", "a\n"); run({"--sync", we, e, "-p", "--pwfile", pf}); }
+        const QString e2 = D + "/e7b.stz";
+        QFile::copy(e, e2);
+        const out k1 = run({"--compact", e, "-p", "--pwfile", pf});
+        const out k2 = run({"--compact", e2});
+        QByteArray v1, v2;
+        { Z::idx x; QFile f(e); if (f.open(QIODevice::ReadOnly) && Z().idxopn(f, x).oky_) v1 = x.bsm_; }
+        { Z::idx x; QFile f(e2); if (f.open(QIODevice::ReadOnly) && Z().idxopn(f, x).oky_) v2 = x.bsm_; }
+        const QJsonObject sk = smj(e2);
+        const QByteArray js = QJsonDocument(sk).toJson();
+        chk(se.rc == 0 && k1.rc == 0 && k2.rc == 0 && !v1.isEmpty() && v1 == v2 && num(sk, "sealed_commits") >= 4 && num(sk, "sealed_bytes") > 0
+                && !js.contains("secret") && !js.contains("plans") && !v1.contains("secret") && !v1.contains("plans"),
+            QString("the summary: sealed data one figure (%1 commits, %2 bytes), no path from inside the lock nor any the seal took from the plain tree; the summary made with the lock open is the one made with it shut, byte for byte").arg(num(sk, "sealed_commits")).arg(num(sk, "sealed_bytes")));
+        // The commit index across a compaction: a history compacted, then continued past two indexes; -v clean,
+        // an open from the newest index the whole replay's.
+        const QString g = D + "/g7.stz";
+        QFile::copy(a, g);
+        for (int i = 0; i < 14; ++i) { app(w + QString("/src/lib/m%1.c").arg(i % 6), "z\n"); run({"--sync", w, g}, {"STRATAZIP_CKP=4", i % 2 ? "STRATAZIP_WRITER=alpha" : "STRATAZIP_WRITER=beta"}); }
+        run({"--compact", g}, {"STRATAZIP_CKP=4"});
+        for (int i = 0; i < 14; ++i) { app(w + QString("/src/lib/m%1.c").arg(i % 6), "q\n"); run({"--sync", w, g}, {"STRATAZIP_CKP=4", "STRATAZIP_WRITER=gamma"}); }
+        Z::idx xa, xb;
+        bool oa = false, ob = false;
+        { QFile f(g); if (f.open(QIODevice::ReadOnly)) { Z::ckpon on; oa = Z().idxopn(f, xa).oky_; } }
+        { QFile f(g); if (f.open(QIODevice::ReadOnly)) ob = Z().idxopn(f, xb).oky_; }
+        const std::vector<quint8> pa = oa ? Z::ckpput(xa, xa.cmt_.size()) : std::vector<quint8>(), pb = ob ? Z::ckpput(xb, xb.cmt_.size()) : std::vector<quint8>();
+        const out vg = run({"-v", g});
+        chk(oa && ob && xa.ckk_ > 0 && !pa.empty() && pa == pb && vg.rc == 0 && num(smj(g), "compactions") == 4,
+            QString("the commit index across a compaction: a history compacted and continued (%1 commits, the open from the index in commit #%2) gives the whole replay's tree, and -v is clean").arg(xa.cmt_.size()).arg(xa.ckk_));
+        // The reader against damage: a summary changed at random, 2,000 times (bytes changed, cut, grown): no crash;
+        // what frames renders within the line's cap; what does not is refused whole. The stored one, the control.
+        std::vector<quint8> s0(v1.begin(), v1.end());
+        quint32 sd = 2026120701u;
+        auto rnd = [&]() { sd = sd * 1664525u + 1013904223u; return sd >> 8; };
+        int frm = 0, lng = 0;
+        bool ctl = false;
+        for (int t = 0; t < 2001 && !s0.empty(); ++t) {
+            std::vector<quint8> v = s0;
+            const quint32 kd = t == 2000 ? 9 : rnd() % 4;
+            if (kd == 0) v.resize(rnd() % v.size());
+            else if (kd == 1) v.insert(v.begin() + std::ptrdiff_t(rnd() % v.size()), quint8(rnd()));
+            else if (kd < 9) for (quint32 m = 0, nm = 1 + rnd() % 4; m < nm; ++m) v[rnd() % v.size()] ^= quint8(1 + rnd() % 255);
+            Z::smy y;
+            if (!Z::smyget(QByteArray(reinterpret_cast<const char*>(v.data()), qsizetype(v.size())), y)) continue;
+            ++frm;
+            if (t == 2000) ctl = true;
+            const QString l = Z::smytxt(y, nullptr);
+            const QJsonObject o = Z::smyjsn(y, nullptr);
+            if (l.size() > Z::smylin || l.isEmpty() || o["line"].toString() != l) ++lng;
+        }
+        chk(ctl && lng == 0 && frm > 1 && frm < 2001, QString("the summary: its reader given 2,000 damaged ones: no crash; %1 framed and rendered within %2 characters, the rest refused whole").arg(frm).arg(Z::smylin));
+    }
 }
 
 }   // namespace q02

@@ -213,6 +213,7 @@
 #include <QByteArray>
 #include <QFile>
 #include <QIODevice>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <QRegularExpression>
@@ -654,6 +655,7 @@ public:
         quint64                                                    bnw_        = 0;
         quint64                                                    bnc_        = 0;
         std::map<size_t, std::vector<cel>>                         kcc_;
+        QByteArray                                                 bsm_;                  // the base's compaction summary (feature 5) as stored, empty none
         // the properties and step-over records the journal's entries hold (an amendment, a cell
         // record with cells other than the commit index), by entry and place: the commit index names them, so
         // an open that starts from it reads them again in order rather than replaying every entry.
@@ -1108,6 +1110,7 @@ public:
         int                                                        sxd_        = -1;      // documents in the search index written again (-1: no index)
         int                                                        atw_        = 0;       // attic members the keeper wrote afresh
         int                                                        atd_        = 0;       //   and left out
+        QString                                                    fld_;                  // what it folded, and where its summary is ("" none folded)
     };
     // what a compaction writes into the attic afresh. The keeper
     // the sync registers (setatk) is asked, with the old archive open and indexed, what to change:
@@ -1314,6 +1317,43 @@ public:
     // time rule 1's bound: a writer whose clock is behind the last commit's time by more
     // than this says so once. ns.
     static constexpr qint64                         clkbnd      = qint64(3600) * 1000000000;
+    // last part (B<<?>>A): the compaction summary. A compaction folds its
+    // commits and their cells go dark with them; it writes one summary of what it folded into the new base's
+    // cell record (feature 5, tag 148, carry), built from what the replay measured: counts, never prose. The
+    // next compaction merges its own span into it: every total exact; the paths' and pairs' lists bounded (a
+    // listed count exact when the key was listed in every summary merged, a lower bound otherwise; what
+    // is not listed counted in "other", so the totals hold). Plain data only: sealed data is one figure (the
+    // commits with sealed segments, their bytes), nothing from inside a lock. The line and the JSON are
+    // renderings, made afresh. Deterministic: the same archive gives the same bytes on every machine.
+    struct                                          smy {
+        struct pth { QByteArray k_; quint64 chg_ = 0, byt_ = 0, rec_ = 0; };     // a path or folder ("/" at its end): changes, coded bytes, changes in the latest span
+        quint64                                                    n_          = 0;       // commits folded, every compaction's
+        quint64                                                    sn_         = 0;       //   in the latest compaction
+        quint64                                                    cmp_        = 0;       // compactions merged
+        quint64                                                    fw_ = 0, fc_ = 0, lw_ = 0, lc_ = 0;   // the first and the last commit folded, by name
+        qint64                                                     ft_ = 0, lt_ = 0;      //   and their times, ns
+        quint64                                                    add_ = 0, chg_ = 0, del_ = 0;   // paths added, changed, deleted (the plain tree)
+        quint64                                                    atc_        = 0;       // attic members written
+        quint64                                                    byt_        = 0;       // the folded entries' bytes, as coded
+        quint64                                                    raw_        = 0;       // bytes written into files, raw
+        quint64                                                    cel_        = 0;       // folded commits whose cells went dark (a name, a clock, outside times)
+        quint64                                                    shc_ = 0, shb_ = 0;    // commits with sealed segments, and those segments' bytes: all that is said of sealed data
+        std::vector<std::pair<quint64, quint64>>                   wtr_;                  // (writer, commits), at most smywtr, by writer
+        quint64                                                    wto_        = 0;       //   the other writers' commits
+        std::vector<pth>                                           pth_;                  // at most smypth, by changes
+        quint64                                                    och_ = 0, oby_ = 0, orc_ = 0;   // the other paths'
+        std::vector<std::pair<std::pair<QByteArray, QByteArray>, quint64>> prs_;          // folders changed in the same commit, at most smyprs, by commits
+        bool                                                       has_        = false;
+    };
+    static constexpr int                            smypth      = 24;
+    static constexpr int                            smyprs      = 8;
+    static constexpr int                            smywtr      = 16;
+    static constexpr int                            smylin      = 384;     // the line's cap, characters
+    static std::vector<quint8>                      smyput(const smy& s);
+    static bool                                     smyget(const QByteArray& v, smy& s);    // false: it does not frame (refused whole)
+    // The line people read (at most smylin characters) and the JSON object, from the statistics.
+    static QString                                  smytxt(const smy& s, const std::map<quint64, wtr>* t);
+    static QJsonObject                              smyjsn(const smy& s, const std::map<quint64, wtr>* t);
     // -d with paths, --get of a folder: the live members equal to or under each path, written
     // under outdir from the index (only their blocks decoded, each file's SHA-256 checked).
     // strip: a prefix taken off every path written (--get <folder>: the folder becomes outdir).

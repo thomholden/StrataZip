@@ -498,7 +498,9 @@ cmpprn(const stratazip::Archiver::cmps& c, qint64 ms) {
         + (c.sgk_ || c.lkw_ || c.lkd_ ? QString("; locks: %1 sealed segment(s) copied shut, %2 lock(s) written afresh, %3 dropped (no ways in, no paths)%4")
                                           .arg(c.sgk_).arg(c.lkw_).arg(c.lkd_).arg(c.wyd_ ? QString(", %1 way(s) in removed from the file").arg(c.wyd_) : QString()) : QString())
         // the search index written again
-        + (c.sxd_ >= 0 ? QString("; the search index written again (%1 document(s))").arg(c.sxd_) : QString());
+        + (c.sxd_ >= 0 ? QString("; the search index written again (%1 document(s))").arg(c.sxd_) : QString())
+        // what it folded, and the summary it wrote
+        + (c.fld_.isEmpty() ? QString() : "; " + c.fld_);
 }
 
 // what an index update did, for a person.
@@ -6204,6 +6206,7 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
         QJsonObject t;
         t["archive"] = arc; t["generation"] = double(x.prp_.gen_); t["history"] = from;
         t["names"] = x.nam(); t["base_name"] = nm(x.bnw_, x.bnc_);   //
+        if (!x.bsm_.isEmpty()) { Zc::smy sm; if (Zc::smyget(x.bsm_, sm)) t["summary"] = Zc::smyjsn(sm, &tb); else t["summary_error"] = "the compaction summary does not frame"; }   //
         if (x.prp_.tim_) t["made_ns"] = QString::number(x.prp_.tim_);
         if (!u.isEmpty()) t["path"] = QFile::decodeName(u);
         if (x.dmg_) t["damaged_at"] = double(x.dat_);
@@ -6213,6 +6216,7 @@ logcmd(const Zc& z, const QString& arc, const QByteArray& under, bool jsn) {
         out << arc << ": " << v.size() << " commit(s)" << (v.empty() ? QString() : QString(", #%1 to #%2").arg(v.front().num_).arg(v.back().num_)) << ", " << from << "\n";
         // an archive that names its commits shows each by its name; one 1.3 did not make, by number
         if (x.nam()) out << "the base is " << nm(x.bnw_, x.bnc_) << "; each commit is named writer:count\n";
+        if (!x.bsm_.isEmpty()) { Zc::smy sm; out << "before the base: " << (Zc::smyget(x.bsm_, sm) ? Zc::smytxt(sm, &tb) : QStringLiteral("(the compaction summary does not frame)")) << "\n"; }   // what compactions folded
         else if (!v.empty()) out << "(commits named by their numbers only: --upgrade gives this archive lasting names, after which StrataZip 1.2 can read it but no longer write it)\n";
         for (const Zc::jlg& g : v) {
             if (!u.isEmpty() && g.pth_.empty()) continue;

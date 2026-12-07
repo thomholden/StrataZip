@@ -268,7 +268,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 
 ### Names and time: the cells 1.3 knows
 
-1.3 writes cells of five features of its own (tag 128 + 4 × feature + rule):
+1.3 writes cells of six features of its own (tag 128 + 4 × feature + rule):
 
 | Feature | Tag | Rule | Where | Value |
 |---|---|---|---|---|
@@ -277,6 +277,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 | 2 | 136 | carry | an entry's cell record | the writer's **own clock** (8 bytes, ns since the epoch, little-endian) when the commit's recorded time had to be later (time rule 1, below) |
 | 3 | 140 | carry | an entry's cell record | a **time from outside**: a varint kind (1 an author's time, 2 a committer's, as git keeps them) and 8 bytes of ns; shown, never what `--at` resolves by |
 | 4 | 144 | carry | an entry's cell record | a writer's **arrival**: its index (a varint), its id (16 bytes) and its label (UTF-8, to the end) |
+| 5 | 148 | carry | the base's cell record | the **compaction summary**: what the compactions folded, as counts (below) |
 
 **A commit's name** is a path: the archive (its id, tag 2 of the properties), the writer, and the
 writer's own count, which never starts again. It is read as `writer:count`, the writer by its label
@@ -363,6 +364,56 @@ the reader replays the whole journal instead. `-v` replays the whole journal and
 index is, byte for byte, the index the entries before it give (the encoding is canonical: the same tree
 gives the same bytes, however it was opened).
 
+### The compaction summary (feature 5)
+
+A compaction folds its commits; their names, clocks and outside times go with them. An archive that names
+its commits (must-write bit 3) gets, in the new base's cell record, one cell of feature 5 that says what
+was folded, built from what the compaction's replay measured: counts, never prose. The next compaction
+merges its own span into it, so the base always holds one summary of everything folded before it. A
+compaction that folds no commit carries the summary as it was. It is a carry cell: a writer that does not
+know it copies it.
+
+Its value, all varints unless said, in this order:
+1. its version, 1; the commits folded (every compaction's) and those the latest compaction folded; the
+   compactions merged; the first commit folded and the last, each by name (writer, count); their times
+   (8 bytes each, ns since the epoch, little-endian);
+2. the plain tree's paths added, changed and deleted; the attic's members written; the folded entries'
+   bytes as stored; the bytes written into files (raw); the folded commits that carried cells of their
+   own (a name, a clock, outside times); the folded commits that held sealed data (a lock's segments or
+   key records) and those bytes;
+3. the writers: their count (at most 16), each its index and its commits; the other writers' commits;
+4. the paths: their count (at most 24), each a path or a folder (its length, its UTF-8 bytes; a folder
+   ends with `/`), its changes, its bytes (each folded entry's bytes, less its sealed data's, shared among
+   the entry's written files by raw size), and its changes in the latest compaction; then the other
+   paths' three counts;
+5. folders changed in the same commit (a folder is a path's first two levels, `/` for a file at the
+   root; a commit changing more than 32 folders adds none): their count (at most 8), each two folders
+   (length and bytes each) and the commits.
+
+Nothing else follows; a value that does not frame exactly, or whose numbers disagree (the latest span
+larger than the whole, the first time after the last), is refused whole: shown as not framing, and not
+merged by the next compaction, which writes a new one from its own span and says so.
+
+**Merging.** The totals add. The writers and the paths are put together key by key (a path under a folder
+the summary already lists counts toward the folder), and every path's latest-compaction count starts
+again at the new span's. Over 96 keys, the deepest level is folded into its parent folders until no more
+than 96 remain; then the 24 with the most changes are kept, ties by bytes, and the rest are counted in
+the other. So every total is exact, and a listed count is exact when its key was listed in every summary
+merged (otherwise a lower bound); what a list leaves out is in the other, so the lists and the other add
+up to the totals. Pairs add the same way, the 8 with the most commits kept.
+
+**Sealed data is one figure.** No path, name or count from inside a lock enters a summary: an open lock's
+tree is counted only as being there, and its bytes by its segments and key records, whether the lock is
+open to the compaction or not, so the same archive gives the same summary either way. A path a commit with
+sealed data deleted from the plain tree (where `--seal` took a plain copy) is counted in the totals and
+the other but never listed, and no listed key or pair names it or a folder holding it.
+
+**Renderings.** The line `--log` shows first and `--info` shows (at most 384 characters) and `--log
+--json`'s `summary` object are made afresh from the counts: the span and its writers; the most changed
+paths; *rising* (changed in the latest compaction at least half again its share of the whole, twice at
+least) and *cooling* (changed four times or more before, not in the latest compaction), both only once
+two compactions are merged; folders changed together; the sealed figure.
+
 ### Numbers kept
 
 - **For tests, never assigned:** bit 40 of each feature word; tag 99 in the extension areas (below 128:
@@ -370,7 +421,7 @@ gives the same bytes, however it was opened).
   to 383), which StrataZip's self-test writes in every place under every rule, and the room `.stz-tst/`,
   which it registers. The self-test writes archives "from the future" with all of them, to prove that
   readers and writers handle what they do not know as this page says.
-- **Features 0 to 4** are 1.3's: the commit index (above), and Names and time.
+- **Features 0 to 5** are 1.3's: the commit index, Names and time, and the compaction summary (above).
 
 ### A step-over record that is not a cell record
 

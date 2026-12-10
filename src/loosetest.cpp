@@ -438,7 +438,8 @@ run(const chkf& chk) {
                      && jr["signatures"].toArray().size() == 2 && jr["signatures_checked"] == false
                      && it.o.contains(QString("reaches commit #%1 of").arg(m.captured(1)).toUtf8()) && it.o.contains("later commit(s) unsigned (not checked here");
         const bool st = it.o.contains("state: whole") && jo["state"] == "whole";
-        const bool pr = jo["properties"].toObject()["feature_bits"].toObject()["must_read"].toString() == "0x1" && jo["search_index"].toObject()["text_files"].toInt() == 6
+        const bool pr = jo["properties"].toObject()["feature_bits"].toObject()["must_read"].toString() == "0x21" &&   // the journal, and history coded after itself: f0 and f1 were written again
+                     jo["search_index"].toObject()["text_files"].toInt() == 6
                      && it.o.contains("features: must-read: journal") && it.o.contains("search index:");
         chk(ok && sg && st && pr, QString("--info: how far the signatures reach, as --verify-sig says (commit #%1, %2 later unsigned), read without the key and said to be unchecked; the state \"whole\"; the feature bits as written and the search index in the JSON")
                                       .arg(m.captured(1)).arg(m.captured(2)) + (ok && sg && st && pr ? QString() : QString(": %1 %2 %3 %4 %5").arg(ok).arg(sg).arg(st).arg(pr).arg(QString::fromUtf8(vs.o.left(200)))));

@@ -30,6 +30,7 @@ target_compile_definitions(stratazip_c PRIVATE Z_PREFIX)
 
 add_executable(stratazip
     src/celltest.cpp
+    src/chaintest.cpp
     src/cuttest.cpp
     src/drivetest.cpp
     src/formattest.cpp

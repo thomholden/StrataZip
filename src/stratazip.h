@@ -370,6 +370,7 @@ public:
     static constexpr quint64                        frref       = 2;                    // must-read: references (blocks may draw on other archives, named by fingerprint)
     static constexpr quint64                        frshd       = 4;                    // must-read: a shard catalog (its tree is in the shards it lists, its attic's .stz-shard/route)
     static constexpr quint64                        frcel       = 16;                   // must-read: rules in cells (decision 1): a must-read cell somewhere; 1.3 on refuses by its scope
+    static constexpr quint64                        frhst       = 32;                   // must-read: history coded after itself: blocks after this archive's own earlier content (mode 28, version 3)
     static constexpr quint64                        fwlck       = 1;                    // must-write: locks (key records, sealed segments)
     static constexpr quint64                        fwatc       = 2;                    // must-write: the attic (segments that are the archive's, not the tree's)
     static constexpr quint64                        fwsrh       = 4;                    // must-write: the search index (search segments)
@@ -377,7 +378,7 @@ public:
     static constexpr quint64                        fiown       = 1;                    // may-ignore: owners in the file lists' extension area
     static constexpr quint64                        fihln       = 2;                    // may-ignore: hard links in the file lists' extension area
     static constexpr quint64                        fispc       = 4;                    // may-ignore: special files (FIFOs, sockets, devices) in the extension area
-    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel, fwlck | fwatc | fwsrh | fwcmt, fiown | fihln | fispc};
+    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel | frhst, fwlck | fwatc | fwsrh | fwcmt, fiown | fihln | fispc};
     // (decision 1): the universal cell. Every tagged place holds cells: a tag, a
     // length, a value (varints). From tag 128 up, the tag's two low bits are its rule (celrul): 0 carry
     // (any writer copies it unchanged), 1 drop (a writer that rewrites what it describes leaves it
@@ -587,6 +588,7 @@ public:
         std::array<quint8, 32>                                     pid_        {};
     };
     struct                                          jcmt;
+    class                                           bcache;                                 // below (an index keeps one for its whole replay)
     struct                                          idx {
         int                                                        fmt_        = 0;       // archive format
         quint32                                                    blk_        = 0;       // block size, bytes
@@ -643,6 +645,23 @@ public:
         int                                                        srh_        = 0;       // search segments seen (plain, and sealed under open locks)
         prp                                                        prp_;                  // the archive's properties, the journal's amendments applied
         lyr                                                        atl_;                  // the attic: its live members by name, its content by SHA-256 (every lock's open attic with the plain)
+        // the history's lookups, built once for this index (owner and size checked: a copy, or an index
+        // grown, builds its own): each path's plain file versions in order, and each segment's plain files by offset.
+        struct                                                     hsx {
+            std::mutex                                             m_;
+            const void*                                            own_        = nullptr;
+            size_t                                                 n_          = 0;
+            std::map<QByteArray, std::vector<size_t>>              pth_;
+            std::map<int, std::vector<std::array<quint64, 3>>>     seg_;                  // (offset, size, ent), by offset; the earliest ent of each
+            // An index opened from a commit index (ckk_) holds the tree as it stood there, not every earlier version: the
+            // versions a version-3 block names are read from the whole replay, built once, on a device and cache of its own.
+            bool                                                   ftr_        = false;   // tried
+            std::shared_ptr<idx>                                   ful_;
+            std::shared_ptr<QFile>                                 ffd_;
+            std::shared_ptr<QIODevice>                             fdv_;                  // the device read: the file, or its first bytes (an --at read)
+            std::shared_ptr<bcache>                                fch_;
+        };
+        mutable std::shared_ptr<hsx>                               hsx_        = std::make_shared<hsx>();
         int                                                        atn_        = 0;       // attic segments seen (sealed ones of shut locks too)
         int                                                        sov_        = 0;       // records of the step-over range passed (0x40 to 0x5F)
         // the room register, from the attic's file lists (extension tag 4): each room a later
@@ -1234,6 +1253,8 @@ public:
     class                                           lim : public QIODevice {
     public:
                                                     lim(QIODevice& f, qint64 n) : f_(f), n_(n) {}
+        QIODevice&                                  dev() const { return f_; }               // what it limits, and where (a read of the whole replay opens its own)
+        qint64                                      len() const { return n_; }
         bool                                        isSequential() const override { return false; }
         qint64                                      size() const override { return n_; }
     protected:
@@ -1718,6 +1739,29 @@ private:
     std::shared_ptr<const std::vector<quint8>>      refget(const std::array<quint8, 32>& sha, QString& er) const;
     std::vector<quint8>                             refenc(const quint8* src, size_t len) const;
     std::vector<quint8>                             refdec(const quint8* src, size_t len, size_t rawlen, QString& er) const;
+    // history coded after itself. A block of a journal entry's plain file coded after earlier versions of
+    // the archive's own content (mode 28, version 3): hstenc tries it against the block alone and keeps the smaller;
+    // hstdec reads one, its versions read first through the index (at most hstmax versions decoded for one read).
+public:
+    struct                                          hjb {                                   // one history member's plan, the writer's
+        std::shared_ptr<const std::vector<quint8>>                bas_;                  // the earlier version's bytes
+        quint64                                                    bck_        = 0;       // how many versions back it is (1 the one before)
+        int                                                        dep_        = 0;       // its own chain depth (0 coded alone)
+        std::array<quint8, 32>                                     sha_{};                // its content's SHA-256: named so only when STRATAZIP_HSTSHA (a test switch) asks
+    };
+    static constexpr int                            hstmax      = 64;                   // the most versions one read decodes (the format's limit)
+    static constexpr int                            hstcap      = 16;                   // the writer's: a version coded after another only while the chain stays within it
+    // The earlier versions of ent i's path that the history counts, oldest first: its plain files with data before it in
+    // archive order (the base's and the journal's; never a sealed or an attic member).
+    static std::vector<size_t>                      hstver(const idx& x, size_t i);
+    static std::vector<size_t>                      hstver(const idx& x, const QByteArray& pth, size_t end);
+    // The plain member whose bytes segment sg's stream holds at so (the earliest ent: later ones share stored content), -1 none.
+    static long                                     hstent(const idx& x, int sg, quint64 so);
+    // The chain depth of ent i: 0 when no block of it is coded after earlier content, else 1 + the deepest it reads first.
+    int                                             hstdep(QIODevice& in, const idx& x, size_t i, std::map<size_t, int>& memo, int lvl = 0) const;
+    std::vector<quint8>                             hstenc(const quint8* src, size_t len, const stratazip::pic::geo& g, const hjb& h, quint64 mo) const;
+private:
+    std::vector<quint8>                             hstdec(QIODevice& in, const idx& x, int sg, const irc& c, const std::vector<quint8>& p, bcache& cch, QString& er) const;
     std::vector<QRegularExpression>                 exc_;                   // --exclude on -c
     std::function<QString(const QString&)>          rbk_;                   // --read-back
     mutable prp                                     pkp_;       // compaction's: the id, generation and time the new archive keeps (has_ set)

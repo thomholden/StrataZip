@@ -8,7 +8,8 @@ every format StrataZip has written stays readable by every later release.
 
 Not a release: `main` carries 1.3's work as it lands, and 1.3.0 is tagged when its checks
 are met. Archives written by a build of `main` read in 1.2.0, which refuses to change one
-that uses a feature it does not know, and says so.
+that uses a feature it does not know, and says so; one whose history is coded after itself
+(below) it refuses to read, and says why.
 
 - **Cells: how format 11 grows.** One rule for every place a later version adds something
   (tags from 128, their rule in the tag's two low bits), so an older reader steps over what
@@ -28,6 +29,18 @@ that uses a feature it does not know, and says so.
   compaction says what it folded. Sealed data is counted as one figure, never described.
   About half a kilobyte on the histories measured (more where paths are long), built from
   what the compaction already reads.
+- **History coded after itself.** When a file changes, its new version is coded after an
+  earlier version the archive already holds. Imported commit by commit at level 4, zlib's
+  whole history (1,244 commits) takes 5.70 MB against 21.41 MB with each version coded
+  alone, as 1.2.0 codes it, and jq's (1,788 commits) 5.86 MB against 28.34 MB; counted file
+  by file, a folder of long documents edited many times came out about 20 times smaller.
+  Reading a version decodes the earlier ones it was coded after first: at most 16 as
+  written; reading zlib's newest tree, at most 8 versions of any file. Extracting the newest
+  tree took as long as from the archive coded alone, or less (zlib's less on both machines
+  measured; jq's less on one, the same on the other). A commit costs more: 1.4 to 1.6 times
+  as long at those histories' ends. `--info` says how much of the history is coded this
+  way. 1.2.0 refuses such an archive by name (must-read bit 5); an archive 1.2 made stays
+  as it was until `--upgrade`.
 
 ## 1.2.0 (2026-12-03)
 

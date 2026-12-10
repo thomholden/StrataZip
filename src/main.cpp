@@ -200,6 +200,7 @@ namespace p20 { void run(const std::function<void(bool, const QString&)>& chk, i
 namespace p23 { void run(const std::function<void(bool, const QString&)>& chk); }   // shardtest.cpp
 namespace q01 { void run(const std::function<void(bool, const QString&)>& chk); }   // celltest.cpp (the cell matrix)
 namespace q02 { void run(const std::function<void(bool, const QString&)>& chk); }   // namestest.cpp (names and time)
+namespace q05 { void run(const std::function<void(bool, const QString&)>& chk); }   // chaintest.cpp (history coded after itself)
 namespace d2 { void run(const std::function<void(bool, const QString&)>& chk); }    // drivetest.cpp
 
 namespace {
@@ -6026,6 +6027,7 @@ slftst() {
     // the cell matrix: four rules, seven places, five writers and the readers; --test-q1 alone.
     q01::run(chk);                                         // owners, hard links, special files on the drive
     q02::run(chk);                                         // names and time
+    q05::run(chk);                                         // history coded after itself
 
     out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
     return bad ? 1 : 0;
@@ -7302,6 +7304,12 @@ mainrun(int argc, char* argv[]) {
     if (arg.value(0) == "--test-d2") {                     // the drive as ext4 behaves
         int bad = 0;
         d2::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
+        out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
+        return bad ? 1 : 0;
+    }
+    if (arg.value(0) == "--test-q5") {                     // history coded after itself
+        int bad = 0;
+        q05::run([&](bool c, const QString& n) { out << (c ? "pass  " : "FAIL  ") << n << "\n"; out.flush(); if (!c) ++bad; });
         out << (bad ? QString("%1 check(s) failed\n").arg(bad) : QString("all checks passed\n"));
         return bad ? 1 : 0;
     }

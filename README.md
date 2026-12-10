@@ -227,7 +227,8 @@ each added, changed and deleted, its size, whether a signature reaches it, the f
 synced it); `--log <archive> <path>` only those that touched that path. `--at <commit>` (or
 `--at <time>`: the last commit at or before it) reads that moment with `--list`, `-d`,
 `--get`, `--sums`, `--info` and a read-only `--mount`; `--diff <archive> <archive> --at 10
---at 20` compares two moments, and one `--at` shows what changed since.
+--at 20` compares two moments, and one `--at` shows what changed since. A changed file is
+coded after an earlier version of itself (1.3), so a long history takes a fraction of the room.
 
 `--read-back` (with `-c`, `--compact`, `--repair` and `--salvage`) reads the new archive back
 whole before it takes its name; if it does not check, the old one stands. `-v --quick` checks

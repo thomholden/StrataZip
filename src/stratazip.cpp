@@ -4251,7 +4251,13 @@ struct drun {
     quint64                                            b   = 0;
     quint64                                            pic = ~quint64(0);
     size_t                                             blk = 0;    // its blocks' length if not the level's (a run of alike files at levels 7 to 10)
+    const stratazip::Archiver::hjb*                      hj  = nullptr;   // a history member's run: its blocks may be coded after its earlier version
 };
+
+// the run the block being coded belongs to, and the block's place in that run (its member), for the encoder
+// datenc calls on this thread; null outside a history member's run.
+thread_local const stratazip::Archiver::hjb* hstcur = nullptr;
+thread_local quint64 hstmo = 0;
 
 QString
 datenc(wrt& w, const rdfn& rd, const encfn& enc, QThreadPool& pol, int nthr, size_t blklen, sms& s, const std::function<bool(quint64)>& prg, kst* st = nullptr, const grpcfg* gc = nullptr, bool dfz = true, const std::vector<drun>* rns = nullptr) {
@@ -4346,6 +4352,7 @@ datenc(wrt& w, const rdfn& rd, const encfn& enc, QThreadPool& pol, int nthr, siz
         // Cut: whole blocks, and at the end whatever is left.
         std::vector<std::pair<size_t, size_t>> cut;
         std::vector<stratazip::pic::geo> geo;
+        std::vector<std::pair<const stratazip::Archiver::hjb*, quint64>> chj;   // each block's history run and its place in it
         size_t o = 0;
         size_t evi = 0;
         for (;;) {
@@ -4385,6 +4392,7 @@ datenc(wrt& w, const rdfn& rd, const encfn& enc, QThreadPool& pol, int nthr, siz
             }
             cut.push_back({o, len});
             geo.push_back(g);
+            chj.push_back(rns && (*rns)[cr].hj ? std::make_pair((*rns)[cr].hj, quint64(at + o - (*rns)[cr].a)) : std::make_pair(static_cast<const stratazip::Archiver::hjb*>(nullptr), quint64(0)));
             o += len;
         }
         if (cut.empty()) continue;
@@ -4464,7 +4472,9 @@ datenc(wrt& w, const rdfn& rd, const encfn& enc, QThreadPool& pol, int nthr, siz
                 r.push_back(quint8(g.id));
                 r.insert(r.end(), b.begin(), b.end());
             } else {
+                hstcur = chj[i].first; hstmo = chj[i].second;
                 const std::vector<quint8> e = enc(p, cut[i].second, geo[i]);
+                hstcur = nullptr;
                 r.assign(e.begin(), e.begin() + 9);
                 le32put(r, c);
                 r.insert(r.end(), e.begin() + 9, e.end());
@@ -8372,6 +8382,7 @@ stratazip::Archiver::refused(QIODevice& in, const idx& x) const {
             if (c.mod_ != modrfc || c.sel_ || c.enc_ < 3) continue;
             std::vector<quint8> h(std::min<size_t>(c.enc_, 2 + 32 * 255));
             if (!in.seek(c.at_) || rdful(in, h.data(), qint64(h.size())) != qint64(h.size())) continue;
+            if (h[0] != 1 && h[0] != 2) continue;          // version 3 reads this archive's own content, nothing to embed
             const size_t n = h[1];
             for (size_t i = 0; i < n && 2 + 32 * (i + 1) <= h.size(); ++i) {
                 std::array<quint8, 32> a;
@@ -8500,6 +8511,7 @@ stratazip::Archiver::refenc(const quint8* src, size_t len) const {
 std::vector<quint8>
 stratazip::Archiver::refdec(const quint8* src, size_t len, size_t rawlen, QString& er) const {
     std::vector<quint8> out;
+    if (len >= 1 && src[0] == 3) { er = "a block coded after this archive's own history, read here without its index"; return out; }   // blkget reads them (hstdec)
     if (len < 3 || (src[0] != 1 && src[0] != 2)) { er = "a block after a reference of an unknown version"; return out; }
     const bool cm = src[0] == 1;
     const size_t n = src[1];
@@ -8524,6 +8536,236 @@ stratazip::Archiver::refdec(const quint8* src, size_t len, size_t rawlen, QStrin
         return out;
     }
     if (lv < 7 || lv > 10 || !stratazip::cm10::cmdecr(pri.data() + (pri.size() - L), size_t(L), src + at, len - at, rawlen, lv, out) || out.size() != rawlen) { out.clear(); er = "a block after a reference, corrupt"; }
+    return out;
+}
+
+// history coded after itself. Mode 28, version 3: the coder (1: the LZ after a primer, as version 2's;
+// 16: cm10 after it, as version 1's), the files read first (n, 1 byte, 1 to 16), each a varint k: k >= 1 this block's
+// file k versions back (hstver), 0 a SHA-256 follows (the earliest plain member before it with that content: the
+// surprise, a file from another path); how many of their bytes, the last of them end to end (varint, at most rfcap);
+// the level (1); the coder's block. Each file read first gives its bytes up to the block's own end in its file.
+static bool
+hstpln(const stratazip::Archiver::idx& x, const stratazip::Archiver::ient& a) {
+    auto pl = [&](int sg) { return sg >= 0 && size_t(sg) < x.sgs_.size() && x.sgs_[size_t(sg)].lck_ < 0 && !x.sgs_[size_t(sg)].atc_ && !x.sgs_[size_t(sg)].srh_; };
+    if (a.m_.knd_ != stratazip::Archiver::mfil || a.m_.siz_ == 0 || a.pnd_ || a.alk_ >= 0) return false;
+    if (a.pcs_.empty()) return pl(a.sg_);
+    for (const auto& c : a.pcs_) if (c.sg_ >= 0 && !pl(c.sg_)) return false;
+    return true;
+}
+
+// The lookups, built under the lock when this index has not built them (or has grown, or is a copy).
+static void
+hstbld(const stratazip::Archiver::idx& x) {
+    auto& h = *x.hsx_;
+    if (h.own_ == &x && h.n_ == x.ent_.size()) return;
+    h.pth_.clear(); h.seg_.clear();
+    for (size_t j = 0; j < x.ent_.size(); ++j) {
+        const auto& e = x.ent_[j];
+        if (!hstpln(x, e)) continue;
+        h.pth_[e.m_.pth_].push_back(j);
+        if (e.pcs_.empty()) h.seg_[e.sg_].push_back({e.off_, e.m_.siz_, j});
+    }
+    for (auto& [sg, v] : h.seg_) {                        // by offset, the earliest ent kept where two share stored content
+        std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a[0] < b[0]; });
+        std::vector<std::array<quint64, 3>> u;
+        for (const auto& r : v) if (u.empty() || u.back()[0] != r[0]) u.push_back(r); else if (r[2] < u.back()[2]) u.back() = r;
+        v = std::move(u);
+    }
+    h.own_ = &x; h.n_ = x.ent_.size();
+}
+
+std::vector<size_t>
+stratazip::Archiver::hstver(const idx& x, const QByteArray& pth, size_t end) {
+    std::lock_guard<std::mutex> l(x.hsx_->m_);
+    hstbld(x);
+    const auto f = x.hsx_->pth_.find(pth);
+    if (f == x.hsx_->pth_.end()) return {};
+    return std::vector<size_t>(f->second.begin(), std::lower_bound(f->second.begin(), f->second.end(), end));
+}
+
+std::vector<size_t>
+stratazip::Archiver::hstver(const idx& x, size_t i) {
+    return i < x.ent_.size() ? hstver(x, x.ent_[i].m_.pth_, i) : std::vector<size_t>();
+}
+
+long
+stratazip::Archiver::hstent(const idx& x, int sg, quint64 so) {
+    std::lock_guard<std::mutex> l(x.hsx_->m_);
+    hstbld(x);
+    const auto f = x.hsx_->seg_.find(sg);
+    if (f == x.hsx_->seg_.end()) return -1;
+    const auto& v = f->second;
+    auto it = std::upper_bound(v.begin(), v.end(), so, [](quint64 a, const std::array<quint64, 3>& r) { return a < r[0]; });
+    if (it == v.begin()) return -1;
+    --it;
+    return so - (*it)[0] < (*it)[1] ? long((*it)[2]) : -1;
+}
+
+// A version-3 block's files read first, as ents (the reader's rule, the writer's too): -1 at the first that does not resolve.
+static std::vector<long>
+hstref(const stratazip::Archiver::idx& x, long me, const quint8* p, size_t len, size_t& at, QString& er) {
+    std::vector<long> o;
+    if (len < 3) { er = "a block after this archive's history, cut short"; return o; }
+    const size_t n = p[2];
+    at = 3;
+    if (n < 1 || n > 16) { er = "a block after this archive's history, corrupt"; return o; }
+    const std::vector<size_t> V = stratazip::Archiver::hstver(x, size_t(me));
+    for (size_t i = 0; i < n; ++i) {
+        quint64 k = 0;
+        if (!pvget(p, len, at, k)) { er = "a block after this archive's history, corrupt"; return {}; }
+        if (k >= 1) {
+            if (k > V.size()) { er = "a block after this archive's history names a version it does not hold"; return {}; }
+            o.push_back(long(V[V.size() - size_t(k)]));
+            continue;
+        }
+        if (at + 32 > len) { er = "a block after this archive's history, cut short"; return {}; }
+        const QByteArray h(reinterpret_cast<const char*>(p + at), 32);
+        at += 32;
+        long f = -1;
+        const auto c = x.cby_.find(h);
+        if (c != x.cby_.end()) for (size_t j : c->second) if (long(j) < me && hstpln(x, x.ent_[j])) { f = long(j); break; }
+        if (f < 0) { er = "a block after this archive's history names content it does not hold before it"; return {}; }
+        o.push_back(f);
+    }
+    return o;
+}
+
+int
+stratazip::Archiver::hstdep(QIODevice& in, const idx& x, size_t i, std::map<size_t, int>& memo, int lvl) const {
+    if (lvl > hstmax) return hstmax + 1;
+    if (const auto m = memo.find(i); m != memo.end()) return m->second;
+    const ient& e = x.ent_[i];
+    std::vector<std::tuple<int, quint64, quint64>> rg;     // its bytes: (segment, from, to) in the segments' streams
+    if (e.pcs_.empty()) rg.emplace_back(e.sg_, e.off_, e.off_ + e.m_.siz_);
+    else for (const ipc& c : e.pcs_) if (c.sg_ >= 0) rg.emplace_back(c.sg_, c.off_, c.off_ + c.len_);
+    int d = 0;
+    for (const auto& [sg, a, b] : rg) {
+        if (sg < 0 || size_t(sg) >= x.sgs_.size()) continue;
+        for (const irc& c : x.sgs_[size_t(sg)].rec_) {
+            if (c.mod_ != modrfc || c.sel_ || c.so_ >= b || c.so_ + c.raw_ <= a || c.enc_ < 3) continue;
+            std::vector<quint8> h(std::min<size_t>(c.enc_, 3 + 16 * 42));
+            if (!in.seek(c.at_) || rdful(in, h.data(), qint64(h.size())) != qint64(h.size())) return hstmax + 1;
+            if (h[0] != 3) continue;
+            const long me = hstent(x, sg, c.so_);
+            if (me < 0) return hstmax + 1;
+            QString er;
+            size_t at = 0;
+            const std::vector<long> r = hstref(x, me, h.data(), h.size(), at, er);
+            if (!er.isEmpty()) return hstmax + 1;
+            for (long j : r) d = std::max(d, 1 + hstdep(in, x, size_t(j), memo, lvl + 1));
+        }
+    }
+    d = std::min(d, hstmax + 1);
+    memo[i] = d;
+    return d;
+}
+
+std::vector<quint8>
+stratazip::Archiver::hstenc(const quint8* src, size_t len, const stratazip::pic::geo& g, const hjb& h, quint64 mo) const {
+    std::vector<quint8> best = blkenc(src, len, g);
+    if (!h.bas_) return best;
+    const std::vector<quint8>& B = *h.bas_;
+    const size_t e = size_t(std::min<quint64>(B.size(), mo + len)), L = std::min(e, rfcap);
+    if (!L) return best;
+    const quint8* pri = B.data() + (e - L);
+    const bool sha = stratazip::tst::set("STRATAZIP_HSTSHA");          // a test switch: name the earlier version by its content (the surprise's form)
+    auto mk = [&](quint8 cod, const std::vector<quint8>& b) {
+        std::vector<quint8> pay{3, cod, 1};
+        if (sha) { pay.push_back(0); pay.insert(pay.end(), h.sha_.begin(), h.sha_.end()); }
+        else pvput(pay, h.bck_);
+        pvput(pay, L);
+        pay.push_back(quint8(lvl_));
+        pay.insert(pay.end(), b.begin(), b.end());
+        std::vector<quint8> out;
+        le32put(out, quint32(len)); le32put(out, quint32(pay.size())); out.push_back(modrfc);
+        out.insert(out.end(), pay.begin(), pay.end());
+        return out;
+    };
+    const std::vector<quint8> lz = lzrenc(pri, L, src, len);
+    if (!lz.empty()) { std::vector<quint8> r = mk(1, lz); if (r.size() < best.size()) best = std::move(r); }
+    // cm10 after it only where a read stays short: after a version coded alone (further along a chain the
+    // LZ is smaller for the same reading time), at levels 7 and up
+    if (lvl_ >= 7 && h.dep_ == 0 && !stratazip::tst::set("STRATAZIP_HSTNOCM")) {
+        const std::vector<quint8> cm = stratazip::cm10::cmencr(pri, L, src, len, lvl_, tmx_);
+        if (!cm.empty()) { std::vector<quint8> r = mk(modc10, cm); if (r.size() < best.size()) best = std::move(r); }
+    }
+    return best;
+}
+
+std::vector<quint8>
+stratazip::Archiver::hstdec(QIODevice& in0, const idx& x0, int sg0, const irc& c, const std::vector<quint8>& p, bcache& cch0, QString& er) const {
+    static thread_local int dep = 0;                      // versions being decoded on this thread for one read
+    std::vector<quint8> out;
+    if (dep >= hstmax - 1) { er = QString("a chain of more than %1 versions to read one file: refused (the archive is damaged or was made to mislead)").arg(hstmax); return out; }
+    if (p.size() < 3 || p[0] != 3) { er = "a block after this archive's history, corrupt"; return out; }
+    const quint8 cod = p[1];
+    if (cod != 1 && cod != modc10) { er = QString("a block coded by a coder this version does not know (%1): a later version can read it").arg(cod); return out; }
+    // Opened from a commit index: the history from the whole replay (its segment found by its header's place).
+    const idx* xp = &x0;
+    QIODevice* ip = &in0;
+    bcache* cp = &cch0;
+    int sg = sg0;
+    if (x0.ckk_) {
+        auto& h = *x0.hsx_;
+        std::lock_guard<std::mutex> l(h.m_);
+        if (!h.ftr_) {
+            h.ftr_ = true;
+            // its own device (the same file opened again, limited as the read's is), so no other thread's reads meet it
+            const QFile* qf = qobject_cast<const QFile*>(&in0);
+            qint64 n = -1;
+            if (!qf) if (const lim* l = dynamic_cast<const lim*>(&in0)) { qf = qobject_cast<const QFile*>(&l->dev()); n = l->len(); }
+            if (qf) {
+                auto fd = std::make_shared<QFile>(qf->fileName());
+                std::shared_ptr<QIODevice> dv = fd;
+                bool ok = fd->open(QIODevice::ReadOnly);
+                if (ok && n >= 0) { auto lm = std::make_shared<lim>(*fd, n); ok = lm->open(QIODevice::ReadOnly); dv = lm; }
+                auto ix = std::make_shared<idx>();
+                const Archiver k(4, 4096, 1, 0);
+                const bool o = ckpuse; ckpuse = false;
+                ok = ok && k.idxopn(*dv, *ix).oky_;
+                ckpuse = o;
+                if (ok) { h.ful_ = ix; h.ffd_ = fd; h.fdv_ = dv; h.fch_ = std::make_shared<bcache>(quint64(64) << 20); }
+            }
+        }
+        if (!h.ful_) { er = "a block after this archive's history, and its whole journal could not be read again to find it"; return out; }
+        sg = -1;
+        for (size_t i = 0; i < h.ful_->sgs_.size(); ++i) if (h.ful_->sgs_[i].hat_ == x0.sgs_[size_t(sg0)].hat_) { sg = int(i); break; }
+        if (sg < 0) { er = "a block after this archive's history in a segment the whole journal does not hold"; return out; }
+        xp = h.ful_.get(); ip = h.fdv_.get(); cp = h.fch_.get();
+    }
+    const idx& x = *xp;
+    QIODevice& in = *ip;
+    bcache& cch = *cp;
+    const long me = hstent(x, sg, c.so_);
+    if (me < 0) { er = "a block after this archive's history outside any plain file"; return out; }
+    const ient& e = x.ent_[size_t(me)];
+    const quint64 mo = c.so_ - e.off_, end = mo + c.raw_;
+    size_t at = 0;
+    const std::vector<long> r = hstref(x, me, p.data(), p.size(), at, er);
+    if (!er.isEmpty()) return out;
+    std::vector<quint8> pri;
+    for (long j : r) {
+        const ient& b = x.ent_[size_t(j)];
+        std::vector<quint8> v;
+        ++dep;
+        const rsl rr = dirread(in, x, b, 0, std::min<quint64>(b.m_.siz_, end), v, cch);
+        --dep;
+        if (!rr.oky_) { er = rr.msg_.startsWith("an earlier version") || rr.msg_.startsWith("a chain of more than") ? rr.msg_ : "an earlier version this block is coded after does not read: " + rr.msg_; return out; }
+        pri.insert(pri.end(), v.begin(), v.end());
+    }
+    quint64 L = 0;
+    if (!pvget(p.data(), p.size(), at, L) || L > pri.size() || L > rfcap || at + 1 > p.size()) { er = "a block after this archive's history, corrupt"; return out; }
+    const int lv = p[at++];
+    const quint8* q = p.data() + at;
+    const size_t n = p.size() - at;
+    if (cod == 1) {
+        if (lv < 1 || lv > 10) { er = "a block after this archive's history, corrupt"; return out; }
+        QString e2;
+        out = blkdec(q, n, c.raw_, e2, pri.data() + (pri.size() - L), size_t(L));
+        if (!e2.isEmpty() || out.size() != c.raw_) { out.clear(); er = "a block after this archive's history, corrupt"; }
+        return out;
+    }
+    if (lv < 7 || lv > 10 || !stratazip::cm10::cmdecr(pri.data() + (pri.size() - L), size_t(L), q, n, c.raw_, lv, out) || out.size() != c.raw_) { out.clear(); er = "a block after this archive's history, corrupt"; }
     return out;
 }
 
@@ -8655,7 +8897,8 @@ stratazip::Archiver::blkget(
             if (own) { rm.own = false; cch.put(km, std::make_shared<const std::vector<quint8>>(std::move(dm))); }
         }
         if (p.empty() || !stratazip::cm10::gbdecl(*gs, L, p.data() + 1, p.size() - 1, c.raw_, d)) { er = "grouped block corrupt"; return {}; }
-    } else d = rawdec(c.mod_, p.data(), p.size(), c.raw_, er, 1);
+    } else if (c.mod_ == modrfc && !p.empty() && p[0] == 3) d = hstdec(in, x, sg, c, p, cch, er);   // after this archive's own history
+    else d = rawdec(c.mod_, p.data(), p.size(), c.raw_, er, 1);
     if (!er.isEmpty() || d.size() != c.raw_ || crcclc(d.data(), d.size()) != c.crc_) { if (er.isEmpty()) er = "a block of the file is corrupt"; return {}; }
     auto v = std::make_shared<const std::vector<quint8>>(std::move(d));
     rl.own = false;
@@ -9173,6 +9416,37 @@ stratazip::Archiver::jrnent(
         const QString pe = jrnprp(f, x, &cut);
         if (!pe.isEmpty()) { res.msg_ = pe; return res; }
     }
+    // history coded after itself. In an archive whose commits are named (made by 1.3, or one given
+    // --upgrade), each plain file written whose path holds earlier versions may be coded after one of them: version j
+    // (its path's j-th, from 0) after version j & (j - 1), skip-delta, so a read decodes at most a logarithm of the
+    // chain, while the chain stays within hstcap versions. The earlier version is read now, before the entry is written
+    // (at most 64 MiB a file, 512 MiB an entry; a larger one is coded alone, as before).
+    std::map<const jmbr*, hjb> hst;
+    idx xfu;                                              // opened from a commit index: the whole replay, every earlier version
+    if (x.nam() && stratazip::tst::env("STRATAZIP_NOHST").isEmpty() && (!x.ckk_ || [&] { const bool o = ckpuse; ckpuse = false; const bool k = idxopn(f, xfu).oky_; ckpuse = o; return k; }())) {
+        const idx& xh = x.ckk_ ? xfu : x;
+        bcache hc(quint64(64) << 20);
+        std::map<size_t, int> memo;
+        quint64 tot = 0;
+        for (const jmbr& j : e.pln_) {
+            if (j.jk_ != jwrt || j.m_.knd_ != mfil || !j.m_.siz_) continue;
+            const std::vector<size_t> V = hstver(xh, j.m_.pth_, xh.ent_.size());
+            if (V.empty()) continue;
+            // STRATAZIP_HSTLIN, a test switch: each version after the one before (a straight chain, for the reader's limit)
+            const size_t jn = V.size(), bi = stratazip::tst::set("STRATAZIP_HSTLIN") ? jn - 1 : jn & (jn - 1), bs = V[bi];
+            const ient& b = xh.ent_[bs];
+            if (b.m_.siz_ > (quint64(64) << 20) || tot + b.m_.siz_ > (quint64(512) << 20)) continue;
+            const int d = hstdep(f, xh, bs, memo);
+            const int cap = stratazip::tst::env("STRATAZIP_HSTCAP").isEmpty() ? hstcap : stratazip::tst::env("STRATAZIP_HSTCAP").toInt();   // a test switch: past the reader's limit
+            if (d + 2 > cap) continue;
+            auto v = std::make_shared<std::vector<quint8>>();
+            if (!dirread(f, xh, b, 0, b.m_.siz_, *v, hc).oky_ || v->size() != b.m_.siz_) continue;
+            hjb h;
+            h.bas_ = v; h.bck_ = jn - bi; h.dep_ = d; h.sha_ = b.m_.sha_;
+            hst[&j] = h;
+            tot += b.m_.siz_;
+        }
+    }
     if (!f.seek(x.end_)) { res.msg_ = "cannot write the archive: " + f.errorString(); return res; }
     auto undo = [&](const QString& why) { f.resize(x.end_); fsyncd(f); res.msg_ = why; return res; };
 
@@ -9197,6 +9471,7 @@ stratazip::Archiver::jrnent(
     np.ftr_[fmr] |= frjrn;
     for (const jmbr& j : e.pln_) if (j.jk_ == jpnd) { np.ftr_[fmr] |= frpnd; break; }   // plain members only
     if (futcmr()) np.ftr_[fmr] |= frcel;                  // rules in cells (the test hook's must-read cells)
+    if (!hst.empty()) np.ftr_[fmr] |= frhst;              // history coded after itself (set when a member may be: its blocks then chosen by size)
     if (e.upg_) np.ftr_[fmw] |= fwcmt;                    // --upgrade, the commit records' bit
     if (!e.krc_.empty() || !e.sel_.empty()) np.ftr_[fmw] |= fwlck;
     bool srh = !e.srh_.empty();
@@ -9238,7 +9513,7 @@ stratazip::Archiver::jrnent(
     // drive commits many times a second; datenc waits for its own tasks before it returns)
     static thread_local QThreadPool pol;
     pol.setMaxThreadCount(jc.lvl_ >= 7 ? thrmem(nthr, jc.tmx_) : (jc.lvl_ >= 5 ? blkthr(nthr, x.blk_) : nthr));
-    const encfn enc = [&jc](const quint8* p, size_t n, const stratazip::pic::geo& g) { return jc.blkenc(p, n, g); };
+    const encfn enc = [&jc](const quint8* p, size_t n, const stratazip::pic::geo& g) { return hstcur ? jc.hstenc(p, n, g, *hstcur, hstmo) : jc.blkenc(p, n, g); };
     // One segment: its header, then its members' bytes, written files then patched ones, a
     // written file hashed as it passes. o: its lock, which seals every record of it.
     auto seg = [&](int part, const std::vector<jmbr>& ent, const sel::opn* o, quint8 hm = modsgh) -> QString {
@@ -9310,6 +9585,32 @@ stratazip::Archiver::jrnent(
             if (!kplan(jc.lvl_, ord.size(), [&](size_t k) { return jdatsz(ent[ord[k]]); },
                        [&](size_t k, quint8* p, qint64 n) { return e.pek_(part, ord[k], p, n); }, rn, bi))
                 return "the data of " + QFile::decodeName(ent[ord[bi]].m_.pth_) + " could not be read";
+        }
+        // each history member a run of its own, so its blocks hold its bytes only and are coded after its earlier version
+        if (part == -1 && !o && hm == modsgh && !hst.empty()) {
+            std::vector<std::pair<std::pair<quint64, quint64>, const hjb*>> hm2;
+            quint64 a = 0;
+            for (size_t i : ord) {
+                const quint64 n = jdatsz(ent[i]);
+                const auto h = hst.find(&ent[i]);
+                if (h != hst.end() && n) hm2.push_back({{a, a + n}, &h->second});
+                a += n;
+            }
+            if (!hm2.empty()) {
+                if (rn.empty()) { drun r; r.a = 0; r.b = a; rn.push_back(r); }
+                auto cutat = [&](quint64 q) {
+                    for (size_t r = 0; r < rn.size(); ++r) {
+                        if (!(rn[r].a < q && q < rn[r].b)) continue;
+                        drun t = rn[r];
+                        t.a = q; rn[r].b = q;
+                        if (rn[r].pic != ~quint64(0) && rn[r].pic >= q) rn[r].pic = ~quint64(0); else t.pic = ~quint64(0);
+                        rn.insert(rn.begin() + std::ptrdiff_t(r) + 1, t);
+                        return;
+                    }
+                };
+                for (const auto& [ab, h] : hm2) { cutat(ab.first); cutat(ab.second); }
+                for (drun& r : rn) for (const auto& [ab, h] : hm2) if (r.a >= ab.first && r.b <= ab.second) { r.hj = h; r.blk = 0; }
+            }
         }
         const QString de = datenc(w, rd, enc, pol, pol.maxThreadCount(), x.blk_, sum, {}, nullptr, nullptr, o != nullptr, rn.empty() ? nullptr : &rn);
         if (!de.isEmpty()) return rer.isEmpty() ? de : rer;
@@ -9649,6 +9950,28 @@ stratazip::Archiver::arcinfo(
         static const char* const wn[3] = {"must-read", "must-write", "may-ignore"};
         for (int w = 0; w < 3; ++w) fl << QString("%1: %2").arg(wn[w]).arg(pp.ftr_[w] ? ftrnam(w, pp.ftr_[w]).join(", ") : QStringLiteral("none"));
         out << "features: " + fl.join("; ");
+        if ((pp.ftr_[fmr] & frhst) && !in.isSequential()) {   // what of the history is coded after itself, and the longest read
+            const qint64 here = in.pos();
+            idx hx;
+            const Archiver hk(4, 4096, 1, 0);
+            if (in.seek(0) && hk.idxopn(in, hx).oky_) {
+                int nb = 0, nl = 0, nc = 0, ns = 0;
+                for (const isg& g : hx.sgs_)
+                    for (const irc& c : g.rec_) {
+                        if (c.mod_ != modrfc || c.sel_ || c.enc_ < 4) continue;
+                        quint8 h[4];
+                        if (!in.seek(c.at_) || rdful(in, h, 4) != 4 || h[0] != 3) continue;
+                        ++nb; if (h[1] == 1) ++nl; else ++nc;
+                        if (h[3] == 0) ++ns;
+                    }
+                std::map<size_t, int> memo;
+                int dmax = 0;
+                for (const auto& [p, i] : hx.byp_) if (hstpln(hx, hx.ent_[i])) dmax = std::max(dmax, hk.hstdep(in, hx, i, memo));
+                out << QString("history coded after itself (must-read bit 5): %1 block(s) coded after earlier versions (%2 by the LZ, %3 by cm10; %4 naming one by its SHA-256); a read of the present decodes at most %5 version(s) of a file (the format's limit %6)")
+                           .arg(nb).arg(nl).arg(nc).arg(ns).arg(dmax + 1).arg(hstmax);
+            }
+            in.seek(here);
+        }
         const QString fe = prpchk(pp, true);
         if (!fe.isEmpty()) out << "note: " + fe;
     } else if (fm >= 11) out << QString("properties: none readable (%1 damaged copy(ies)): the level is guessed from the blocks, and nothing describing the archive stands in the way of reading it").arg(pp.bad_);
@@ -9882,12 +10205,12 @@ stratazip::Archiver::ftrnam(
      int                                                        w
     ,quint64                                                    b
 ) {
-    static const char* const nm[3][5] = {{"journal", "references", "shard catalog", "pending hashes", "rules in cells"}, {"locks", "attic", "search index", "commit records", nullptr}, {"owners", "hard links", "special files", nullptr, nullptr}};
+    static const char* const nm[3][6] = {{"journal", "references", "shard catalog", "pending hashes", "rules in cells", "history coded after itself"}, {"locks", "attic", "search index", "commit records", nullptr, nullptr}, {"owners", "hard links", "special files", nullptr, nullptr, nullptr}};
     static const char* const wn[3] = {"must-read", "must-write", "may-ignore"};
     QStringList o;
     for (int i = 0; i < 64; ++i) {
         if (!(b >> i & 1)) continue;
-        const char* n = i < 5 && w >= 0 && w < 3 ? nm[w][i] : nullptr;
+        const char* n = i < 6 && w >= 0 && w < 3 ? nm[w][i] : nullptr;
         o << (n ? QString::fromLatin1(n) : QString("%1 bit %2 (unknown to this version)").arg(QString::fromLatin1(wn[std::clamp(w, 0, 2)])).arg(i));
     }
     return o;

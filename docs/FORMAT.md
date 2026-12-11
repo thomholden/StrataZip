@@ -741,6 +741,15 @@ modes, times, files, links), then for each patched member (kinds 2 and 4) the SH
 content it patches (32), its run count (4) and its runs (offset 8, length 8; in order, apart, inside
 the new size), then the extension area.
 
+**A deletion of a path not in the tree.** A writer never writes one: each deletion (kind 3) names a
+path of the tree it applies to. A writer that opened from a commit index (feature 0 or 6) checks
+each deletion and patch it writes against the segment header that the index places the file's data
+in (the path, or for content held once for several paths, its SHA-256), and where they disagree
+opens the archive again by replaying the whole journal, leaves out a deletion of a path not in that
+tree, and writes a commit index in that commit. 1.2 refuses an entry that holds one; development
+builds after 1.2.0 could write one after a wrong commit index. A 1.3 reader takes it as nothing,
+and `-v` and a compaction name it.
+
 **A pending patch** (kind 4; 1.2 writes them on the drive). When an application calls `fsync`, the
 drive commits a file's changes without computing the new content's SHA-256: the member is laid out
 as a kind 2 patch, but its SHA-256 column holds a **pending id**, 32 bytes that are never any

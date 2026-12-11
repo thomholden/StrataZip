@@ -23,9 +23,17 @@ that uses a feature it does not know, and says so; one whose history is coded af
   times faster than 1.2.0's; archives 1.2.0 wrote open faster too, without an upgrade. It
   also carries what history coded after itself (below) needs, each live file's earlier
   versions, so a read or a commit after an open from it no longer reads the whole journal
-  again (FORMAT.md: feature 6). That makes the index larger: zlib's imported history came out
-  1.6% larger for it and jq's 0.5%, and a synthetic history 10% larger at 20,000 commits (one-line
-  commits to 300 files, an index every 256: the case it costs most).
+  again (FORMAT.md: feature 6). That makes the index larger: with it, zlib's imported history
+  came out 1.6% larger, jq's 0.5%, and a synthetic history of 20,000 one-line commits to 300
+  files 10%. In all, the commit indexes (one every 256 commits) are 3.9% of zlib's archive, 2.9%
+  of jq's, 13.4% of redis's (its whole history, 10,154 commits) and 18.3% of the synthetic one's.
+- **A wrong commit index.** An index is a writer's word, and a damaged one can pass its
+  checksum. A writer that opened from one now checks each deletion and patch it writes against
+  the segment header that holds the file; where they disagree it opens the archive again from
+  the whole journal, leaves out the deletion of a path that is not there, and its commit carries
+  a new index. A reader takes the deletion of a path that is not in the tree as nothing, and
+  `-v` and compaction name it, so an archive an earlier build of `main` wrote that way reads
+  whole (1.2.0 refuses that entry).
 - **The compaction summary.** A compaction folds its commits, and their names and times go
   with them; it now leaves a summary in the new base of what it folded: the span and its
   writers, what was added, changed and deleted, the paths changed most, rising and cooling,
@@ -46,9 +54,10 @@ that uses a feature it does not know, and says so; one whose history is coded af
   versions reads the one it is coded after first: at those histories' ends a one-file commit
   took 1.0 (zlib) and 1.3 to 1.5 (jq, two runs) times as long as with each version coded
   alone, on one machine so far. It no longer grows with the journal for the history's sake:
-  on a synthetic history of 20,000 one-line commits a commit took 198 ms, against 412 ms
-  reading the whole journal again (as builds of `main` before this did) and 150 ms with no
-  history. `--info` says how much of the history is coded
+  on a synthetic history of 20,000 one-line commits a commit took about half as long as
+  reading the whole journal again (as builds of `main` before this did), on both machines
+  measured, and on redis's whole history (10,154 commits) the same on one; against a commit
+  with no history, 1.0 to 1.3 times as long. `--info` says how much of the history is coded
   this way. 1.2.0 refuses such an archive by name (must-read bit 5), from the first entry
   that holds a version coded so (an entry whose files gain nothing from their earlier
   versions codes them alone and sets no bit); an archive 1.2 made stays as it was until

@@ -6623,6 +6623,9 @@ thread_local bool slvbad = false;
 // tree it applies to as it stands before it: the entry's index, whether it is the attic's.
 struct jlhk { std::function<void(const idxt&, const std::vector<jmbr>&)> f; long k = -1; bool atc = false; int lk = -1; };   // lk: an open lock's tree (the summary counts the plain tree only)
 thread_local jlhk* jlhook = nullptr;
+// while set (a reader's replay, idxjrn), the entry being applied: a tombstone for a path not in the
+// tree is taken as nothing there and named in idx::phn_. -1 (a writer checking its own entry): refused, as before.
+thread_local long aplrd = -1;
 // what a compaction's replay saw of one folded entry, for its summary: the plain tree's changes
 // (path, 'A' 'M' or 'D', raw bytes written), the attic's members, every tree's raw bytes, whether it held sealed data.
 struct smyent { std::vector<std::pair<QByteArray, std::pair<char, quint64>>> ch_; quint64 atc_ = 0, raw_ = 0; bool sel_ = false; quint64 seb_ = 0; };   // raw_: the plain tree's
@@ -6644,7 +6647,13 @@ idxapl(idxt& x, const std::vector<jmbr>& jm, int sg) {
         if (m.knd_ > stratazip::Archiver::mlnk) return "a member of an unknown kind: " + pn;
         const auto cur = x.byp_.find(m.pth_);
         if (j.jk_ == stratazip::Archiver::jdel) {
-            if (cur == x.byp_.end()) return "a tombstone for a path not in the archive: " + pn;
+            if (cur == x.byp_.end()) {
+                // in a reader's replay, a tombstone for a path not in the tree
+                // is nothing (a writer that trusted a wrong commit index wrote it; the path is absent, as it meant), kept
+                // for -v to name. A writer's own check of its entry still refuses it, so no reader before 1.3 meets a new one.
+                if (aplrd >= 0) { x.phn_.push_back({size_t(aplrd), m.pth_}); return {}; }
+                return "a tombstone for a path not in the archive: " + pn;
+            }
             x.byp_.erase(cur);
             return {};
         }
@@ -7697,12 +7706,16 @@ stratazip::Archiver::idxjrn(
         if (atc) {                                            //
             ++x.atn_;
             const size_t e0 = x.ent_.size();
+            const long ar0 = aplrd; aplrd = long(k);
             const QString ae = idxatc(x, p.jm, sg);
+            aplrd = ar0;
             if (!ae.isEmpty()) return QString("journal entry %1: the attic: %2").arg(k + 1).arg(ae);
             for (size_t q = e0; q < x.ent_.size(); ++q) x.ent_[q].alk_ = li;
             continue;
         }
+        const long ar0 = aplrd; aplrd = long(k);          // the reader's rule for a tombstone (idxapl)
         const QString ae = idxapp(x, li, p.jm, sg);
+        aplrd = ar0;
         if (!ae.isEmpty()) { return QString("journal entry %1: %2").arg(k + 1).arg(ae); }
     }
     if (!x.prp_.kcl_.empty()) { x.kcc_[k] = std::move(x.prp_.kcl_); x.prp_.kcl_.clear(); }   //
@@ -7923,9 +7936,55 @@ ckpapl(QIODevice& in, idxt& x, const quint8* d, size_t n, size_t k, const std::v
     x.pso_ = std::move(pso);
     x.ckk_ = k;
     x.ckv_ = int(ver);
+    // STRATAZIP_CKPPHN, a test switch: the index read as if wrong, in memory only (the archive holds the
+    // good one): its first stored file of the tree renamed, a phantom path with the file's data, as a damaged index can hold.
+    if (stratazip::tst::set("STRATAZIP_CKPPHN"))
+        for (auto it = x.byp_.begin(); it != x.byp_.end(); ++it) {
+            Z::ient& e = x.ent_[it->second];
+            if (e.m_.knd_ != Z::mfil || !e.m_.siz_ || e.m_.ref_ || e.hck_ != 1) continue;
+            const size_t ix = it->second;
+            e.m_.pth_ += ".phantom";
+            x.byp_.erase(it);
+            x.byp_[x.ent_[ix].m_.pth_] = ix;
+            break;
+        }
     return true;
 }
 } // namespace
+
+// whether a path of a tree taken from a commit index is named where the index says its data lies:
+// by the segment header of its data's segment (or of one of its pieces'), the path itself or, for a member that shares
+// another's content, that content (its SHA-256). True for what no header can show (not from the index's tree; a
+// directory, a link, an empty file); false for a header that cannot be read. A writer's check (jrnent), not a reader's.
+static bool
+ckpsee(const std::function<std::vector<quint8>(quint8, const quint8*, size_t, size_t, QString&)>& dec, QIODevice& in, const idxt& x, const QByteArray& p) {
+    using Z = stratazip::Archiver;
+    const Z::ient* e = x.find(p);
+    if (!e || e->hck_ != 1 || e->m_.knd_ != Z::mfil || !e->m_.siz_) return true;
+    std::set<int> sg;
+    if (e->sg_ >= 0) sg.insert(e->sg_);
+    for (const Z::ipc& c : e->pcs_) if (c.sg_ >= 0) sg.insert(c.sg_);
+    for (const int s : sg) {
+        if (s < 0 || size_t(s) >= x.sgs_.size()) continue;
+        const Z::isg& g = x.sgs_[size_t(s)];
+        std::vector<Z::mbr> m = g.mbr_;
+        if (m.empty()) {                                  // a journal segment the index placed: its header read from the archive
+            std::array<quint8, rechdr> r;
+            if (!in.seek(g.hat_) || rdful(in, r.data(), qint64(rechdr)) != qint64(rechdr) || r[8] != modsgh) continue;
+            const quint32 rawlen = rd32(&r[0]), enclen = rd32(&r[4]), crc = rd32(&r[9]);
+            if (enclen < 1 || enclen > sghmax + 64 || rawlen > sghmax) continue;
+            std::vector<quint8> c(enclen);
+            if (rdful(in, c.data(), enclen) != qint64(enclen)) continue;
+            QString er;
+            const std::vector<quint8> d = dec(c[0], c.data() + 1, c.size() - 1, rawlen, er);
+            std::vector<Z::jmbr> jm;
+            if (!er.isEmpty() || d.size() != rawlen || Z::crcclc(d.data(), d.size()) != crc || !jghget(d, jm)) continue;
+            for (const Z::jmbr& j : jm) m.push_back(j.m_);
+        }
+        for (const Z::mbr& q : m) if (q.pth_ == p || (e->m_.ref_ && q.knd_ == Z::mfil && q.siz_ && q.sha_ == e->m_.sha_)) return true;
+    }
+    return false;
+}
 
 stratazip::Archiver::ckpon::ckpon() : old_(ckpuse) { ckpuse = true; }
 stratazip::Archiver::ckpon::~ckpon() { ckpuse = old_; }
@@ -9333,11 +9392,60 @@ stratazip::Archiver::rsl
 stratazip::Archiver::jrnent(
      QFile&                                                     f
     ,idx&                                                       x
-    ,const jent&                                                e0
-    ,const jsrc&                                                src0
+    ,const jent&                                                e00
+    ,const jsrc&                                                src00
     ,jcmt*                                                      got
 ) const {
     rsl res;
+    // the phantom path, closed both ways. A writer that opened from a commit index checks each
+    // tombstone and patch it writes against the segment header that names the path: an index is a writer's word, and
+    // a wrong one (damaged, its cell record's CRC and the commit made good) can hold a path the journal never knew,
+    // whose tombstone every reader before 1.3 refuses. On a mismatch the archive is opened again by the whole replay,
+    // a tombstone for a path not in that tree is left out (the path is absent already: what the writer meant), said
+    // on stderr, and this commit carries a commit index made from the whole replay, so the opens after it start from a
+    // true one. What the check cannot see (directories, links, empty files: no segment header names them as such,
+    // or a renamed copy of content another member holds) the reader's rule covers (idxapl: such a tombstone is nothing).
+    jent ecx;
+    jsrc scx;
+    bool cfx = false;                                     // the commit index written in this commit, to heal the archive
+    if (x.ckk_ && !x.lyo_ && e00.sel_.empty() && !stratazip::tst::set("STRATAZIP_NOCKPSEE")) {   // STRATAZIP_NOCKPSEE, a test switch: the writer without this check, to make a phantom
+        bool bad = false;
+        const auto rd = [this](quint8 m, const quint8* q, size_t n, size_t rl, QString& er) { return rawdec(m, q, n, rl, er); };
+        for (const jmbr& j : e00.pln_) if ((j.jk_ == jdel || j.jk_ == jpat || j.jk_ == jpnd) && !ckpsee(rd, f, x, j.m_.pth_)) { bad = true; break; }
+        if (bad) {
+            idx z;
+            const bool o = ckpuse; ckpuse = false; const rsl r = idxopn(f, z); ckpuse = o;
+            if (!r.oky_) { res.msg_ = "the commit index this writer opened from is not the archive's tree, and the whole replay fails: " + r.msg_; return res; }
+            x = std::move(z);
+            cfx = true;
+            ecx = e00;
+            ecx.pln_.clear();
+            std::vector<size_t> mp;                       // the new plain member i -> the caller's
+            QStringList lft;
+            for (size_t i = 0; i < e00.pln_.size(); ++i) {
+                const jmbr& j = e00.pln_[i];
+                if (j.jk_ == jdel && !x.find(j.m_.pth_)) { lft << QFile::decodeName(j.m_.pth_); continue; }
+                mp.push_back(i);
+                ecx.pln_.push_back(j);
+            }
+            if (const char* lg = std::getenv("STRATAZIP_CKPSEELOG")) {   // a test switch: each reopen told to a file, so a run's suites count them (false alarms included)
+                QFile l(QString::fromLocal8Bit(lg));
+                if (l.open(QIODevice::Append)) l.write((f.fileName() + "\n").toLocal8Bit());
+            }
+            QTextStream(stderr) << "note: the archive's newest commit index is not its tree (a writer's wrong word): opened again by the whole replay"
+                                << (lft.isEmpty() ? QString() : QString("; %1 tombstone(s) for a path not in the tree left out (%2)").arg(lft.size()).arg(lft.mid(0, 3).join(", ") + (lft.size() > 3 ? ", ..." : "")))
+                                << "; this commit carries a commit index made from the whole replay\n";
+            if (ecx.pln_.empty() && ecx.atc_.empty() && ecx.krc_.empty() && ecx.srh_.empty() && ecx.raw_.empty() && !ecx.upg_) {
+                if (got) *got = jcmt();                   // nothing left to write: the tree is already what the writer meant
+                res.oky_ = true;
+                return res;
+            }
+            scx = [&src00, mp](int part, size_t i, quint8* p, qint64 n) -> qint64 { return src00(part, part == -1 ? (i < mp.size() ? mp[i] : size_t(-1)) : i, p, n); };
+            if (e00.pek_) { const auto pk = e00.pek_; ecx.pek_ = [pk, mp](int part, size_t i, quint8* p, qint64 n) -> qint64 { return pk(part, part == -1 ? (i < mp.size() ? mp[i] : size_t(-1)) : i, p, n); }; }
+        }
+    }
+    const jent& e0 = cfx ? ecx : e00;
+    const jsrc& src0 = cfx ? scx : src00;
     // --no-owners: the entry's members carry no owner.
     jent eno;
     if (nown_) {
@@ -9650,7 +9758,7 @@ stratazip::Archiver::jrnent(
     // every 256 entries, the commit index (the tree before this entry); version 2, with the
     // chains, from the whole replay (made now when the open took a commit index: once in 256 commits), before the writing.
     std::vector<quint8> ckv;
-    if (x.nam() && !x.cmt_.empty() && x.cmt_.size() % ckpint() == 0) {
+    if (x.nam() && !x.cmt_.empty() && (x.cmt_.size() % ckpint() == 0 || cfx)) {   // or healing a wrong one (above)
         const int vr = stratazip::tst::set("STRATAZIP_CKPV1") ? 1 : 2;   // STRATAZIP_CKPV1, a test switch: version 1, as 1.2.90 wrote
         const idx* xs = !x.ckk_ || vr == 1 ? &x : whl() ? &xfu : nullptr;
         if (xs) {
@@ -11130,6 +11238,9 @@ stratazip::Archiver::arccmp(
                    + (dk ? QString("; %1 of them had their own names or times, gone with them").arg(dk) : QString())
                    + QString("; the base's summary (%1 bytes, --log) says what they changed").arg(v.size())
                    + (obad ? QStringLiteral("; the summary before did not frame and was not merged") : QString());
+            if (!x.phn_.empty())                          // what the replay took as nothing, said as it is folded away
+                c.fld_ += QString("; %1 tombstone(s) for a path not in the tree taken as nothing, gone with the journal (the first: journal entry %2, %3)")
+                              .arg(x.phn_.size()).arg(x.phn_.front().first + 1).arg(QFile::decodeName(x.phn_.front().second));
         } else if (old.has_ || obad) {
             cel q; q.tag_ = cfsum; q.val_ = x.bsm_; q.src_ = 1;
             z.pkp_.rcl_.push_back(q);
@@ -11556,6 +11667,7 @@ stratazip::Archiver::dirdec(
         idx x;
         if (ro.oky_) { x = std::move(xo); r = ro; } else r = opnx(x);
         if (!r.oky_) return r;
+        for (const auto& [k, q] : x.phn_) d.phn_ << QString("journal entry %1: a tombstone for a path not in the tree, taken as nothing (%2; a reader before 1.3 refuses that entry)").arg(k + 1).arg(QFile::decodeName(q));
         r.oky_ = false;
         bcache cch(quint64(64) << 20);
         struct vg { bool o; vg(bool w) : o(celvrf) { celvrf = !w; } ~vg() { celvrf = o; } } vgd(wr || lst);

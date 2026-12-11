@@ -543,6 +543,7 @@ QString commit(const Z& jz, arv& A, bld& b, const S::opt& o, S::sts& s, std::set
             if (c.num_) return "committed, but the index could not take it: " + r.msg_;
             return r.msg_;
         }
+        if (!c.num_) continue;                            // nothing left to write (a wrong commit index's tombstones left out)
         s.cmt_ = c.num_;
         ++s.ncm_;
     }

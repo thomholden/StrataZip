@@ -8843,6 +8843,7 @@ mainrun(int argc, char* argv[]) {
                 stratazip::Archiver::jstclr();
                 r = zip.dirdec(src, QString(), &d);
                 what = dstprn(d) + ", every SHA-256 checked";
+                if (!d.phn_.isEmpty()) what += "; " + d.phn_.join("; ");   // named, not a failure (the tree reads whole)
                 // a damaged journal fails, as a damaged block does: commits past it are out of
                 // reach. A commit read from its copy, or a record header from its contents: whole,
                 // but --repair is needed (3).

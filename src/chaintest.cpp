@@ -49,7 +49,7 @@ out
 run(const QStringList& a, const QStringList& env = {}) {
     QProcess p;
     QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
-    for (const char* v : {"STRATAZIP_NOHST", "STRATAZIP_HSTSHA", "STRATAZIP_HSTLIN", "STRATAZIP_HSTCAP", "STRATAZIP_HSTNOCM", "STRATAZIP_NONAMES", "STRATAZIP_WRITER", "STRATAZIP_HSTA", "STRATAZIP_HSTWHL", "STRATAZIP_CKPV1"}) e.remove(v);
+    for (const char* v : {"STRATAZIP_NOHST", "STRATAZIP_HSTSHA", "STRATAZIP_HSTLIN", "STRATAZIP_HSTCAP", "STRATAZIP_HSTNOCM", "STRATAZIP_NONAMES", "STRATAZIP_WRITER", "STRATAZIP_HSTA", "STRATAZIP_HSTWHL", "STRATAZIP_CKPV1", "STRATAZIP_CKPPHN", "STRATAZIP_NOCKPSEE"}) e.remove(v);
     for (const QString& v : env) e.insert(v.section('=', 0, 0), v.section('=', 1));
     p.setProcessEnvironment(e);
     p.start(QCoreApplication::applicationFilePath(), a);
@@ -431,6 +431,46 @@ run(const chkf& chk) {
         const bool w2 = jw(a2, "k.txt", t2), bjt = bit(a2);
         const bool r2 = sumat(a2, 2, "k.txt") == sha(t2) && sumat(a2, 1, "r.bin") == sha(rb) && run({"-v", a2}).rc == 0;
         chk(w1 && w2 && !bj && bjt && r2 && hstblocks(a2) >= 1, QString("the bit exact (jrnapp, the drive's way, its stream read ahead): random bytes, no bit; a text edit, the bit (%1 block(s) after earlier versions); both read back").arg(hstblocks(a2)));
+    }
+    // 11. the phantom path, closed both ways. STRATAZIP_CKPPHN, a test switch, has
+    //     an open from a commit index read it as if wrong (its first stored file renamed: a path the journal never knew),
+    //     in memory, so the archive holds only good indexes. A writer without the check (STRATAZIP_NOCKPSEE) then syncs a tombstone for the
+    //     phantom: the whole replay takes it as nothing, every file reads right, -v names it and stays clean, compaction
+    //     folds it away saying so. This build's writer finds the mismatch (the segment header names another path), opens
+    //     again by the whole replay, leaves the tombstone out, and its commit carries a commit index made from the whole
+    //     replay (an index every 3 commits, so commit #5 would carry none; the archive of a writer without the check the control): -v clean
+    //     with nothing to name, and the next open starts from that index.
+    {
+        const QString src = D + "/ph.d", a3 = D + "/ph3.stz", a4 = D + "/ph4.stz";
+        QDir().mkpath(src);
+        put(src + "/a.txt", doc(41, 200)); put(src + "/b.txt", doc(42, 200)); put(src + "/c.txt", doc(43, 200));
+        run({"-q", "-c", src, a3});
+        for (int i = 0; i < 4; ++i) { put(src + "/c.txt", edit(get(src + "/c.txt"), 60 + i)); run({"-q", "--sync", src, a3}, {"STRATAZIP_CKP=3"}); }
+        QFile::copy(a3, a4);
+        put(src + "/c.txt", edit(get(src + "/c.txt"), 70));
+        const out s3 = run({"--sync", src, a3}, {"STRATAZIP_CKP=3", "STRATAZIP_CKPPHN=1", "STRATAZIP_NOCKPSEE=1"});
+        const out s4 = run({"--sync", src, a4}, {"STRATAZIP_CKP=3", "STRATAZIP_CKPPHN=1"});   // an index every 3: commit #5 would carry none
+        auto whole = [&](const QString& a) {
+            for (const char* p : {"a.txt", "b.txt", "c.txt"}) {     // the present by the whole replay (STRATAZIP_NOCKP)
+                const QString o = a + ".get";
+                QFile::remove(o);
+                if (run({"--get", a, QString::fromLatin1(p), o}, {"STRATAZIP_NOCKP=1"}).rc != 0 || !QFileInfo::exists(o) || sha(get(o)) != sha(get(src + "/" + p))) return false;
+            }
+            return true;
+        };
+        const out v3 = run({"-v", a3}), v4 = run({"-v", a4});
+        const bool ph3 = v3.rc == 0 && v3.all().contains("taken as nothing") && v3.all().contains("a.txt.phantom") && whole(a3);
+        const bool hl4 = s4.rc == 0 && s4.e.contains("opened again by the whole replay") && s4.e.contains("a.txt.phantom") && v4.rc == 0 && !v4.all().contains("taken as nothing") && whole(a4);
+        const QString n4 = QString::fromUtf8(run({"--info", a4}).o);
+        const QString i4 = n4.section("commit index: ", 1).section('\n', 0, 0);
+        const QString n3 = QString::fromUtf8(run({"--info", a3}).o);   // the control: a writer without the check, no index in its commit
+        const bool nx4 = n4.section("journal: ", 1).section(' ', 0, 0) == "5" && i4.contains("the newest in commit #5;") && n3.section("commit index: ", 1).section('\n', 0, 0).contains("the newest in commit #4;");
+        const out c3 = run({"--compact", a3});
+        const bool cp3 = c3.rc == 0 && c3.all().contains("taken as nothing") && run({"-v", a3}).rc == 0 && whole(a3);
+        chk(s3.rc == 0 && ph3 && cp3,
+            "the phantom path, the reader's rule: a writer without the check, given a wrong index, writes a tombstone for a path not in the tree; the whole replay takes it as nothing, every file right, -v names it (" + QString::fromUtf8(v3.o).section("taken as nothing", 0, 0).right(60).simplified() + "...), compaction folds it away saying so");
+        chk(hl4 && nx4,
+            "the phantom path, the writer's check: this build finds the header naming another path, opens again by the whole replay, leaves the tombstone out, and heals the archive (its commit carries a commit index: " + i4.left(60) + "); -v clean, nothing to name");
     }
     // 7. The reader given damaged version-3 blocks, the archive made to hold them as written (each entry's SHA-256
     //    and its commit's copies made good): a byte of the header (version, coder, count, the k, the length, the level)

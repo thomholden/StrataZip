@@ -498,6 +498,7 @@ public:
         int                                                        skp_        = 0;       // entries neither file, directory nor link (pipes, devices): left out
         int                                                        rfd_        = 0;       // files left out of an extraction, refused by a must-read cell of a later version
         QString                                                    rfw_;                  //   the first of them, and the cell
+        QStringList                                                phn_;                  // the replay's tombstones for a path not in the tree, taken as nothing (-v names them)
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
@@ -691,6 +692,7 @@ public:
         std::vector<std::pair<size_t, qint64>>                     pso_;
         size_t                                                     ckk_        = 0;       // the entries the open did not replay: the commit index it started from is in entry ckk_ (0: none)
         int                                                        ckv_        = 0;       // that commit index's version (2: it carries the chains)
+        std::vector<std::pair<size_t, QByteArray>>                 phn_;                  // tombstones for a path not in the tree, taken as nothing by the replay: (entry, path)
         bool                                                       nam() const { return (prp_.ftr_[1] & 8) != 0; }   // the archive names its commits (must-write bit "commit records")
         int                                                        lkof(const sel::lid& l) const { for (size_t i = 0; i < lks_.size(); ++i) if (lks_[i].id_ == l) return int(i); return -1; }
         const ient*                                                find(const QByteArray& p) const { const auto i = byp_.find(p); return i == byp_.end() ? nullptr : &ent_[i->second]; }

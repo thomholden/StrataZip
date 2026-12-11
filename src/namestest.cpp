@@ -268,7 +268,7 @@ run(const chkf& chk) {
         auto same = [&](const QString& arc, const QString& when) {
             Z::idx xa, xb;
             const bool o = opn(arc, true, xa) && opn(arc, false, xb);
-            const std::vector<quint8> pa = o ? Z::ckpput(xa, xa.cmt_.size()) : std::vector<quint8>(), pb = o ? Z::ckpput(xb, xb.cmt_.size()) : std::vector<quint8>();
+            const std::vector<quint8> pa = o ? Z::ckpput(xa, xa.cmt_.size(), nullptr, 1) : std::vector<quint8>(), pb = o ? Z::ckpput(xb, xb.cmt_.size(), nullptr, 1) : std::vector<quint8>();   // the tree alone (version 1): from any open
             const bool ok = o && !pa.empty() && pa == pb && nms(xa) == nms(xb) && xa.kcc_.size() == xb.kcc_.size() && xa.prp_.ftr_[1] == xb.prp_.ftr_[1]
                             && run({"--list", arc}).o == run({"--list", arc}, {"STRATAZIP_NOCKP=1"}).o;
             ++n;
@@ -304,7 +304,7 @@ run(const chkf& chk) {
         run({"-c", wb, b});
         for (int k = 0; k < 4; ++k) { app(wb + "/x", "more\n"); run({"--sync", wb, b}, {"STRATAZIP_CKP=2", k == 2 ? "STRATAZIP_CKPBAD=1" : "STRATAZIP_WRITER=alpha"}); }
         const out vb = run({"-v", b});
-        chk(vb.rc != 0 && vb.all().contains("commit index (feature 0) is not the tree"), "the commit index: -v finds one that is not the tree the replay gives, and names it (" + QString::fromUtf8(vb.all()).simplified().left(140) + ")");
+        chk(vb.rc != 0 && (vb.all().contains("commit index (feature 6) is not the tree") || vb.all().contains("commit index (feature 0) is not the tree")), "the commit index: -v finds one that is not the tree the replay gives, and names it (" + QString::fromUtf8(vb.all()).simplified().left(140) + ")");
         // Sealed trees kept sealed: an archive with a lock (open to the writer) has no commit index after it, and its opens replay it whole.
         const QString c = D + "/c6.stz", wc = D + "/wc6", pf = D + "/pw6.txt";
         QDir().mkpath(wc + "/fin");
@@ -451,7 +451,7 @@ run(const chkf& chk) {
         bool oa = false, ob = false;
         { QFile f(g); if (f.open(QIODevice::ReadOnly)) { Z::ckpon on; oa = Z().idxopn(f, xa).oky_; } }
         { QFile f(g); if (f.open(QIODevice::ReadOnly)) ob = Z().idxopn(f, xb).oky_; }
-        const std::vector<quint8> pa = oa ? Z::ckpput(xa, xa.cmt_.size()) : std::vector<quint8>(), pb = ob ? Z::ckpput(xb, xb.cmt_.size()) : std::vector<quint8>();
+        const std::vector<quint8> pa = oa ? Z::ckpput(xa, xa.cmt_.size(), nullptr, 1) : std::vector<quint8>(), pb = ob ? Z::ckpput(xb, xb.cmt_.size(), nullptr, 1) : std::vector<quint8>();   // the tree alone (version 1)
         const out vg = run({"-v", g});
         chk(oa && ob && xa.ckk_ > 0 && !pa.empty() && pa == pb && vg.rc == 0 && num(smj(g), "compactions") == 4,
             QString("the commit index across a compaction: a history compacted and continued (%1 commits, the open from the index in commit #%2) gives the whole replay's tree, and -v is clean").arg(xa.cmt_.size()).arg(xa.ckk_));

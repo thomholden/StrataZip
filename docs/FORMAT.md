@@ -173,7 +173,7 @@ A writer sets a bit when it first writes what the bit names. The bits of 1.2 and
 | must-read | 2 | shard catalog | the tree is in other archives, its shards: the archive's own tree is empty and its attic member `.stz-shard/route` routes each path to a shard; a reader that does not route shows nothing |
 | must-read | 3 | pending hashes | journal members of kind 4, patches whose result's SHA-256 is pending (the journal, below); a reader that does not know them would match a later patch against a hash that is not the file's |
 | must-read | 4 | rules in cells | a must-read cell somewhere (How format 11 grows, below); 1.3 and later read on and refuse at the cell's scope, an older reader refuses the archive |
-| must-read | 5 | history coded after itself | journal blocks may be coded after the archive's own earlier content (mode 28, version 3): a reader decodes earlier versions to read a later one. Written only in an archive whose commits are named (must-write bit 3: from the start in an archive 1.3 makes; in an older one after `--upgrade`) |
+| must-read | 5 | history coded after itself | journal blocks may be coded after the archive's own earlier content (mode 28, version 3): a reader decodes earlier versions to read a later one. Written only in an archive whose commits are named (must-write bit 3: from the start in an archive 1.3 makes; in an older one after `--upgrade`), and only by an entry that holds such a block (a writer codes a file's blocks before the entry's properties: a file none of whose blocks is smaller so is coded alone, and gives no bit; development builds 1.2.90 set it when a file was planned, which costs only an older reader's refusal of that entry) |
 | must-write | 0 | locks | key records and sealed segments (modes 21 to 23); a writer that does not carry them loses them |
 | must-write | 1 | attic | attic segments (mode 27) |
 | must-write | 2 | search index | search segments (mode 25), kept current by every commit |
@@ -269,7 +269,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 
 ### Names and time: the cells 1.3 knows
 
-1.3 writes cells of six features of its own (tag 128 + 4 × feature + rule):
+1.3 writes cells of seven features of its own (tag 128 + 4 × feature + rule):
 
 | Feature | Tag | Rule | Where | Value |
 |---|---|---|---|---|
@@ -279,6 +279,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 | 3 | 140 | carry | an entry's cell record | a **time from outside**: a varint kind (1 an author's time, 2 a committer's, as git keeps them) and 8 bytes of ns; shown, never what `--at` resolves by |
 | 4 | 144 | carry | an entry's cell record | a writer's **arrival**: its index (a varint), its id (16 bytes) and its label (UTF-8, to the end) |
 | 5 | 148 | carry | the base's cell record | the **compaction summary**: what the compactions folded, as counts (below) |
+| 6 | 153 | drop | an entry's cell record | the **commit index, version 2**: feature 0's, with each live file's chains (below). An entry holds one of features 0 and 6, not both |
 
 **A commit's name** is a path: the archive (its id, tag 2 of the properties), the writer, and the
 writer's own count, which never starts again. It is read as `writer:count`, the writer by its label
@@ -312,10 +313,13 @@ record's totals. 1.3 writes one there for `.stz-wtr/`; a journal entry's attic s
 3. times from outside (git's author and committer times) are kept in cells (feature 3), shown, and
    never resolved by `--at`.
 
-### The commit index (feature 0)
+### The commit index (features 0 and 6)
 
 An archive that names its commits (must-write bit 3) holds, in the cell record of every 256th entry after
-the first (the 257th, the 513th, ...), a cell of feature 0: the index as it stood **before that entry**.
+the first (the 257th, the 513th, ...), a cell of feature 6 (1.3; version 2, below) or of feature 0 (the
+development builds 1.2.90; version 1): the index as it stood **before that entry**. A reader takes either;
+1.2.90 knows feature 0 only, steps over feature 6 as a drop cell it does not know, and replays the whole
+journal.
 An opening may start from the newest one and replay only the entries from it on; it still **hashes every
 entry**, as a walk always has, so what an opening proves is unchanged. It is a drop cell: derived from the
 journal, rebuilt by whoever knows it, left out by any writer that rewrites what it describes (a compaction
@@ -324,9 +328,10 @@ its journal) has none written after the lock, and an opening never starts from o
 never described in clear.
 
 Its value, all varints unless said:
-1. its version, 1; the entries it stands after (the entry it is in, counted from 0); the base's segment
+1. its version (1 in feature 0, 2 in feature 6); the entries it stands after (the entry it is in, counted from 0); the base's segment
    count (the base lays them out first);
-2. the journal's segments it needs (every one a live member's data lies in, and every search segment), in
+2. the journal's segments it needs (every one a live member's or, in version 2, a history member's data lies
+   in, and every search segment), in
    the archive's order, each: its header's place (from the base's end for the first, then from the one
    before), the header record's whole length, its data's length, one byte of flags (1 it holds deflate
    streams unwrapped, 2 a search segment, 4 the attic's), its records' count, and each record: its
@@ -334,9 +339,14 @@ Its value, all varints unless said:
    its CRC-32 (4 bytes, little-endian), its mode (1 byte), and its group record's number in the segment
    plus 1 (0 for none). A segment's number is the base's own for the base's, then the base's count plus
    its place in this list;
-3. the live members, the tree's and the attic's, in the order the journal last wrote them, each: its path
-   front-coded on the one before (the bytes shared, the bytes that follow, those bytes); one byte, the
-   kind (0 to 2) plus 8 (the same content as an earlier file), 16 (the attic's) and 32 (owners known);
+3. the live members, the tree's and the attic's (and in version 2 the history members, below), in the order
+   the journal wrote them, each: its path front-coded on the one before (the bytes shared, the bytes that
+   follow, those bytes); one byte, the kind (0 to 2) plus 8 (the same content as an earlier file), 16 (the
+   attic's), 32 (owners known), and in version 2: 64 (a history member) and 128 (its place follows); with
+   128, its **place** (a varint: the plain files of its path before it in archive order, the base's and the
+   journal's, never a sealed or an attic member; for a plain file, its own place among its path's versions;
+   written when it is not 0, never for the attic's). A history member then gives its size and where its data
+   lies (as a file's, below), and nothing else. Any other member:
    its permission bits; its time (zigzag: 2n, or −2n−1 for negative n); a file's size and its SHA-256
    (32 bytes); a link's target (its length, its bytes); with owners, the user and group numbers, the
    user's and the group's names (each its length, its bytes); its hard-link group; its special kind
@@ -348,6 +358,20 @@ Its value, all varints unless said:
 6. the properties records (amendments) and the step-over records of the entries before it, other than
    cell records with no cell but this one: their count, then each: its entry and its place. An opening
    reads them again, in order, as the replay would have.
+
+**Version 2's history members** are what a read of the tree's files through history coded after itself
+(mode 28, version 3) needs, and what the next version of each live path would be coded after: every
+member a version-3 block of a live file names (the block's own file, where a later file only shares its
+stored content, and each file the block reads first), and theirs in turn; and each live path's skip-delta
+ancestry: its newest plain file (place *j* − 1, *j* being the path's plain files so far) and each place got
+from it by clearing its lowest set bit in turn, which holds every version a later one can be coded after
+(place *k* & (*k* − 1)) until the next index. They are in no tree. Version 2
+is written from the whole replay (it reads the blocks' first bytes to find them), so its bytes are those the
+whole replay gives. A reader that opened from it finds a version-3 block's files there by their places: a
+path's places are known where the index's tree holds its file, the versions after the index's going on from
+them; a path whose history members it carries while its file is not in the index's tree has places it
+cannot know. A block it cannot resolve so (a version 1 index, such a path, a version not carried) sends the
+reader to the whole replay, for that block's file; the bytes are the same.
 
 Where a file's data lies is part of the index, so 1.3 fixes which copy a reference takes: a journal member
 that refers to earlier content (by its SHA-256) takes the data of the **earliest member still live** with
@@ -362,8 +386,8 @@ it against the file and against itself (places inside the file, records inside t
 inside their segments, a file's pieces covering it once, paths safe and each once, the entries named
 before it); one that does not hold, or an entry after it that does not apply to the tree it gives, and
 the reader replays the whole journal instead. `-v` replays the whole journal and checks that every commit
-index is, byte for byte, the index the entries before it give (the encoding is canonical: the same tree
-gives the same bytes, however it was opened).
+index is, byte for byte, the index the entries before it give, in its own version (the encoding is
+canonical: the same journal gives the same bytes).
 
 ### The compaction summary (feature 5)
 
@@ -422,7 +446,8 @@ two compactions are merged; folders changed together; the sealed figure.
   to 383), which StrataZip's self-test writes in every place under every rule, and the room `.stz-tst/`,
   which it registers. The self-test writes archives "from the future" with all of them, to prove that
   readers and writers handle what they do not know as this page says.
-- **Features 0 to 5** are 1.3's: the commit index, Names and time, and the compaction summary (above).
+- **Features 0 to 6** are 1.3's: the commit index (versions 1 and 2), Names and time, and the compaction
+  summary (above).
 
 ### A step-over record that is not a cell record
 

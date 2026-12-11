@@ -20,7 +20,12 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **The commit index.** Every 256th entry holds the tree as it stood, so an open of the
   present replays only the entries after it; every entry is still hashed, and `-v` checks
   each index against the whole journal. On a 10,000-commit history an open is about five
-  times faster than 1.2.0's; archives 1.2.0 wrote open faster too, without an upgrade.
+  times faster than 1.2.0's; archives 1.2.0 wrote open faster too, without an upgrade. It
+  also carries what history coded after itself (below) needs, each live file's earlier
+  versions, so a read or a commit after an open from it no longer reads the whole journal
+  again (FORMAT.md: feature 6). That makes the index larger: zlib's imported history came out
+  1.6% larger for it and jq's 0.5%, and a synthetic history 10% larger at 20,000 commits (one-line
+  commits to 300 files, an index every 256: the case it costs most).
 - **The compaction summary.** A compaction folds its commits, and their names and times go
   with them; it now leaves a summary in the new base of what it folded: the span and its
   writers, what was added, changed and deleted, the paths changed most, rising and cooling,
@@ -31,16 +36,23 @@ that uses a feature it does not know, and says so; one whose history is coded af
   what the compaction already reads.
 - **History coded after itself.** When a file changes, its new version is coded after an
   earlier version the archive already holds. Imported commit by commit at level 4, zlib's
-  whole history (1,244 commits) takes 5.70 MB against 21.41 MB with each version coded
-  alone, as 1.2.0 codes it, and jq's (1,788 commits) 5.86 MB against 28.34 MB; counted file
+  whole history (1,244 commits) takes 5.79 MB against 21.46 MB with each version coded
+  alone, as 1.2.0 codes it, and jq's (1,788 commits) 5.89 MB against 28.37 MB; counted file
   by file, a folder of long documents edited many times came out about 20 times smaller.
   Reading a version decodes the earlier ones it was coded after first: at most 16 as
   written; reading zlib's newest tree, at most 8 versions of any file. Extracting the newest
   tree took as long as from the archive coded alone, or less (zlib's less on both machines
-  measured; jq's less on one, the same on the other). A commit costs more: 1.4 to 1.6 times
-  as long at those histories' ends. `--info` says how much of the history is coded this
-  way. 1.2.0 refuses such an archive by name (must-read bit 5); an archive 1.2 made stays
-  as it was until `--upgrade`.
+  measured; jq's less on one, the same on the other). A commit whose file has earlier
+  versions reads the one it is coded after first: at those histories' ends a one-file commit
+  took 1.0 (zlib) and 1.3 to 1.5 (jq, two runs) times as long as with each version coded
+  alone, on one machine so far. It no longer grows with the journal for the history's sake:
+  on a synthetic history of 20,000 one-line commits a commit took 198 ms, against 412 ms
+  reading the whole journal again (as builds of `main` before this did) and 150 ms with no
+  history. `--info` says how much of the history is coded
+  this way. 1.2.0 refuses such an archive by name (must-read bit 5), from the first entry
+  that holds a version coded so (an entry whose files gain nothing from their earlier
+  versions codes them alone and sets no bit); an archive 1.2 made stays as it was until
+  `--upgrade`.
 
 ## 1.2.0 (2026-12-03)
 

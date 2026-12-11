@@ -586,6 +586,12 @@ public:
         bool                                                       pnd_        = false;   // a pending patch's result: m_.sha_ is its pending id, not its content's hash
         bool                                                       hpid_       = false;   //   hashed when opened: m_.sha_ real, pid_ the pending id the journal still names it by
         std::array<quint8, 32>                                     pid_        {};
+        // an ent an open took from a commit index: 1 in its tree, 2 a history member (in no tree, carried
+        // for the chains its live files' blocks name; version 2), 3 its attic, 4 the base's own (the index's copy in its place);
+        // 0 from the replay. hor_: the plain versions of
+        // its path before it, in the whole archive (a plain file's own place in its history); -1 not known (counted by the replay).
+        quint8                                                     hck_        = 0;
+        qint64                                                     hor_        = -1;
     };
     struct                                          jcmt;
     class                                           bcache;                                 // below (an index keeps one for its whole replay)
@@ -651,7 +657,11 @@ public:
             std::mutex                                             m_;
             const void*                                            own_        = nullptr;
             size_t                                                 n_          = 0;
-            std::map<QByteArray, std::vector<size_t>>              pth_;
+            // each path's plain versions as (its place in the path's history, ent), in order; nxt_ the place the next takes;
+            // brk_: a path whose places this open cannot know (history members carried, its file not in the index's tree;
+            // or an index of version 1): nothing resolved through it here, the whole replay reads it
+            struct                                                 pv { std::vector<std::pair<qint64, size_t>> v; qint64 nxt = 0; bool brk = false, cry = false, liv = false; };
+            std::map<QByteArray, pv>                               pth_;
             std::map<int, std::vector<std::array<quint64, 3>>>     seg_;                  // (offset, size, ent), by offset; the earliest ent of each
             // An index opened from a commit index (ckk_) holds the tree as it stood there, not every earlier version: the
             // versions a version-3 block names are read from the whole replay, built once, on a device and cache of its own.
@@ -680,6 +690,7 @@ public:
         // an open that starts from it reads them again in order rather than replaying every entry.
         std::vector<std::pair<size_t, qint64>>                     pso_;
         size_t                                                     ckk_        = 0;       // the entries the open did not replay: the commit index it started from is in entry ckk_ (0: none)
+        int                                                        ckv_        = 0;       // that commit index's version (2: it carries the chains)
         bool                                                       nam() const { return (prp_.ftr_[1] & 8) != 0; }   // the archive names its commits (must-write bit "commit records")
         int                                                        lkof(const sel::lid& l) const { for (size_t i = 0; i < lks_.size(); ++i) if (lks_[i].id_ == l) return int(i); return -1; }
         const ient*                                                find(const QByteArray& p) const { const auto i = byp_.find(p); return i == byp_.end() ? nullptr : &ent_[i->second]; }
@@ -702,7 +713,10 @@ public:
     // The commit index of x as it stands after ne entries (the live tree, the attic, where their data lies, the
     // records an open reads again), canonical: the same bytes from any open of the same archive at the same place.
     // Empty when x cannot have one (a lock, a pending file, a later version's member cells, too many members).
-    static std::vector<quint8>                      ckpput(const idx& x, size_t ne);
+    // Version 2 also carries each live file's chains (the members its version-3 blocks name, and what the
+    // next version of its path would be coded after), with each member's place in its path's history: it reads the block
+    // headers (in) and needs the whole replay's index (x.ckk_ 0; else empty). Version 1, the tree alone, from any open.
+    static std::vector<quint8>                      ckpput(const idx& x, size_t ne, QIODevice* in = nullptr, int ver = 2);
     // The tests' hook: while set (on this thread), an open that starts from a commit index reads v in place of the newest.
     static void                                     ckptst(const std::vector<quint8>* v);
     // The commit index in entry k of the archive x indexes, as it is stored (false: none there).
@@ -1753,8 +1767,11 @@ public:
     static constexpr int                            hstcap      = 16;                   // the writer's: a version coded after another only while the chain stays within it
     // The earlier versions of ent i's path that the history counts, oldest first: its plain files with data before it in
     // archive order (the base's and the journal's; never a sealed or an attic member).
-    static std::vector<size_t>                      hstver(const idx& x, size_t i);
-    static std::vector<size_t>                      hstver(const idx& x, const QByteArray& pth, size_t end);
+    // Each as (its place in the path's history, ent); an index opened from a commit index of version 2 knows the places of
+    // the versions it carries, and brk set where it cannot know them.
+    struct                                          hvr { std::vector<std::pair<qint64, size_t>> v; qint64 nxt = 0; bool brk = false; };
+    static hvr                                      hstver(const idx& x, const QByteArray& pth, size_t end);
+    static hvr                                      hstver(const idx& x, size_t i);
     // The plain member whose bytes segment sg's stream holds at so (the earliest ent: later ones share stored content), -1 none.
     static long                                     hstent(const idx& x, int sg, quint64 so);
     // The chain depth of ent i: 0 when no block of it is coded after earlier content, else 1 + the deepest it reads first.

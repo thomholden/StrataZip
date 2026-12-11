@@ -14,7 +14,10 @@
 // limit (a straight chain of 66, STRATAZIP_HSTLIN and STRATAZIP_HSTCAP); the writer's skip-delta chains stay short; a
 // compaction's summary is the one the same history coded alone gives, and the base after it holds no version 3;
 // an archive 1.2 made gets none until --upgrade; and the reader given damaged version-3 blocks under good CRCs:
-// no crash, no wrong bytes. Run alone by --test-q5. Signed.
+// no crash, no wrong bytes. Then the commit index of version 2, which carries each live file's chains: the
+// present read from it and commits written from it with no whole replay, every commit read back, -v checking each
+// index, version 1 still read, damaged indexes refused or read right; and must-read bit 5 set only when a block coded
+// after an earlier version won, by --sync and by jrnapp (the drive's way). Run alone by --test-q5. Signed.
 
 #include "stratazip.h"
 
@@ -46,7 +49,7 @@ out
 run(const QStringList& a, const QStringList& env = {}) {
     QProcess p;
     QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
-    for (const char* v : {"STRATAZIP_NOHST", "STRATAZIP_HSTSHA", "STRATAZIP_HSTLIN", "STRATAZIP_HSTCAP", "STRATAZIP_HSTNOCM", "STRATAZIP_NONAMES", "STRATAZIP_WRITER"}) e.remove(v);
+    for (const char* v : {"STRATAZIP_NOHST", "STRATAZIP_HSTSHA", "STRATAZIP_HSTLIN", "STRATAZIP_HSTCAP", "STRATAZIP_HSTNOCM", "STRATAZIP_NONAMES", "STRATAZIP_WRITER", "STRATAZIP_HSTA", "STRATAZIP_HSTWHL", "STRATAZIP_CKPV1"}) e.remove(v);
     for (const QString& v : env) e.insert(v.section('=', 0, 0), v.section('=', 1));
     p.setProcessEnvironment(e);
     p.start(QCoreApplication::applicationFilePath(), a);
@@ -268,6 +271,166 @@ run(const chkf& chk) {
         const bool idx = run({"--info", a.arc}).o.contains("commit index: ");
         chk(ba == 0 && bn == 0 && idx && hstblocks(a.arc) >= 30 && run({"-v", a.arc}).rc == 0,
             QString("opened from a commit index: every commit of 19 reads back, from the index and by the whole replay (%1; %2 blocks after earlier versions)").arg(ba ? "first wrong: " + f1 : QStringLiteral("none wrong")).arg(hstblocks(a.arc)));
+    }
+    // 9. the commit index carries each live file's chains (version 2, feature 6), so an open from
+    //    it reads and writes the history with no whole replay. A history of four files over 20 commits, a commit index
+    //    every four (STRATAZIP_CKP): a document edited, a log appended to, a file deleted and written again under its path
+    //    (its versions before the deletion are not in any later index's tree), a copy of the document (stored once:
+    //    its data is the document's, coded after the document's earlier version). STRATAZIP_HSTWHL, a test switch, says on
+    //    stderr each whole replay the history makes.
+    {
+        const QString src = D + "/b.d", arc = D + "/b.stz", aa = D + "/ba.stz", av = D + "/bv.stz";
+        QDir().mkpath(src);
+        QByteArray d = doc(31, 700), lg = "log\n", tp = doc(32, 300);
+        put(src + "/doc.txt", d); put(src + "/log.txt", lg); put(src + "/tmp.txt", tp);
+        for (const QString& a : {arc, aa, av}) run({"-q", "-l", "4", "-c", src, a});
+        std::vector<std::map<QByteArray, QByteArray>> sum{{{"doc.txt", sha(d)}, {"log.txt", sha(lg)}, {"tmp.txt", sha(tp)}}};
+        int whc = 0, wha = 0, nsy = 0;
+        for (int i = 1; i <= 20; ++i) {
+            d = edit(d, 900 + i); put(src + "/doc.txt", d);
+            lg += "entry " + QByteArray::number(i) + " " + doc(200 + i, 2); put(src + "/log.txt", lg);
+            if (i == 5) QFile::remove(src + "/tmp.txt");
+            if (i >= 9) { tp = edit(tp, 950 + i); put(src + "/tmp.txt", tp); }
+            if (i == 7 || i == 13) put(src + "/copy.txt", d);
+            const out o = run({"-q", "-l", "4", "--sync", src, arc, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_HSTWHL=1"});
+            whc += int(o.e.count("whole replay, for a commit")); ++nsy;
+            wha += int(run({"-q", "-l", "4", "--sync", src, aa, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_HSTA=1", "STRATAZIP_HSTWHL=1"}).e.count("whole replay, for a commit"));
+            run({"-q", "-l", "4", "--sync", src, av, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_CKPV1=1"});
+            std::map<QByteArray, QByteArray> m{{"doc.txt", sha(d)}, {"log.txt", sha(lg)}};
+            if (i < 5 || i >= 9) m["tmp.txt"] = sha(tp);
+            if (i >= 7) m["copy.txt"] = sha(get(src + "/copy.txt"));
+            sum.push_back(m);
+        }
+        const QString ib = QString::fromUtf8(run({"--info", arc}).o).section("commit index: ", 1).section('\n', 0, 0);
+        // the present, from the newest commit index (no --at), file by file and whole
+        int prw = 0, prb = 0;
+        for (const auto& [p, sh] : sum.back()) {
+            const QString o = arc + ".get";
+            QFile::remove(o);
+            const out r = run({"--get", arc, QString::fromUtf8(p), o}, {"STRATAZIP_HSTWHL=1"});
+            if (r.rc != 0 || sha(get(o)) != sh) ++prb;
+            prw += int(r.e.count("whole replay"));
+        }
+        const QString xo = D + "/b.x";
+        const out dx = run({"-q", "-d", arc, xo}, {"STRATAZIP_HSTWHL=1"});
+        bool same = dx.rc == 0;
+        for (const auto& [p, sh] : sum.back()) same = same && sha(get(xo + "/" + QString::fromUtf8(p))) == sh;
+        chk(ib.contains("feature 6, with the chains") && prb == 0 && prw == 0 && same && !dx.e.contains("whole replay"),
+            QString("the chains: the present read from a commit index of version 2 with no whole replay, every file and the whole tree (%1)").arg(ib.section(';', 0, 0)));
+        // whole replays: one at each commit that writes an index from an index (#9, #13, #17), and one at each commit writing
+        // tmp.txt again before an index carries it (#10 to #12: its first version again was coded, from the index at #5, after
+        // its version before the deletion, which the index at #9 does not hold); with STRATAZIP_HSTA, one at every commit opened from an index
+        chk(whc == 6 && wha >= 15 && hstblocks(arc) >= 30,
+            QString("the chains: 20 commits from commit indexes of version 2 made %1 whole replay(s) for the history (6 expected: 3 writing an index, 3 writing again a file deleted; with STRATAZIP_HSTA %2), %3 blocks after earlier versions").arg(whc).arg(wha).arg(hstblocks(arc)));
+        int bad = 0;
+        QString f1;
+        for (size_t k = 0; k < sum.size(); ++k) for (const auto& [p, sh] : sum[k]) if (sumat(arc, int(k), p) != sh) { if (!bad++) f1 = QString("commit %1, %2").arg(k).arg(QString::fromUtf8(p)); }
+        const out va = run({"-v", arc});
+        chk(bad == 0 && va.rc == 0, QString("the chains: every file at every one of 21 commits reads back (--at, the whole replay; %1), and -v checks each index of version 2 against the replay (%2)").arg(bad ? "first wrong: " + f1 : QStringLiteral("none wrong")).arg(va.rc == 0 ? QStringLiteral("clean") : QString::fromUtf8(va.o.right(120))));
+        // the index carries each path's skip-delta ancestry, so the same bases as the whole replay's: as many blocks
+        chk(hstblocks(arc) == hstblocks(aa) && hstreads(arc) == hstreads(aa) && run({"-v", aa}).rc == 0, QString("the chains: the same history written with the whole replay at every commit (STRATAZIP_HSTA): %1 blocks after earlier versions against %2, the present read decoding at most %3 and %4 versions; %5 bytes against %6 (the indexes' chains)").arg(hstblocks(arc)).arg(hstblocks(aa)).arg(hstreads(arc)).arg(hstreads(aa)).arg(QFileInfo(arc).size()).arg(QFileInfo(aa).size()));
+        // version 1 (1.2.90's, STRATAZIP_CKPV1): read right through the whole replay, -v clean; this build goes on with version 2
+        int vb = 0, vw = 0;
+        for (const auto& [p, sh] : sum.back()) {
+            const QString o = av + ".get";
+            QFile::remove(o);
+            const out r = run({"--get", av, QString::fromUtf8(p), o}, {"STRATAZIP_HSTWHL=1"});
+            if (r.rc != 0 || sha(get(o)) != sh) ++vb;
+            vw += int(r.e.count("whole replay, for a read"));
+        }
+        const bool v1 = QString::fromUtf8(run({"--info", av}).o).contains("(feature 0)") && run({"-v", av}).rc == 0;
+        d = edit(d, 999); put(src + "/doc.txt", d);
+        for (int i = 0; i < 4; ++i) { lg += "more\n"; put(src + "/log.txt", lg); run({"-q", "--sync", src, av, "--confirm-deletions"}, {"STRATAZIP_CKP=4"}); }
+        const QString iv = QString::fromUtf8(run({"--info", av}).o).section("commit index: ", 1).section('\n', 0, 0);
+        chk(v1 && vb == 0 && vw >= 1 && iv.contains("of feature 6") && sumat(av, 24, "doc.txt") == sha(d) && run({"-v", av}).rc == 0,
+            QString("the chains: commit indexes of version 1 (1.2.90's) read right by the whole replay, -v clean; this build goes on writing version 2 (%1)").arg(iv.section(';', 0, 0)));
+        // the reader given damaged commit indexes of version 2, each made to hold as written (the cell record's CRC and the
+        // entry's SHA-256 in its commit made good): a byte of the newest index changed. Every read finishes; none wrong.
+        const QByteArray g = get(arc);
+        const std::vector<rec> all = frame(g);
+        rec ci{0, 0, 0};
+        qint64 vo = 0, vl = 0;
+        for (const rec& r : all) {
+            if (r.mod != 0x40) continue;
+            const quint8* q = reinterpret_cast<const quint8*>(g.constData() + r.at + 13);
+            size_t at = 0;
+            while (at < r.enc) {
+                quint64 t = 0, l = 0;
+                for (int sh = 0; at < r.enc; sh += 7) { const quint8 c = q[at++]; t |= quint64(c & 127) << sh; if (!(c & 128)) break; }
+                for (int sh = 0; at < r.enc; sh += 7) { const quint8 c = q[at++]; l |= quint64(c & 127) << sh; if (!(c & 128)) break; }
+                if (t == 128 + 4 * 6 + 1) { ci = r; vo = qint64(at); vl = qint64(l); }
+                at += size_t(l);
+            }
+        }
+        std::mt19937 rng(20261210u);
+        int tries = 0, crash = 0, wrong = 0, read = 0, refused = 0;
+        const QString f = D + "/b-bad.stz";
+        for (int t = 0; t < 200 && vl > 8; ++t) {
+            QByteArray b = g;
+            const qint64 at = ci.at + 13 + vo + qint64(rng() % quint64(vl));
+            const quint8 v = (rng() % 3) ? quint8(rng()) : quint8(b[int(at)] ^ (1 << (rng() % 8)));
+            if (quint8(b[int(at)]) == v) continue;
+            b[int(at)] = char(v);
+            const quint32 crc = stratazip::Archiver::crcclc(reinterpret_cast<const quint8*>(b.constData() + ci.at + 13), ci.enc);
+            std::memcpy(b.data() + ci.at + 9, &crc, 4);
+            commitfix(b, all, ci.at);
+            put(f, b);
+            ++tries;
+            for (const auto& [p, sh] : sum.back()) {
+                const QString o = f + ".get";
+                QFile::remove(o);
+                const out r = run({"--get", f, QString::fromUtf8(p), o});
+                if (r.crash) ++crash;
+                else if (r.rc != 0) ++refused;
+                else if (sha(get(o)) != sh) ++wrong;
+                else ++read;
+            }
+            if (t % 10 == 0 && run({"-v", f}).crash) ++crash;
+        }
+        chk(vl > 8 && tries >= 150 && crash == 0 && wrong == 0,
+            QString("the chains: the reader given %1 damaged commit indexes of version 2 held as written: no crash, no wrong bytes (%2 reads right, %3 refused)").arg(tries).arg(read).arg(refused));
+    }
+    // 10. must-read bit 5 set exactly, only when a block coded after an earlier version won. A file
+    //     whose next version is new random bytes gains nothing from the old one: the entry writing it carries no bit (1.2.90
+    //     set it when the file was planned: STRATAZIP_HSTBIT0 shows it), so 1.2.0 can still read the archive; a text edit after it
+    //     sets the bit. Both ways a file's bytes are had: --sync's peek, and jrnapp with none (the drive's way: the plain
+    //     members' stream read ahead).
+    {
+        const QString src = D + "/x.d", a1 = D + "/x1.stz", a0 = D + "/x0.stz", a2 = D + "/x2.stz";
+        QDir().mkpath(src);
+        std::mt19937 rng(20261210u);
+        auto rnd = [&](int n) { QByteArray b(n, 0); for (int i = 0; i < n; ++i) b[i] = char(rng()); return b; };
+        QByteArray tx = doc(41, 300);
+        put(src + "/r.bin", rnd(6000)); put(src + "/k.txt", tx);
+        for (const QString& a : {a1, a0, a2}) run({"-q", "-c", src, a});
+        put(src + "/r.bin", rnd(6000));
+        run({"-q", "--sync", src, a1}); run({"-q", "--sync", src, a0}, {"STRATAZIP_HSTBIT0=1"});
+        auto bit = [&](const QString& a) { return QString::fromUtf8(run({"--info", a}).o).section("must-read: ", 1).section(';', 0, 0).contains("history coded after itself"); };
+        const bool b1 = bit(a1), b0 = bit(a0);
+        tx = edit(tx, 1); put(src + "/k.txt", tx);
+        run({"-q", "--sync", src, a1});
+        const bool b1t = bit(a1), r1 = sumat(a1, 2, "k.txt") == sha(tx) && sumat(a1, 1, "r.bin") == sha(get(src + "/r.bin")) && run({"-v", a1}).rc == 0;
+        chk(!b1 && b0 && b1t && r1, QString("the bit exact (--sync): a file gaining nothing from its earlier version, no bit (1.2.90's rule, the bit set when a file is planned: %1); a text edit after it, the bit; both read back").arg(b0 ? "yes" : "no"));
+        // jrnapp, no peek: the stream read ahead
+        using Z = stratazip::Archiver;
+        auto jw = [&](const QString& a, const QByteArray& path, const QByteArray& b) {
+            Z::idx x;
+            { QFile f(a); if (!f.open(QIODevice::ReadOnly) || !Z().idxopn(f, x).oky_) return false; }
+            const auto fi = x.byp_.find(path);
+            if (fi == x.byp_.end()) return false;
+            Z::jmbr j;
+            j.jk_ = Z::jwrt; j.m_ = x.ent_[fi->second].m_; j.m_.ref_ = 0; j.m_.siz_ = quint64(b.size());
+            const QByteArray h = QCryptographicHash::hash(b, QCryptographicHash::Sha256);
+            std::memcpy(j.m_.sha_.data(), h.constData(), 32);
+            qint64 at = 0;
+            return Z().jrnapp(a, {j}, [&](size_t, quint8* o, qint64 n) -> qint64 { const qint64 k = std::min<qint64>(n, b.size() - at); std::memcpy(o, b.constData() + at, size_t(k)); at += k; return k; }).oky_;
+        };
+        const QByteArray rb = rnd(6000);
+        const bool w1 = jw(a2, "r.bin", rb), bj = bit(a2);
+        const QByteArray t2 = edit(get(src + "/k.txt"), 2);
+        const bool w2 = jw(a2, "k.txt", t2), bjt = bit(a2);
+        const bool r2 = sumat(a2, 2, "k.txt") == sha(t2) && sumat(a2, 1, "r.bin") == sha(rb) && run({"-v", a2}).rc == 0;
+        chk(w1 && w2 && !bj && bjt && r2 && hstblocks(a2) >= 1, QString("the bit exact (jrnapp, the drive's way, its stream read ahead): random bytes, no bit; a text edit, the bit (%1 block(s) after earlier versions); both read back").arg(hstblocks(a2)));
     }
     // 7. The reader given damaged version-3 blocks, the archive made to hold them as written (each entry's SHA-256
     //    and its commit's copies made good): a byte of the header (version, coder, count, the k, the length, the level)

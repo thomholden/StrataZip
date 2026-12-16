@@ -117,6 +117,9 @@ struct exs {
     QByteArray                       arc;                   // the archive's own path inside the folder, if it is there
     bool                             swp = false;           // two ways: our temporary names swept as they are met
     bool                             ost = false;           // a .stratazip folder a test build of left: left alone
+    // 1.2.1: what the walk could not keep this pass (a name not UTF-8, a folder it cannot open):
+    // left alone on both sides, as what is excluded is, so nothing under it is tombstoned
+    mutable std::set<QByteArray>     lft;
     bool hit(const QByteArray& rel) const {
         if (ost && (rel == ".stratazip" || rel.startsWith(".stratazip/"))) return true;
         if (!arc.isEmpty() && (rel == arc)) return true;
@@ -133,7 +136,7 @@ struct exs {
         for (int i = 0; i >= 0;) {
             const int j = rel.indexOf('/', i);
             const QByteArray pre = j < 0 ? rel : rel.left(j);
-            if (hit(pre)) return true;
+            if (hit(pre) || lft.count(pre)) return true;
             i = j < 0 ? -1 : j + 1;
         }
         return false;
@@ -165,19 +168,30 @@ struct fen {
 using ftr = std::map<QByteArray, fen>;
 
 // The tree under root, links not followed; what is excluded, and what is neither file, folder nor
-// link, left out (skp counts the latter).
-QString scan(const QString& root, const exs& ex, ftr& out, int& skp) {
+// link, left out (skp counts the latter). 1.2.1: what it cannot keep is left out and said, into
+// lf, one line each, its name escaped: a name that is not UTF-8 (every path passes through QString
+// on its way to the coder and to extraction, so such a name would not name its file again), a
+// folder it cannot open for a reason other than its being gone (refused, or past the system's path
+// limit), an entry it cannot look at. Each goes into ex.lft too, so its paths are left alone.
+QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList* lf = nullptr) {
     out.clear();
+    ex.lft.clear();
     const QByteArray rb = nat(root);
     struct stat rs;
     if (::stat(rb.constData(), &rs) != 0 || !S_ISDIR(rs.st_mode)) return "not a folder: " + root;
+    auto lft = [&](const QByteArray& rel, const QByteArray& shw, const QString& why) { ex.lft.insert(rel); if (lf) lf->append(why + ": " + Z::escnam(shw)); };
     std::vector<QByteArray> dirs{QByteArray()};
     while (!dirs.empty()) {
         const QByteArray d = dirs.back();
         dirs.pop_back();
         const QByteArray da = d.isEmpty() ? rb : rb + "/" + d;
         DIR* dp = ::opendir(da.constData());
-        if (!dp) { if (d.isEmpty()) return "cannot read " + root; continue; }
+        if (!dp) {
+            const int en = errno;
+            if (d.isEmpty()) return "cannot read " + root;
+            if (en != ENOENT && en != ENOTDIR) lft(d, d + "/", QString("a folder it cannot open (%1), its contents not synced").arg(QString::fromLocal8Bit(::strerror(en))));
+            continue;                                       // gone meanwhile: as if never seen
+        }
         while (struct dirent* de = ::readdir(dp)) {
             const QByteArray nm(de->d_name);
             if (nm == "." || nm == "..") continue;
@@ -188,8 +202,18 @@ QString scan(const QString& root, const exs& ex, ftr& out, int& skp) {
                 if (ex.swp && nm.contains(".stz-tmp-")) ::unlink((rb + "/" + rel).constData());
                 continue;
             }
+            if (nat(QFile::decodeName(nm)) != nm) {
+                struct stat ls;
+                const bool isd = ::lstat((rb + "/" + rel).constData(), &ls) == 0 && S_ISDIR(ls.st_mode);
+                lft(rel, rel + (isd ? "/" : ""), isd ? QStringLiteral("a name that is not UTF-8 (a folder: none of it synced)") : QStringLiteral("a name that is not UTF-8"));
+                continue;
+            }
             fen f;
-            if (!stt(rb + "/" + rel, f.m)) continue;        // gone meanwhile: as if never seen
+            if (!stt(rb + "/" + rel, f.m)) {
+                const int en = errno;
+                if (en != ENOENT) lft(rel, rel, QString("an entry it cannot look at (%1)").arg(QString::fromLocal8Bit(::strerror(en))));
+                continue;                                   // gone meanwhile: as if never seen
+            }
             if (f.m.knd_ == 0xFF) { ++skp; continue; }
             f.m.pth_ = rel;
             if (f.m.knd_ == Z::mdir) dirs.push_back(rel);
@@ -1139,7 +1163,8 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (A.closed() && !o.pok_) return lkmsg(A);
         ftr F;
         int skp = 0;
-        er = scan(dir, ex, F, skp);
+        s.lft_.clear();
+        er = scan(dir, ex, F, skp, &s.lft_);
         if (!er.isEmpty()) return er;
         s.nod_ = int(F.size());
         for (const QByteArray& p : bad) F.erase(p);          // changed while read: left for the next pass
@@ -1158,7 +1183,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             else {
                 // a file larger than its old version: its first bytes hashed apart on the way,
                 // so a file that only grew is seen without decoding the old one
-                if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ < f.m.siz_ && e->m_.siz_ >= o.pmn_ && e->m_.siz_ > 0) f.pln = e->m_.siz_;
+                if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ < f.m.siz_ && e->m_.siz_ >= std::min(o.gmn_, o.pmn_) && e->m_.siz_ > 0) f.pln = e->m_.siz_;
                 todo.push_back(p);
             }
         }
@@ -1327,7 +1352,8 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     if (ex.ost && !(PR.flg & rflstz)) s.ost_ = true;
     ftr F;
     int skp = 0;
-    er = scan(dir, ex, F, skp);
+    s.lft_.clear();
+    er = scan(dir, ex, F, skp, &s.lft_);
     if (!er.isEmpty()) return er;
     s.nod_ = int(F.size());
     // The folder's flows: the quick check against the context's size and time (snc).
@@ -1338,7 +1364,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (c != crec.end() && c->second.knd == Z::mfil && c->second.siz == f.m.siz_ && c->second.mtm == f.m.mtm_) { f.m.sha_ = c->second.sha; f.hk = true; ++s.qck_; }
         else {
             const Z::ient* ea = A.x.find(p);                // grown? its first bytes hashed apart on the way
-            if (ea && ea->m_.knd_ == Z::mfil && ea->m_.siz_ < f.m.siz_ && ea->m_.siz_ >= o.pmn_ && ea->m_.siz_ > 0) f.pln = ea->m_.siz_;
+            if (ea && ea->m_.knd_ == Z::mfil && ea->m_.siz_ < f.m.siz_ && ea->m_.siz_ >= std::min(o.gmn_, o.pmn_) && ea->m_.siz_ > 0) f.pln = ea->m_.siz_;
             todo.push_back(p);
         }
     }
@@ -1885,7 +1911,7 @@ S::sync(
         if (o.dry_) {
             if (pln) {
                 ftr F; int skp = 0;
-                const QString e = scan(dir, exsmak(dir, arc, o.exc_), F, skp);
+                const QString e = scan(dir, exsmak(dir, arc, o.exc_), F, skp, &st.lft_);
                 if (!e.isEmpty()) { res.msg_ = e; return res; }
                 for (const auto& [p, f] : F) pln->append("A " + QString::fromUtf8(p));
                 st.add_ = int(F.size());
@@ -1895,7 +1921,8 @@ S::sync(
         }
         const exs ex = exsmak(dir, arc, o.exc_);
         ftr F; int skp = 0;
-        QString e = scan(dir, ex, F, skp);
+        QStringList lf0;
+        QString e = scan(dir, ex, F, skp, &lf0);
         if (!e.isEmpty()) { res.msg_ = e; return res; }
         // direnc takes the whole folder: only when the scan left nothing out
         int all = 0;
@@ -1917,7 +1944,8 @@ S::sync(
                 ::closedir(dp);
             }
         }
-        const bool whole = all == int(F.size()) + skp;
+        // (1.2.1: and nothing it cannot keep; else the pass below says what it left out)
+        const bool whole = all == int(F.size()) + skp && lf0.isEmpty();
         if (whole) {
             QSaveFile f(arc);
             if (!f.open(QIODevice::WriteOnly)) { res.msg_ = "cannot write " + arc + ": " + f.errorString(); return res; }
@@ -1933,7 +1961,17 @@ S::sync(
             if (!e.isEmpty()) { res.msg_ = e; return res; }
         }
         st.new_ = true;
-        if (whole && !o.two_) { st.sec_ = now() - t0; res.oky_ = true; return res; }
+        // 1.2.1: --sign-with signs what was made, the base included (a base is no commit, so
+        // the pass's own signing never reached it); a compaction below would drop a signature
+        // made before it, so the made archive is signed last, once.
+        auto sgnmade = [&]() -> bool {
+            if (!o.sgk_) return true;
+            const Z::rsl g = z.arcsgn(arc, *o.sgk_);
+            if (!g.oky_) { res.msg_ = "made, but not signed: " + g.msg_; return false; }
+            st.sgd_ = true;
+            return true;
+        };
+        if (whole && !o.two_) { st.sec_ = now() - t0; if (!sgnmade()) return res; res.oky_ = true; return res; }
         sts s2;
         const QString e2 = o.two_ ? two(z, dir, arc, o, s2, whole ? nullptr : pln) : one(z, dir, arc, o, s2, pln);
         if (!e2.isEmpty()) { res.msg_ = e2; return res; }
@@ -1945,6 +1983,8 @@ S::sync(
             st.add_ = s2.add_; st.byt_ = s2.byt_;
         }
         st.qck_ = s2.qck_; st.hsh_ = s2.hsh_; st.red_ = s2.red_;
+        st.lft_ = s2.lft_; st.skp_ = s2.skp_;
+        if (!sgnmade()) return res;
         st.sec_ = now() - t0;
         res.oky_ = true;
         return res;
@@ -1981,10 +2021,19 @@ S::watch(
     const exs ex = exsmak(dir, arc, o.exc_);
     double lcmp = now();
     int bad = 0;
+    QStringList llf;                                        // 1.2.1: what the last pass left out, said when it changes
+    bool alf = false;                                       //   anything left out in this watch: it ends with status 4
     auto pass = [&](const char* why) {
         sts s;
         const rsl r = sync(z, dir, arc, o, &s);
         if (!r.oky_) { log(QString("pass (%1) failed: %2").arg(why, r.msg_)); ++bad; return false; }
+        if (s.lft_ != llf) {
+            for (const QString& l : s.lft_) log("left out: " + l);
+            if (s.lft_.isEmpty() && !llf.isEmpty()) log(QStringLiteral("nothing left out now"));
+            else if (!s.lft_.isEmpty()) log(QString("%1 left out (named above), and said again only when that changes").arg(s.lft_.size()));
+            llf = s.lft_;
+        }
+        if (!s.lft_.isEmpty()) alf = true;
         if (s.cmt_ || s.new_ || s.put_ || s.rmv_)
             log(QString("pass (%1): %2; %3 new, %4 changed (%5 patched), %6 same data, %7 deleted%8; %9 bytes in, %10 s")
                 .arg(why).arg(s.new_ ? QStringLiteral("the archive made") : QString("commit #%1").arg(s.cmt_)).arg(s.add_).arg(s.chg_).arg(s.pat_).arg(s.sam_).arg(s.del_)
@@ -2054,8 +2103,8 @@ S::watch(
     }
     pass("stop");
     ::close(fd);
-    log("stopped");
-    return bad ? 1 : 0;
+    log(alf ? QStringLiteral("stopped; something was left out (named above): status 4") : QStringLiteral("stopped"));
+    return bad ? 1 : alf ? 4 : 0;
 }
 
 // ==============================================================================

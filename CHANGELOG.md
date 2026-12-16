@@ -4,6 +4,41 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.1 (2026-12-16)
+
+Seven fixes on 1.2.0. The format is unchanged: 1.2.0 reads every archive 1.2.1 writes, and the
+golden archives decode as before. Nothing else in behaviour changes.
+
+- **What a walk cannot keep is said.** `-c`, `--sync` and `--watch` left out, without a word, a
+  file or folder whose name is not valid UTF-8, a folder they could not open (mode 000, or 300),
+  and the part of a tree deeper than the system's path limit; the run reported "0 left out" and
+  exited 0. Each is now named on stderr (its bytes escaped, as `caf\xe9.txt`), counted, and
+  the run ends with the new exit status **4**: done, but not whole. A folder refused after it
+  was synced is left as the archive holds it, not deleted from it.
+- **`--keygen` never writes over a key.** A second `--keygen` (or `--restore`) to a name whose
+  `.key` or `.pub` exists replaced the key set, and with it every archive sealed only to the old
+  key. It is refused, exit 2, with no option to force it.
+- **A lock not opened is never success.** A tree sealed with `--to` or a password, opened with
+  the wrong key or password, or none, gave "0 files" and exit 0. A key or password that opens
+  none of an archive's locks is now refused by every command, exit 2, nothing written; with
+  none, `-d` and `--get` name each lock they do not open, as `--locks` shows it, and end with
+  status 4; `--list`, `-v`, `--sums`, `--search` and `--diff` name it and keep their status. An
+  archive with no locks ignores a key, as before.
+- **`--sign-with` signs what was written.** `-c`, and the `--sync` that makes an archive, signed
+  nothing. They sign the archive they made, and a command given `--sign-with` that ends without a
+  signature says so and exits 2. `-c` of a single file (one stream) with `--sign-with` is refused.
+- **`--at` with a date alone is the day's end**, as the help says; it was the day's start.
+- **A file that only grew** is synced as its new bytes from 1 KiB on, not only from
+  `--patch-min` (1 MiB); below that it was coded whole at every sync. A log growing 1 KB a sync,
+  300 syncs: an archive of 0.28 MB, where 1.2.0 made 4.67 MB. A day of one-minute candles a sync,
+  139 days: 1.84 MB, where 1.2.0 made 2.93 MB.
+- **`-n` never writes.** `--compact -n` compacted; it now prints the plan (the commits it would
+  fold, the signatures that would go, the archive's size) and writes nothing. Every other
+  command that writes and has no plan refuses `-n`, exit 2.
+
+The README and the guide say what the quick check reads (size and modification time), and the
+README's nightly backup signs every night.
+
 ## 1.2.0 (2026-12-03)
 
 Writes format 11; reads formats 6 to 11 (`--format 9` still writes an archive 1.1 opens).

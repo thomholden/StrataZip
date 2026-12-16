@@ -464,6 +464,7 @@ public:
         int                                                        sgr_        = 0;       // segments copied from the base, still compressed
         int                                                        qck_        = 0;       // files the quick check spared from reading
         int                                                        skp_        = 0;       // entries neither file, directory nor link (pipes, devices): left out
+        QStringList                                                lft_;                  // 1.2.1: what a walk could not keep (a name not UTF-8, a folder it cannot open), one line each, named
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
@@ -1081,6 +1082,14 @@ public:
     static
     int                                             arckind(
          QIODevice&                                                 in
+    );
+
+    // 1.2.1: a name as it is printed in a message: UTF-8 shown as it is; a control character,
+    // DEL, a backslash and every byte that is not UTF-8 escaped (\n, \r, \t, \\, \xNN), so a
+    // name can neither hide another line nor lose its bytes.
+    static
+    QString                                         escnam(
+         const QByteArray&                                          p
     );
 
     // ==== v11, stage 5: M3 to M5 ====

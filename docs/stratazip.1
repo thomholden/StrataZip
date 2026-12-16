@@ -1,5 +1,5 @@
 .\" The StrataZip manual page, written by packaging/man.py from the program's --help.
-.TH STRATAZIP 1 "" "StrataZip 1.2.0" "User Commands"
+.TH STRATAZIP 1 "" "StrataZip 1.2.1" "User Commands"
 .SH NAME
 stratazip \- measured compression, living archives, traceable data
 .SH SYNOPSIS
@@ -194,7 +194,8 @@ exit status:
   \-\-two\-way sync that kept a conflict; 2 not done (an error or a refusal; the archive unchanged);
   3 done, but the archive needs \-\-repair: its journal is damaged (the commits after the damage
   are out of reach, and what was read is the tree before it), or a commit, the properties or a
-  record header was read from its copy
+  record header was read from its copy; 4 done, but not whole: something was left out and named
+  on stderr (a name that is not UTF\-8, a folder it cannot open, a lock not opened)
 .ft R
 .fi
 .SH EXAMPLES

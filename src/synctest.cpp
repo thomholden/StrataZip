@@ -221,9 +221,9 @@ S::slftst(
         const cli c = run1({"--sync", d1, a1});
         const QString e = arceq(a1, d1);
         const qint64 grew = fsize(a1) - before;
-        chk(c.rc == 0 && e.isEmpty() && c.e.contains("commit #1") && count(c.e, "patched)") == 2 && count(c.e, "same data") >= 3 && count(c.e, "deleted") >= 4,
+        chk(c.rc == 0 && e.isEmpty() && c.e.contains("commit #1") && count(c.e, "patched)") == 3 && count(c.e, "same data") >= 3 && count(c.e, "deleted") >= 4,
             QString("--sync of every kind of change in one commit: a file new, appended, touched, chmod'ed, copied, renamed; a tree deleted; a file become a folder; a link retargeted; "
-                    "a 3 MiB file changed in 100 bytes and a 2 MiB file grown, both patched; the archive grew %1 bytes; its tree the folder's: %2").arg(grew).arg(QString::fromUtf8(c.e).trimmed())
+                    "a 3 MiB file changed in 100 bytes and a 2 MiB file grown, both patched, and the appended text its new bytes alone (1.2.1: from 1 KiB); the archive grew %1 bytes; its tree the folder's: %2").arg(grew).arg(QString::fromUtf8(c.e).trimmed())
             + (e.isEmpty() ? QString() : ": " + e));
         chk(grew > 0 && grew < 64000, QString("a patch costs its runs: 3 MiB + 2 MiB of changed files added %1 bytes, not megabytes").arg(grew));
     }

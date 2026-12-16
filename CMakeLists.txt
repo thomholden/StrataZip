@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # StrataZip: measured compression, living archives, traceable data. Build: cmake -B build && cmake --build build
 cmake_minimum_required(VERSION 3.19)
-project(StrataZip VERSION 1.2.0 DESCRIPTION "Measured compression, living archives, traceable data" LANGUAGES C CXX)
+project(StrataZip VERSION 1.2.1 DESCRIPTION "Measured compression, living archives, traceable data" LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

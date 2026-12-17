@@ -417,7 +417,8 @@ hlp() {
         << "  --two-way sync that kept a conflict; 2 not done (an error or a refusal; the archive unchanged);\n"
         << "  3 done, but the archive needs --repair: its journal is damaged (the commits after the damage\n"
         << "  are out of reach, and what was read is the tree before it), or a commit, the properties or a\n"
-        << "  record header was read from its copy\n";
+        << "  record header was read from its copy; 4 done, but not whole: something was left out and named\n"
+        << "  on stderr (a name that is not UTF-8, a folder it cannot open, a lock not opened)\n";
 }
 
 // One round trip, reported. Returns false on any mismatch.
@@ -7124,9 +7125,13 @@ bchild(const QString& arc) {
 } // namespace s2
 
 // the exit codes (item 3): 0 whole; 1 failed; 2 not done (an
-// error, a refusal); 3 done, but the archive needs --repair: a commit was read from its second
+// error, a refusal); 4 (1.2.1) done, but not whole: something left out, named; 3 done, but the archive needs --repair: a commit was read from its second
 // copy, or a record's header from its own contents, or commits are out of reach past damage.
 int mainrun(int argc, char* argv[]);
+// 1.2.1: status 4, done but not whole: set by a command that finished what it could and left
+// something out, named on stderr (a name it cannot keep, a folder it cannot open, a lock it did
+// not open that held what it would have written). A command that ends 0 ends 4 instead.
+int nowhole = 0;
 
 int
 main(int argc, char* argv[]) {
@@ -7140,7 +7145,7 @@ main(int argc, char* argv[]) {
     quint64 dmg = 0;
     int cpb = 0;
     stratazip::Archiver::jstget(dmg, cpb);
-    if (own || rc != 0 || (!dmg && !cpb)) return rc;
+    if (own || rc != 0 || (!dmg && !cpb)) return rc == 0 && nowhole ? 4 : rc;
     QTextStream e(stderr);
     if (dmg) e << "warning: the journal is damaged: " << dmg << " commit(s) past the damage cannot be reached, so what was read is the tree of the last commit before it. "
                   "--repair <archive> <copy> mends it from recovery records; --salvage <archive> <new> keeps every file that can still be read. No command will write to it until then.\n";
@@ -7571,6 +7576,38 @@ mainrun(int argc, char* argv[]) {
     QTextStream err(stderr);
     stratazip::Sync::cmpset(rag, rfg);                // what this command's compactions do with replicas
     if (ixf && mod.isEmpty()) mod = "IX";                   // --index alone is the command
+    // 1.2.1: -n never writes. The sync, --watch and --merge give their plan; --compact gives its
+    // plan below; a command that only reads goes on as before; every other command, which would
+    // write and has no plan of its own, refuses it by name, before anything is asked or opened.
+    if (so.dry_) {
+        static const QStringList rdo = {"L", "LG", "S", "D", "A", "i", "k", "v", "Y", "V", "PK", "FP", "SR", "SM", "t", ""};
+        static const std::map<QString, const char*> nam = {
+            {"c", "-c"}, {"d", "-d"}, {"g", "--get"}, {"x", "--repair"}, {"SAL", "--salvage"}, {"s", "--seal"}, {"u", "--unseal"},
+            {"R", "--relock"}, {"W", "--unlock"}, {"E", "--seal-dir"}, {"O", "--rotate"}, {"G", "--sign"}, {"K", "--keygen"},
+            {"M", "--mount --rw"}, {"U", "--umount"}, {"Z", "--lock"}, {"IX", "--index"}, {"AS", "--add-shard"}, {"ER", "--embed-refs"},
+            {"SV", "--serve"}, {"C", "--compact --resolve-refs"}, {"UP", "--upgrade"}};
+        const bool pln = mod == "SY" || mod == "WA" || mod == "MG" || (mod == "C" && !rres);
+        if (!pln && !rdo.contains(mod) && !(mod == "M" && !mo.rw)) {
+            const auto i = nam.find(mod);
+            err << "-n (a plan, nothing written) does not go with " << (i == nam.end() ? mod : QString::fromLatin1(i->second))
+                << ": it writes, and has no plan to show; nothing done\n";
+            return 2;
+        }
+        if (ixf && mod != "SY" && mod != "IX") { err << "-n (a plan, nothing written) does not go with --index: it writes; nothing done\n"; return 2; }
+    }
+    // 1.2.1: --keygen (and --restore) never writes over a key: a secret key is the one file no
+    // command replaces, and every archive sealed only to the old one would be lost with it.
+    if (mod == "K" && pos.size() == 1) {
+        for (const char* x : {".key", ".pub"}) {
+            struct stat ks;
+            const QString kp = pos[0] + QLatin1String(x);
+            if (::lstat(QFile::encodeName(kp).constData(), &ks) == 0) {
+                err << kp << " exists: --keygen never writes over a key (every archive sealed only to it would be lost with it); "
+                    << "choose another name, or remove the old key by hand if it is truly no longer needed. Nothing written\n";
+                return 2;
+            }
+        }
+    }
     // one password file cannot be two secrets. With --sign-with and
     // --pwfile, the file is the signing key's (as before) unless --sign-pwfile names the key's own; asked
     // for a lock (-p) or a key (--key) too with only the one file, the command stops and says so.
@@ -7750,6 +7787,78 @@ mainrun(int argc, char* argv[]) {
     if (!expc.isEmpty() && (mod == "d" || mod == "L" || mod == "v" || mod == "S" || mod == "M" || mod == "s" || mod == "u") && !pos.isEmpty() && !expect(pos[0])) return 1;
     if (mod == "g" && !expc.isEmpty() && !pos.isEmpty() && !expect(pos[0])) return 1;
     if (auto r = ring(); r && mod != "K") { zip.setrng(r); mo.rng = r; }
+    // 1.2.1: locks not opened, said; a key or password that opens none, refused. A lock is read as
+    // --locks shows it without a key (the keyless view: its name, unless hidden, its sealed
+    // segments and bytes, its ways in; nothing from inside it). lns gets one line a lock not open;
+    // the result: -1 not a directory archive (or not there), else how many locks it has.
+    // at: the reader's --at, so a lock made after that moment is no lock of the archive it reads.
+    auto shutl = [&](const QString& arc, QStringList& lns, int& nopn, bool& held, const QString& at = QString()) -> int {
+        lns.clear(); nopn = 0; held = false;
+        QFile f0(arc);
+        if (arc == "-" || !QFileInfo(arc).isFile() || !f0.open(QIODevice::ReadOnly) || stratazip::Archiver::arckind(f0) != 2) return -1;
+        qint64 cut = f0.size();
+        if (!at.isEmpty() && at != "now") {
+            quint64 num = 0; QString why;
+            cut = zip.atcut(f0, at, num, why);
+            if (cut < 0) return -1;                          // the command says why
+        }
+        stratazip::Archiver::lim f(f0, cut);
+        f.open(QIODevice::ReadOnly);
+        stratazip::Archiver::idx x;
+        if (!zip.idxopn(f, x).oky_) return -1;
+        for (size_t li = 0; li < x.lks_.size(); ++li) {
+            const auto& L = x.lks_[li];
+            if (L.opn_) { ++nopn; continue; }
+            std::vector<stratazip::Archiver::wayl> wl;
+            zip.arcways(f, x, int(li), wl);
+            QStringList ks;
+            for (const auto& w : wl) if (!w.rmv_) ks << (w.knd_ == 1 ? QStringLiteral("a password") : "key " + w.id_.left(8).toHex());
+            if (L.sgn_) held = true;
+            lns << QString("lock %1 not opened%2: %3 sealed segment(s), %4 bytes; its ways in: %5")
+                       .arg((L.flg_ & stratazip::sel::krfhid) ? QStringLiteral("(name hidden)") : stratazip::Archiver::escnam(L.nam_))
+                       .arg(L.why_.isEmpty() ? QString() : " (" + L.why_ + ")").arg(L.sgn_).arg(L.byt_).arg(ks.isEmpty() ? QStringLiteral("none") : ks.join(", "));
+        }
+        return int(x.lks_.size());
+    };
+    {
+        // A key or password given, for an archive that has locks, opening none of them: refused by
+        // every command that reads or writes the archive, before anything is written. (An archive
+        // with no locks ignores a key, as before.)
+        static const QStringList opr = {"L", "d", "g", "v", "S", "SR", "SM", "D", "i", "LG", "M", "C", "SY", "WA", "MG", "u", "k", "IX", "x", "SAL", "UP"};
+        if (ring() && opr.contains(mod)) {
+            QStringList as;
+            if (mod == "SY" || mod == "WA") { if (pos.size() == 2 && !pos[1].startsWith("ssh://")) as << pos[1]; }
+            else if (mod == "MG" || mod == "D") as << pos.mid(0, 2);
+            else if (!pos.isEmpty()) as << pos[0];
+            for (const QString& a : as) {
+                QStringList ln; int no = 0; bool hd = false;
+                const int n = shutl(a, ln, no, hd);
+                if (n > 0 && no == 0) {
+                    err << a << ": the " << (spw ? (kys.isEmpty() ? "password" : "password and key(s)") : "key(s)") << " given open" << (spw && kys.isEmpty() ? "s" : "")
+                        << " none of its " << n << " lock(s); nothing done (a mistyped password must never look like an empty archive). Its locks, as --locks shows them:\n";
+                    for (const QString& l : ln) err << "  " << l << "\n";
+                    return 2;
+                }
+            }
+        }
+        // Locks not opened, named by every reader: -d and --get leave their contents out, and end
+        // with status 4 when one held anything (sealed segments); --list, -v, --sums, --search
+        // and --diff say so and keep their status.
+        static const QStringList rdr = {"d", "g", "L", "v", "S", "SR", "D"};
+        if (rdr.contains(mod)) {
+            QStringList as;
+            if (mod == "D") as << pos.mid(0, 2); else if (!pos.isEmpty()) as << pos[0];
+            for (int ai = 0; ai < as.size(); ++ai) {
+                const QString& a = as[ai];
+                QStringList ln; int no = 0; bool hd = false;
+                if (shutl(a, ln, no, hd, ats.value(mod == "D" ? ai : 0)) <= 0 || ln.isEmpty()) continue;
+                const bool ext = mod == "d" || mod == "g";
+                for (const QString& l : ln) err << (ext ? "left out: " : "note: ") << a << ": " << l << (ext ? ", its contents not extracted\n" : ", its contents not read\n");
+                if (ext && hd) nowhole = 1;
+            }
+            err.flush();
+        }
+    }
     // --at: a reader's archive as it stood at a commit (or a time). lim -1: as it stands.
     auto atlim = [&](const QString& arc, const QString& at, qint64& lim, quint64& num) -> bool {
         lim = -1; num = 0;
@@ -7770,12 +7879,31 @@ mainrun(int argc, char* argv[]) {
 
     // ---- stage 2 ----
     // A write by the command line then signed, if --sign-with asks.
+    // 1.2.1: a command given --sign-with that ends without a signature says so and exits 2.
     auto signed_ = [&](const QString& a) -> int {
         if (!sgk) return 0;
         const stratazip::Archiver::rsl r = zip.arcsgn(a, *sgk);
-        if (!r.oky_) { err << "error: committed, but not signed: " << r.msg_ << "\n"; return 1; }
+        if (!r.oky_) { err << "error: written, but not signed (--sign-with was given): " << r.msg_ << "\n"; return 2; }
         err << a << ": signed by key " << stratazip::sel::kidof(sgk->pub_).toHex() << "\n";
         return 0;
+    };
+    // 1.2.1: with --sign-with, the archive must end signed by that key, everything covered; a
+    // command that wrote nothing leaves an archive the last signature already reaches.
+    auto sgncov = [&](const QString& a) -> int {
+        if (!sgk) return 0;
+        QFile f(a);
+        std::vector<stratazip::Archiver::sgv> v;
+        const bool ok = f.open(QIODevice::ReadOnly) && zip.arcsgv(f, stratazip::sel::pubof(*sgk), v).oky_ && !v.empty() && v.back().oky_ && v.back().all_;
+        if (ok) return 0;
+        err << "error: --sign-with was given, but " << a << " does not end signed by key " << stratazip::sel::kidof(sgk->pub_).toHex()
+            << " (nothing was written to sign; --sign <key> " << a << " signs it as it stands)\n";
+        return 2;
+    };
+    // 1.2.1: what a walk left out, one line each on stderr; the command then ends with status 4.
+    auto lftprn = [&](const QStringList& l) {
+        for (const QString& x : l) err << "left out: " << x << "\n";
+        if (!l.isEmpty()) { err << l.size() << " left out (named above): the run is done, but not whole (status 4)\n"; nowhole = 1; }
+        err.flush();
     };
     // ----the sync ----
     if (mod == "SY" || mod == "WA" || mod == "MG" || mod == "SV") {
@@ -7810,6 +7938,7 @@ mainrun(int argc, char* argv[]) {
             // the guard that met the folder as new, and a .stratazip folder an older build left
             if (s.idc_) err << "note: " << pos[0] << " is not the folder this archive last synced at its path (deleted and made again, or another one): it was met as a new folder, and nothing was deleted\n";
             if (s.ost_) err << "note: " << pos[0] << "/.stratazip was left by an older build; nothing reads it now. It is left alone (and said once): delete it when you like\n";
+            if (s.sgd_ && sgk) err << pos[1] << ": signed by key " << stratazip::sel::kidof(sgk->pub_).toHex() << "\n";
         };
         if (mod == "MG") {
             Sn::mgs g;
@@ -7853,6 +7982,7 @@ mainrun(int argc, char* argv[]) {
         for (const QString& l : pl) out << l << "\n";
         if (!r.oky_) { err << "error: " << r.msg_ << "\n"; return 2; }
         report(st, so.dry_ ? "the plan" : "synced");
+        lftprn(st.lft_);                                    // 1.2.1: what the walk could not keep
         if (ixf && !so.dry_) {                              // --index with a sync: the archive indexed (if it was not)
             stratazip::Search::updo uo;
             uo.frc_ = true;
@@ -7863,7 +7993,8 @@ mainrun(int argc, char* argv[]) {
             if (!qui) err << pos[1] << ": " << updprn(us) << "\n";
             if (us.cmt_) st.ncm_ += 1;
         }
-        if (sgl && (st.ncm_ || st.cmp_)) { if (const int g = signed_(pos[1])) return g; }
+        if (sgl && (st.ncm_ || st.cmp_ || st.new_)) { if (const int g = signed_(pos[1])) return g; }
+        if (!so.dry_) { if (const int g = sgncov(pos[1])) return g; }   // 1.2.1: it ends signed, or says so
         return st.cfl_ ? 1 : 0;
     }
     // --unlock <mountpoint> <lock>: the lock's key found here, from the archive the mount serves,
@@ -8501,6 +8632,43 @@ mainrun(int argc, char* argv[]) {
     if (mod == "LG" && (pos.size() == 1 || pos.size() == 2)) return logcmd(zip, pos[0], pos.size() == 2 ? QFile::encodeName(pos[1]) : QByteArray(), jsn);
     if ((mod == "W" || mod == "Z" || mod == "E" || mod == "O") ) { hlp(); return 2; }
     // v11, stage 4: compaction.
+    if (mod == "C" && pos.size() == 1 && so.dry_) {
+        // 1.2.1: --compact -n, the plan: what the compaction would fold, and nothing written.
+        QFile f(pos[0]);
+        if (!f.open(QIODevice::ReadOnly)) { err << "cannot read " << pos[0] << "\n"; return 2; }
+        if (stratazip::Archiver::arckind(f) != 2) { err << pos[0] << ": one stream has no history to fold; nothing to plan\n"; return 2; }
+        stratazip::Archiver::idx x;
+        std::vector<stratazip::Archiver::jlg> v;
+        const stratazip::Archiver::rsl r = zip.jrnlog(f, x, v, QByteArray());
+        if (!r.oky_) { err << pos[0] << ": " << r.msg_ << "\n"; return 2; }
+        const std::map<quint64, QString> rp = stratazip::Sync::repcmt(zip, f, x);
+        auto when = [](qint64 ns) { return QDateTime::fromMSecsSinceEpoch(ns / 1000000).toUTC().toString(Qt::ISODate); };
+        // an archive that names its commits: each shown by its name, and what the base would keep of them
+        std::map<quint64, stratazip::Archiver::wtr> tb;
+        if (x.nam()) { QString we; if (!zip.wtrtbl(f, x, tb, we)) err << pos[0] << ": note: the writer table could not be read (" << we << "): writers shown by number\n"; }
+        auto nm = [&](quint64 w, quint64 c) { return stratazip::Archiver::cmtnm(w, c, &tb); };
+        out << pos[0] << ": the plan of --compact (-n: nothing written); the archive is " << f.size() << " bytes now\n";
+        if (v.empty()) out << "no commits to fold: the archive is its base alone; a compaction would write it again as it is\n";
+        else out << "it would fold " << v.size() << " commit(s), #" << v.front().num_ << " to #" << v.back().num_ << ", into a new base, the tree of #" << v.back().num_ << "; their history would go:\n";
+        int sg = 0;
+        for (const auto& g : v) {
+            const auto i = rp.find(g.num_);
+            out << QString("  #%1  %2%3  +%4 ~%5 -%6%7%8\n").arg(g.num_).arg(x.nam() ? nm(g.wtr_, g.cnt_) + " · " : QString()).arg(when(g.tim_)).arg(g.add_).arg(g.chg_).arg(g.del_)
+                       .arg(i != rp.end() ? "  by " + i->second : QString()).arg(g.sig_ ? QStringLiteral("  signed") : QString());
+            if (g.sig_) ++sg;
+        }
+        if (sg) out << sg << " signature record(s) would go with them" << (sgk ? QStringLiteral(" (--sign-with would sign the new archive)") : QStringLiteral(" (unless --sign-with is given, the new archive would not be signed)")) << "\n";
+        else out << "no signatures would go\n";
+        if (x.nam() && !v.empty()) {                       // the commits' names and times go; the base keeps a summary
+            stratazip::Archiver::smy sm;
+            const bool ok = !x.bsm_.isEmpty() && stratazip::Archiver::smyget(x.bsm_, sm);
+            out << "the new base would be named " << nm(v.back().wtr_, v.back().cnt_) << ", and keep a summary of what the " << v.size() << " commit(s) changed"
+                << (ok ? QStringLiteral(", merged into the summary before it: ") + stratazip::Archiver::smytxt(sm, &tb)
+                       : !x.bsm_.isEmpty() ? QStringLiteral(" (the summary before it does not frame and would not be merged)") : QString()) << "\n";
+        }
+        if (x.prp_.gen_) out << "(an earlier compaction, generation " << x.prp_.gen_ << ", already folded what came before #" << (v.empty() ? 0 : v.front().num_) << ")\n";
+        return 0;
+    }
     if (mod == "C" && pos.size() == 1) {
         QElapsedTimer tc;
         tc.start();
@@ -8566,6 +8734,10 @@ mainrun(int argc, char* argv[]) {
     }
     if ((mod == "c" && pos.size() == 2) || (mod == "d" && pos.size() >= 2)) {
         const bool dirin = mod == "c" && pos[0] != "-" && QFileInfo(pos[0]).isDir();
+        if (mod == "c" && sgk && (!dirin || pos[1] == "-")) {   // 1.2.1: refused before anything is written
+            err << "--sign-with signs a directory archive in a file: " << (pos[1] == "-" ? QStringLiteral("standard output cannot be signed") : pos[0] + " is one file, archived as one stream") << "; nothing written\n";
+            return 2;
+        }
         QFile src;
         if (!dirin) {
             const bool iok = pos[0] == "-" ? src.open(stdin, QIODevice::ReadOnly) : (src.setFileName(pos[0]), src.open(QIODevice::ReadOnly));
@@ -8622,6 +8794,7 @@ mainrun(int argc, char* argv[]) {
             r = zip.dirsel(pos[0], pos[1], lck.isEmpty() ? QByteArray("archive") : lck.toUtf8(), pw, pubs, kdf, &d);
             if (!r.oky_) { err << "error: " << r.msg_ << "\n"; return 1; }
             err << dstprn(d) << ", sealed\n";
+            lftprn(d.lft_);
             if (ixf) {                                      // the index sealed under the lock with its files
                 if (auto rg = ring()) zip.setrng(rg);       // the password was asked just now, after the ring was set
                 stratazip::Search::updo uo;
@@ -8632,7 +8805,7 @@ mainrun(int argc, char* argv[]) {
                 if (!ur.oky_) { err << "error: the search index: " << ur.msg_ << "\n"; return 1; }
                 err << updprn(us) << "\n";
             }
-            return 0;
+            return signed_(pos[1]);                         // 1.2.1: --sign-with signs what -c wrote
         }
         if (dirin)          r = zip.direnc(pos[0], *dst, from, &d);
         else if (mod == "c") r = zip.strenc(src, *dst);
@@ -8652,8 +8825,9 @@ mainrun(int argc, char* argv[]) {
             err << "error: " << whyfal(r.msg_, pos[1]) << "\n";
             return 1;
         }
-        if (dirin) err << dstprn(d) << QString("; %1 segment(s) coded, %2 copied from the base, %3 file(s) not read again; %4 left out (not files, directories or links)\n")
-                                            .arg(d.sgn_).arg(d.sgr_).arg(d.qck_).arg(d.skp_);
+        if (dirin) err << dstprn(d) << QString("; %1 segment(s) coded, %2 copied from the base, %3 file(s) not read again; %4 left out (not files, directories or links)%5\n")
+                                            .arg(d.sgn_).arg(d.sgr_).arg(d.qck_).arg(d.skp_).arg(d.lft_.isEmpty() ? QString() : QString(", %1 it could not keep").arg(d.lft_.size()));
+        if (dirin) lftprn(d.lft_);
         if (dirin && ixf) {                                 // the text files indexed, from the folder (checked against the archive by SHA-256)
             if (pos[1] == "-") { err << "--index needs an archive file, not standard output\n"; return 2; }
             stratazip::Search::updo uo;
@@ -8665,6 +8839,7 @@ mainrun(int argc, char* argv[]) {
             err << updprn(us) << "\n";
         } else if (ixf && mod == "c") { err << "--index indexes a directory archive: archive a folder\n"; return 2; }
         if (mod == "c" && !qui && pos[1] != "-") err << kstprn(zip.stats());
+        if (mod == "c" && dirin) return signed_(pos[1]);  // 1.2.1: --sign-with signs what -c wrote, the base it is
         return 0;
     }
     if (mod == "g" && pos.size() == 3) {

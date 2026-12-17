@@ -25,7 +25,7 @@ $ stratazip -d prices.stz prices.csv
 | The job | The commands |
 |---|---|
 | **Keep years of tables and logs small**, and take one file back out | `stratazip -l 9 -c logs logs.stz` · `--get logs.stz day-17.log out.log` |
-| **A nightly backup** that mends a bad sector, shows it is unchanged since you signed it, and gives back last Tuesday | `-r 5 -c project backup.stz --sign-with me.key`, then nightly `--sync project backup.stz` · `--at <time> --get` |
+| **A nightly backup** that mends a bad sector, shows it is unchanged since you signed it, and gives back last Tuesday | `-r 5 -c project backup.stz --sign-with me.key`, then nightly `--sync project backup.stz --sign-with me.key` (unattended, the key's password from a file only you can read: `--sign-pwfile`) · `--at <time> --get` |
 | **An archive you use as a drive**, with one folder locked | `--mount office.stz ~/office --rw` · `--seal office.stz hr --lock hr -p` |
 | **Two machines in step** through one archive, text edits merged | `--sync ~/notes ssh://host/shared.stz --two-way` |
 | **Find things without unpacking**, or hand a language model the passages that answer | `-c docs docs.stz --index` · `--search "words" docs.stz --passages` |
@@ -58,7 +58,8 @@ Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
   more than one.
 - **Directory trees, incrementally.** Archive a whole tree with permissions, times, links,
   and with `--same-owner` owners and hard links; identical files are stored once. Give it
-  last night's archive (`--from`) and files that have not changed are not even read again.
+  last night's archive (`--from`) and files whose size and modification time are unchanged
+  are not read again.
 - **An archive that changes in place, safely.** Mount it as a drive, sync a folder into it
   or both ways through it, seal parts of it under a password or a key: every change is a
   commit appended to the archive, and a crash costs only what was written since the last
@@ -219,7 +220,9 @@ archive is where you expect (`--info`) before trusting a sync over a mount.
 
 Exit status: **0** done; **1** failed, or nothing found (`--search`, `--diff`, a `--salvage`
 that lost a file), or a `--two-way` sync that kept a conflict; **2** not done (an error or a
-refusal; the archive is unchanged); **3** done, but the archive needs `--repair`.
+refusal; the archive is unchanged); **3** done, but the archive needs `--repair`; **4** done,
+but not whole: something was left out and named on stderr (a name that is not UTF-8, a folder
+it cannot open, a lock not opened).
 
 **The history is in the archive.** The journal keeps every commit until a compaction, so the
 archive as it stood after any of them can be read. `--log <archive>` lists the commits (what

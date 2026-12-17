@@ -188,8 +188,10 @@ run(const chkf& chk) {
         chk(run({"--info", a.arc}).o.contains("history coded after itself") && !run({"--info", b.arc}).o.contains("history coded after itself"),
             "history after itself: --info names must-read bit 5 where it is written, and only there (" + hstline(a.arc) + ")");
         chk(sa * 4 < sb, QString("history after itself: %1 bytes against %2 coded alone (%3x smaller)").arg(sa).arg(sb).arg(double(sb) / double(std::max<qint64>(1, sa)), 0, 'f', 1));
-        chk(hstblocks(a.arc) >= 40 && hstreads(a.arc) >= 2 && hstreads(a.arc) <= 5,
-            QString("the writer's chains: skip-delta, so commit 24's read decodes %1 version(s) (24 = 11000 in binary: 3), %2 blocks after earlier versions").arg(hstreads(a.arc)).arg(hstblocks(a.arc)));
+        // (1.2.1 carried in: log.txt only grows, so from 1 KiB its versions are the only-grew shortcut's runs, not
+        // blocks after earlier versions; the blocks counted are doc.txt's, one a commit, and log.txt's first few.)
+        chk(hstblocks(a.arc) >= 22 && hstreads(a.arc) >= 2 && hstreads(a.arc) <= 5,
+            QString("the writer's chains: skip-delta, so commit 24's read decodes %1 version(s) (24 = 11000 in binary: 3), %2 blocks after earlier versions (doc.txt's; the log, grown, takes the shortcut)").arg(hstreads(a.arc)).arg(hstblocks(a.arc)));
     }
     // 2. Level 9: cm10 after a version coded alone, the LZ further along; reads back, smaller than alone.
     {
@@ -269,7 +271,8 @@ run(const chkf& chk) {
         QString f1;
         const int ba = reads(a, {"STRATAZIP_CKP=4"}, &f1), bn = reads(a, {"STRATAZIP_NOCKP=1"});
         const bool idx = run({"--info", a.arc}).o.contains("commit index: ");
-        chk(ba == 0 && bn == 0 && idx && hstblocks(a.arc) >= 30 && run({"-v", a.arc}).rc == 0,
+        // (1.2.1 carried in: the blocks counted are doc.txt's 18; the grown log.txt takes the only-grew shortcut)
+        chk(ba == 0 && bn == 0 && idx && hstblocks(a.arc) >= 16 && run({"-v", a.arc}).rc == 0,
             QString("opened from a commit index: every commit of 19 reads back, from the index and by the whole replay (%1; %2 blocks after earlier versions)").arg(ba ? "first wrong: " + f1 : QStringLiteral("none wrong")).arg(hstblocks(a.arc)));
     }
     // 9. the commit index carries each live file's chains (version 2, feature 6), so an open from

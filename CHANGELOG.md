@@ -11,6 +11,15 @@ are met. Archives written by a build of `main` read in 1.2.0, which refuses to c
 that uses a feature it does not know, and says so; one whose history is coded after itself
 (below) it refuses to read, and says why.
 
+- **1.2.1's seven fixes** (below) are in `main` too, with what `main` adds around them:
+  `--upgrade` refuses `-n`, and a key or password that opens none of an archive's locks;
+  `--compact -n` shows each commit by its name, and the name and summary the new base would
+  have. A file that only grew is synced as its new bytes from 1 KiB on here too. Since `main`
+  codes a changed file after its earlier version, the shortcut saves less space here than in
+  1.2.1 and more time: a log growing 1 KB a sync, 300 syncs, came to 0.28 MB against 0.46 MB,
+  its syncs 7 s in all against 2 minutes. A file of one-minute candles synced daily saved
+  0.44 MB while it was under 1 MiB, the size from which `main` already took its new bytes
+  alone (1.84 MB against 2.28 MB after 139 days).
 - **Cells: how format 11 grows.** One rule for every place a later version adds something
   (tags from 128, their rule in the tag's two low bits), so an older reader steps over what
   it may and refuses by name what it must. FORMAT.md's chapter "How format 11 grows".
@@ -62,6 +71,41 @@ that uses a feature it does not know, and says so; one whose history is coded af
   that holds a version coded so (an entry whose files gain nothing from their earlier
   versions codes them alone and sets no bit); an archive 1.2 made stays as it was until
   `--upgrade`.
+
+## 1.2.1 (2026-12-16)
+
+Seven fixes on 1.2.0. The format is unchanged: 1.2.0 reads every archive 1.2.1 writes, and the
+golden archives decode as before. Nothing else in behaviour changes.
+
+- **What a walk cannot keep is said.** `-c`, `--sync` and `--watch` left out, without a word, a
+  file or folder whose name is not valid UTF-8, a folder they could not open (mode 000, or 300),
+  and the part of a tree deeper than the system's path limit; the run reported "0 left out" and
+  exited 0. Each is now named on stderr (its bytes escaped, as `caf\xe9.txt`), counted, and
+  the run ends with the new exit status **4**: done, but not whole. A folder refused after it
+  was synced is left as the archive holds it, not deleted from it.
+- **`--keygen` never writes over a key.** A second `--keygen` (or `--restore`) to a name whose
+  `.key` or `.pub` exists replaced the key set, and with it every archive sealed only to the old
+  key. It is refused, exit 2, with no option to force it.
+- **A lock not opened is never success.** A tree sealed with `--to` or a password, opened with
+  the wrong key or password, or none, gave "0 files" and exit 0. A key or password that opens
+  none of an archive's locks is now refused by every command, exit 2, nothing written; with
+  none, `-d` and `--get` name each lock they do not open, as `--locks` shows it, and end with
+  status 4; `--list`, `-v`, `--sums`, `--search` and `--diff` name it and keep their status. An
+  archive with no locks ignores a key, as before.
+- **`--sign-with` signs what was written.** `-c`, and the `--sync` that makes an archive, signed
+  nothing. They sign the archive they made, and a command given `--sign-with` that ends without a
+  signature says so and exits 2. `-c` of a single file (one stream) with `--sign-with` is refused.
+- **`--at` with a date alone is the day's end**, as the help says; it was the day's start.
+- **A file that only grew** is synced as its new bytes from 1 KiB on, not only from
+  `--patch-min` (1 MiB); below that it was coded whole at every sync. A log growing 1 KB a sync,
+  300 syncs: an archive of 0.28 MB, where 1.2.0 made 4.67 MB. A day of one-minute candles a sync,
+  139 days: 1.84 MB, where 1.2.0 made 2.93 MB.
+- **`-n` never writes.** `--compact -n` compacted; it now prints the plan (the commits it would
+  fold, the signatures that would go, the archive's size) and writes nothing. Every other
+  command that writes and has no plan refuses `-n`, exit 2.
+
+The README and the guide say what the quick check reads (size and modification time), and the
+README's nightly backup signs every night.
 
 ## 1.2.0 (2026-12-03)
 

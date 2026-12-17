@@ -92,6 +92,7 @@ public:
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
         QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
         quint64                                                    pmn_        = quint64(1) << 20;   // --patch-min: a changed file this large is tried as a patch
+        quint64                                                    gmn_        = 1024;    // 1.2.1: a file that only grew, from this size on, gets the shortcut (its new bytes one run) whatever --patch-min says: below 1 KiB a new run can cost more than coding the file again (measured on 1.2, and on 1.3's line, where a file coded whole is coded after its earlier version: there the shortcut chiefly saves the time of reading that version)
         int                                                        lvl_        = 0;       // the journal's level; 0 the archive's own (arclvl)
         int                                                        blk_        = 0;       // a new archive's block size, KiB (0 the coder's)
         int                                                        thr_        = 0;
@@ -136,6 +137,9 @@ public:
         bool                                                       new_        = false;   // the archive was made by this pass
         bool                                                       cmp_        = false;   // compacted after
         double                                                     sec_        = 0;
+        // 1.2.1
+        QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said
+        bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
     };
 
     // ---- One pass ----

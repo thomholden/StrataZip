@@ -2,7 +2,8 @@
 
 The [README](../README.md) describes each feature on its own. This guide shows how the
 features fit together on real jobs. Every command and every line of output below was copied
-from a run of StrataZip 1.2.0 on Linux. The files are small samples made for the guide: a
+from a run of StrataZip 1.2.0 on Linux (the line saying `-c` signed the backup is 1.2.1's,
+which signs what `-c` writes). The files are small samples made for the guide: a
 day of readings from a made-up weather station, a month of made-up application logs, and
 StrataZip's own source code and documents. So the sizes show how each job goes; they are
 not benchmarks. For those, see [BENCHMARKS.md](BENCHMARKS.md).
@@ -86,6 +87,7 @@ me.key (secret, locked by its password) and me.pub (to share); key id 38e90f1e4c
 $ stratazip -r 5 -c project backup.stz --sign-with me.key --sign-pwfile pw.txt
 52 files, 0 directories, 0 links, 2928277 bytes; 0 stored once for more than one path; 1 segment(s) coded, 0 copied from the base, 0 file(s) not read again; 0 left out (not files, directories or links)
       LZMA-class    1 block(s):      2928277 ->       627077 bytes (21.4%)
+backup.stz: signed by key 38e90f1e4c244416
 ```
 
 The next night, one file has changed, one is new and one is gone. `--sync` adds just that, as
@@ -103,7 +105,7 @@ signature at 679671 (to commit #1): good, of everything
 signed through commit #1, the last: everything is covered
 ```
 
-The 50 files that had not changed were not even read again. Anyone with `me.pub` can check
+The 50 files whose size and modification time had not changed were not read again. Anyone with `me.pub` can check
 the signature; it is Ed25519 and ML-DSA-65 together, so it stays sound if either one falls.
 
 Every commit stays readable until you compact the archive. Here is the file deleted last
@@ -346,10 +348,10 @@ bad sector from lost files into a repair.
 
 ## Every option
 
-This is `stratazip --help` from 1.2.0, in full.
+This is `stratazip --help` from 1.2.1, in full.
 
 ```
-StrataZip 1.2.0: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
+StrataZip 1.2.1: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
 usage: stratazip [-l 1-10] [-e] [-F] [-b KiB] [-j threads] [-r percent] [-q] <mode>
   -c, --compress    <in> <out>   "-" for stdin or stdout; <in> may be a directory
       --from        <arc>        with a directory: the archive it replaces, for speed
@@ -530,5 +532,6 @@ exit status:
   --two-way sync that kept a conflict; 2 not done (an error or a refusal; the archive unchanged);
   3 done, but the archive needs --repair: its journal is damaged (the commits after the damage
   are out of reach, and what was read is the tree before it), or a commit, the properties or a
-  record header was read from its copy
+  record header was read from its copy; 4 done, but not whole: something was left out and named
+  on stderr (a name that is not UTF-8, a folder it cannot open, a lock not opened)
 ```

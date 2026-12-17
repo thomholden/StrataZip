@@ -165,6 +165,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <unistd.h>
 #include <signal.h>
 #include <pwd.h>
@@ -5647,12 +5648,63 @@ scnout(const QByteArray& rel) {
     return false;
 }
 
-// The tree under root, sorted by path, with where each member is read from.
+// 1.2.1: what a walk could not keep, one line each (the name escaped), for the caller that asks
+// (direnc, dirsel): set while scan runs, on its thread. Unset, such entries are passed over as before.
+thread_local QStringList* scnlft = nullptr;
+
+// The tree under root, sorted by path, with where each member is read from. Walked by the names'
+// bytes (opendir, readdir), so what cannot be kept is seen and said: a name that is not UTF-8 (the
+// paths pass through QString, which would not name the file again), a folder it cannot open for a
+// reason other than its being gone (refused, or past the system's path limit), an entry it cannot
+// look at. Each is left out, named into scnlft, and counted there; links are not followed.
 QString
 scan(const QString& root, std::vector<mbr>& m, std::vector<QString>& src, int& skp) {
     struct ent { mbr x; QString abs; };
     std::vector<ent> v;
     const QString ab = QFileInfo(root).absoluteFilePath();
+#ifdef Q_OS_UNIX
+    const QByteArray rb = QFile::encodeName(ab);
+    auto lft = [&](const QByteArray& rel, const QString& why) { if (scnlft) scnlft->append(why + ": " + stratazip::Archiver::escnam(rel)); };
+    std::vector<QByteArray> dirs{QByteArray()};
+    while (!dirs.empty()) {
+        const QByteArray d = dirs.back();
+        dirs.pop_back();
+        DIR* dp = ::opendir((d.isEmpty() ? rb : rb + "/" + d).constData());
+        if (!dp) {
+            const int en = errno;
+            if (d.isEmpty()) return "cannot read " + ab;
+            if (en != ENOENT && en != ENOTDIR) lft(d + "/", QString("a folder it cannot open (%1), its contents not archived").arg(QString::fromLocal8Bit(::strerror(en))));
+            continue;
+        }
+        while (struct dirent* de = ::readdir(dp)) {
+            const QByteArray nm(de->d_name);
+            if (nm == "." || nm == "..") continue;
+            const QByteArray rel = d.isEmpty() ? nm : d + "/" + nm;
+            if (scnexc && scnout(rel)) continue;              // --exclude first: what is excluded is not said
+            if (QFile::encodeName(QFile::decodeName(nm)) != nm) {   // the name does not survive QString: left out, and said
+                struct stat ls;
+                const bool isd = ::lstat((rb + "/" + rel).constData(), &ls) == 0 && S_ISDIR(ls.st_mode);
+                lft(rel + (isd ? "/" : ""), isd ? QStringLiteral("a name that is not UTF-8 (a folder: none of it archived)") : QStringLiteral("a name that is not UTF-8"));
+                continue;
+            }
+            const QString abs = QFile::decodeName(rb + "/" + rel);
+            ent e;
+            if (!stt(abs, e.x)) {
+                const int en = errno;
+                if (en == ENOENT) continue;                   // gone meanwhile
+                if (en == ENAMETOOLONG || en == EACCES || en == EPERM || en == ELOOP) { lft(rel, QString("an entry it cannot look at (%1)").arg(QString::fromLocal8Bit(::strerror(en)))); continue; }
+                return "cannot read " + abs;
+            }
+            if (e.x.knd_ == 0xFF) { ++skp; continue; }
+            e.x.pth_ = rel;
+            if (e.x.pth_.size() > 65535 || e.x.lnk_.size() > 65535 || !pthsaf(e.x.pth_)) return "a path too long or strange to keep: " + abs;
+            if (e.x.knd_ == stratazip::Archiver::mdir) dirs.push_back(rel);
+            e.abs = e.x.spc_ ? QStringLiteral("/dev/null") : abs;   // a special file is never opened
+            v.push_back(std::move(e));
+        }
+        ::closedir(dp);
+    }
+#else
     const QDir rd(ab);
     QDirIterator it(ab, QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
     while (it.hasNext()) {
@@ -5666,6 +5718,7 @@ scan(const QString& root, std::vector<mbr>& m, std::vector<QString>& src, int& s
         e.abs = e.x.spc_ ? QStringLiteral("/dev/null") : abs;   // a special file is never opened
         v.push_back(std::move(e));
     }
+#endif
     std::sort(v.begin(), v.end(), [](const ent& a, const ent& b) { return a.x.pth_ < b.x.pth_; });
     for (ent& e : v) { m.push_back(std::move(e.x)); src.push_back(std::move(e.abs)); }
     return {};
@@ -10499,6 +10552,37 @@ stratazip::Archiver::arcinfo(
     return res;
 }
 
+QString
+stratazip::Archiver::escnam(
+     const QByteArray&                                          p
+) {
+    QString o;
+    const auto* b = reinterpret_cast<const quint8*>(p.constData());
+    const qsizetype n = p.size();
+    auto hex = [&](quint8 c) { o += QString::asprintf("\\x%02x", c); };
+    for (qsizetype i = 0; i < n;) {
+        const quint8 c = b[i];
+        if (c == '\\') { o += QStringLiteral("\\\\"); ++i; continue; }
+        if (c == '\n') { o += QStringLiteral("\\n"); ++i; continue; }
+        if (c == '\r') { o += QStringLiteral("\\r"); ++i; continue; }
+        if (c == '\t') { o += QStringLiteral("\\t"); ++i; continue; }
+        if (c < 0x20 || c == 0x7F) { hex(c); ++i; continue; }
+        if (c < 0x80) { o += QChar(c); ++i; continue; }
+        // one UTF-8 sequence, checked whole: its length, its continuation bytes, no overlong
+        // form, no surrogate, nothing past U+10FFFF
+        int k = c >= 0xF0 && c <= 0xF4 ? 4 : c >= 0xE0 ? (c <= 0xEF ? 3 : 0) : c >= 0xC2 ? 2 : 0;
+        quint32 u = k == 2 ? c & 0x1F : k == 3 ? c & 0x0F : c & 0x07;
+        bool ok = k > 0 && i + k <= n;
+        for (int j = 1; ok && j < k; ++j) { ok = (b[i + j] & 0xC0) == 0x80; u = (u << 6) | (b[i + j] & 0x3F); }
+        if (ok) ok = !(k == 3 && (u < 0x800 || (u >= 0xD800 && u <= 0xDFFF))) && !(k == 4 && (u < 0x10000 || u > 0x10FFFF));
+        if (ok && (u == 0x85 || (u >= 0x80 && u < 0xA0) || u == 0x2028 || u == 0x2029)) { hex(c); ++i; continue; }   // C1 controls and line separators: escaped as their bytes
+        if (!ok) { hex(c); ++i; continue; }
+        o += QString::fromUtf8(p.constData() + i, k);
+        i += k;
+    }
+    return o;
+}
+
 int
 stratazip::Archiver::arckind(
      QIODevice&                                                 in
@@ -10685,8 +10769,10 @@ stratazip::Archiver::direnc(
     std::vector<mbr>     m;
     std::vector<QString> src;
     scnexc = &exc_;                                       // --exclude
+    scnlft = &d.lft_;                                     // 1.2.1: what it cannot keep, named
     QString e = scan(root, m, src, d.skp_);
     scnexc = nullptr;
+    scnlft = nullptr;
     if (!e.isEmpty()) { res.msg_ = e; return res; }
     if (shf_) {                                           // one shard's members, and the folders above them
         std::set<QByteArray> kd;
@@ -14504,7 +14590,9 @@ stratazip::Archiver::dirsel(
     // The tree, hashed, as direnc reads it.
     std::vector<mbr> m;
     std::vector<QString> src;
+    scnlft = &d.lft_;                                     // 1.2.1: what it cannot keep, named
     QString e = scan(root, m, src, d.skp_);
+    scnlft = nullptr;
     if (!e.isEmpty()) { res.msg_ = e; return res; }
     QThreadPool pol;
     pol.setMaxThreadCount(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()));
@@ -15019,12 +15107,18 @@ stratazip::Archiver::atcut(
         if (!ok || !ok2 || fr < 0) { why = "--at @<seconds since the epoch>: not a number: " + a; return -1; }
         t = sec * 1000000000 + fr;
     } else {
-        QDateTime d = QDateTime::fromString(a, Qt::ISODateWithMs);
-        if (!d.isValid()) d = QDateTime::fromString(a, "yyyy-MM-dd HH:mm:ss");
-        if (!d.isValid()) d = QDateTime::fromString(a, "yyyy-MM-dd HH:mm");
-        if (!d.isValid()) { const QDate dd = QDate::fromString(a, Qt::ISODate); if (dd.isValid()) d = dd.endOfDay(); }
-        if (!d.isValid()) { why = "--at takes a commit's number, now, a time (2026-11-18T23:15, local unless it says Z or +hh:mm; a date alone is its end) or @<seconds since the epoch>: " + a; return -1; }
-        t = d.toMSecsSinceEpoch() * 1000000;
+        // 1.2.1: a date alone first. Qt's ISO reading takes 2026-12-12 as that day's midnight, so
+        // tried first it made "a date alone is its end" the day's start: the date's end is the last
+        // nanosecond before the next day begins, local time.
+        const QDate dd = a.size() == 10 ? QDate::fromString(a, Qt::ISODate) : QDate();
+        if (dd.isValid()) t = dd.addDays(1).startOfDay().toMSecsSinceEpoch() * 1000000 - 1;
+        else {
+            QDateTime d = QDateTime::fromString(a, Qt::ISODateWithMs);
+            if (!d.isValid()) d = QDateTime::fromString(a, "yyyy-MM-dd HH:mm:ss");
+            if (!d.isValid()) d = QDateTime::fromString(a, "yyyy-MM-dd HH:mm");
+            if (!d.isValid()) { why = "--at takes a commit's number, now, a time (2026-11-18T23:15, local unless it says Z or +hh:mm; a date alone is its end) or @<seconds since the epoch>: " + a; return -1; }
+            t = d.toMSecsSinceEpoch() * 1000000;
+        }
     }
     // time rule 2: the journal read as a prefix, the commits before the first one dated
     // later than t. With rule 1 every commit is dated after the one before, and the prefix is the last at

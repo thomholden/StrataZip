@@ -27,6 +27,7 @@
 // Run alone by --test-p20 [n] [census step], and by -t. Signed.
 
 #include "testswitch.h"
+#include "platform.h"
 #include "stratazip.h"
 #include "golden.h"
 #include "cm10.h"
@@ -270,7 +271,8 @@ history(const chkf& chk, const QString& t, int ncm) {
         if (tried) chk(good == tried, QString("--mount --at: %1 of %2 mounts at a commit read every file the copy after it holds, byte for byte").arg(good).arg(tried));
         else chk(true, "--mount --at: skipped (FUSE does not mount here)");
         const out rw = run({"--mount", "--rw", a, mp, "--at", "1"});
-        chk(rw.rc == 2 && rw.e.contains("read-only"), "--mount --at with --rw: refused (the past is read-only)");
+        if (stratazip::plt::hasdrv()) chk(rw.rc == 2 && rw.e.contains("read-only"), "--mount --at with --rw: refused (the past is read-only)");
+        else chk(rw.rc == 2 && rw.e.contains("Linux"), "--mount here: refused, saying the drive is Linux's alone for now");
     }
 
     // Folders out: --get <folder>, -d with paths, at a moment too.

@@ -15,8 +15,10 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
-#include <sys/random.h>
 #include <sys/types.h>
+#include <sys/random.h>                        // getrandom (Linux), getentropy (a Mac: after sys/types.h)
+#include <unistd.h>
+#include <algorithm>
 
 namespace stratazip {
 namespace crydsa {
@@ -39,11 +41,19 @@ wip(void* p, size_t len) {
 
 bool
 rnd(u8* out, size_t len) {
+#if defined(__APPLE__)
+    while (len) {                                       // a Mac: getentropy, at most 256 bytes a call
+        const size_t n = std::min<size_t>(len, 256);
+        if (getentropy(out, n) != 0) return false;
+        out += n; len -= n;
+    }
+#else
     while (len) {
         const ssize_t r = getrandom(out, len, 0);
         if (r < 0) { if (errno == EINTR) continue; return false; }
         out += r; len -= size_t(r);
     }
+#endif
     return true;
 }
 

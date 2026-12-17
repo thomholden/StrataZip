@@ -131,6 +131,8 @@ usage: stratazip [\-l 1\-10] [\-e] [\-F] [\-b KiB] [\-j threads] [\-r percent] [
       \-\-watch <dir> <arc>        \-\-sync on every change, at most every \-\-commit\-interval s
                                  (default 30); \-\-compact\-every 7d; \-\-two\-way; \-\-unit: a
                                  systemd user unit for it
+                                 \-\-poll (and always on macOS): a pass every interval, for a
+                                 network or FUSE mount whose changes the kernel misses
       \-\-merge <a> <b>            b's changes since their common commit fused into a
       \-\-serve <arc>              the far side of a remote sync (stdin and stdout)
       \-\-compact \-\-replica\-age <days>   a folder not synced for that long is forgotten (180)
@@ -161,7 +163,12 @@ options:
                                  smallest file at a practical pace
   \-e, \-\-extreme                  level 10: every resource for the last bits; tables sized to
                                  the free memory (at most 75% of it); decoding needs the same
-                                 memory per thread, and fewer threads if memory is short
+                                 memory per thread, and fewer threads if memory is short;
+                                 a reader refuses only when the machine's whole memory is
+                                 too small, and says so when what is free now is short
+      \-\-memory N                 the memory budget, for making and reading alike (MiB, or
+                                 with K, M, G or T: \-\-memory=12G); otherwise what the
+                                 system says is available
   \-F, \-\-compress\-all             code everything, even data as dense as noise
       \-\-same\-owner               with \-d: owners (by name, else number) and hard links given
                                  back, as root always

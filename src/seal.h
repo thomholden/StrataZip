@@ -334,6 +334,17 @@ bool                                                sgrver(const sgr& s, const Q
 // ---- The self-test: every primitive against its standard's published answers (the cryptography library's
 // vectors and RFC 8439's ChaCha20 and the XChaCha draft's HChaCha20), the key set, then the
 // records: round trips and every refusal. One line each.
+// M1a-2 (22.128, the tenth pass, item 2): the seal's known answers, one per primitive (BLAKE2b,
+// XChaCha20-Poly1305, Argon2id, SHA-256, SHA-512, SHA-3, X25519, Ed25519, ML-KEM-768, ML-DSA-65),
+// each against its standard's published answer (the self-test's vectors). Milliseconds. Empty when
+// every one gives its answer on this machine, else the first primitive that did not, by name.
+QString                                             kat();
+// kat(), run once in a process, before the first key is made or the first byte sealed: its answer,
+// kept. kysgen, secfil, krcmak and selput refuse when it is not empty, as the command line does
+// first (exit 2, the primitive named).
+QString                                             katonce();
+// The refusal's words for a primitive that gave a wrong answer.
+QString                                             katmsg(const QString& prm);
 bool                                                slftst(QStringList& log);
 // ML-DSA-65 against NIST's ACVP vectors (the cryptography library's, carried
 // in), the key set's ML-DSA-65 half and hcy4pub keys, signature records with both signatures and

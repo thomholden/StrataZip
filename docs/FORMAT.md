@@ -291,7 +291,7 @@ than the highest it has reached in the archive: in the writer table, in the base
 journal.
 
 **The writer table.** A writer is 16 bytes of id (StrataZip takes them from SHA-256 over
-`stratazip writer`, the machine's id and the user's name) and a label (the host's name). One new to
+`stratazip writer`, the machine's id, defined under the sync's members below, and the user's name) and a label (the host's name). One new to
 the archive **arrives** as a cell of its first commit (feature 4), with the next free index (1 up). A
 compaction consolidates the arrivals into the room **`.stz-wtr/`** of the new base's own attic
 segment: a member `.stz-wtr/<index>` per writer (decimal), mode 0600, holding its id (16 bytes), the
@@ -661,9 +661,12 @@ checkpoint) is a cell, never a room.
 
 A folder synced two ways is a **replica**, named by 16 bytes: the first 16 bytes of the SHA-256
 of `stratazip replica` and a zero byte, the archive's id (properties tag 2), then either
-`name:` and the name the user chose, or the machine's id (`/etc/machine-id`), a zero byte and
-the folder's canonical path. Nothing is written in the folder itself. Its members, all files of
-mode 0600:
+`name:` and the name the user chose, or the machine's id, a zero byte and the folder's canonical
+path. **The machine's id** is its text, as the system keeps it: on Linux `/etc/machine-id` (else
+`/var/lib/dbus/machine-id`); on macOS the platform UUID, upper case with hyphens, as
+`gethostuuid` gives it and `ioreg` shows it (`IOPlatformUUID`); where there is none, the host's
+name. A folder that moves between machines is another replica unless `--replica` names it.
+Nothing is written in the folder itself. Its members, all files of mode 0600:
 
 | Name | Where | What |
 |---|---|---|

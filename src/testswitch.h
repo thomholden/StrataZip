@@ -36,6 +36,7 @@ namespace stratazip::tst {
 inline std::map<QByteArray, QByteArray>& ovr() { static std::map<QByteArray, QByteArray> m; return m; }
 inline QMutex& mtx() { static QMutex m; return m; }
 inline void put(const char* n, const QByteArray& v) { QMutexLocker l(&mtx()); ovr()[QByteArray(n)] = v; }
+inline void del(const char* n) { QMutexLocker l(&mtx()); ovr().erase(QByteArray(n)); }   // M1a-2: a variant put for one check, taken back
 inline bool has(const char* n, QByteArray* v) {
     QMutexLocker l(&mtx());
     const auto i = ovr().find(QByteArray(n));

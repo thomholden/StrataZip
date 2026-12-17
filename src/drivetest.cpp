@@ -38,7 +38,10 @@
 #include <fcntl.h>
 #include <functional>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
+#if defined(__linux__)
+#include <sys/sysmacros.h>                       // makedev (a Mac has it in sys/types.h)
+#endif
+#include <sys/types.h>
 #include <unistd.h>
 
 namespace d2 {

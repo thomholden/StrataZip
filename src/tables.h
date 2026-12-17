@@ -66,6 +66,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -75,6 +76,10 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <locale.h>
+#if defined(__APPLE__)
+#include <xlocale.h>                              // strtod_l, newlocale
+#endif
 
 namespace stratazip {
 namespace tbl11 {
@@ -110,6 +115,56 @@ struct tabs {
     }
 };
 inline const tabs& tb() { static const tabs t; return t; }
+
+// M1a: a whole cell read as a double, exactly as std::from_chars (general format) reads it when the
+// cell is all of it and the value finite: true and x, or false. Apple's libc++ has no from_chars for
+// double (the call lands on a deleted overload), so there the grammar is checked here and the value
+// read by strtod_l in the C locale, which rounds correctly on both systems; where from_chars exists
+// it is used, and lab/dbl.cpp proves the two give the same answer, string for string. The grammar:
+// an optional '-', digits with at most one '.', at least one digit, then an optional exponent ('e'
+// or 'E', an optional sign, digits). No '+', no space, no hexadecimal; infinity and NaN are not
+// finite. A value that underflows to zero from a digit that is not 0 is out of range, as is one
+// that overflows; a subnormal is read.
+inline bool rddblc(const char* p, size_t n, double& x) {
+    size_t i = 0;
+    if (i < n && p[i] == '-') ++i;
+    size_t nd = 0; bool nz = false, pt = false;
+    for (; i < n; ++i) {
+        const char c = p[i];
+        if (c >= '0' && c <= '9') { ++nd; if (c != '0') nz = true; }
+        else if (c == '.' && !pt) pt = true;
+        else break;
+    }
+    if (!nd) return false;
+    if (i < n) {
+        if (p[i] != 'e' && p[i] != 'E') return false;
+        size_t j = i + 1;
+        if (j < n && (p[j] == '+' || p[j] == '-')) ++j;
+        const size_t d0 = j;
+        while (j < n && p[j] >= '0' && p[j] <= '9') ++j;
+        if (j == d0 || j != n) return false;
+    }
+    static const locale_t cl = newlocale(LC_ALL_MASK, "C", locale_t(0));
+    char sb[128];
+    std::string lb;
+    const char* z = sb;
+    if (n < sizeof sb) { std::memcpy(sb, p, n); sb[n] = 0; } else { lb.assign(p, n); z = lb.c_str(); }
+    char* e = nullptr;
+    const double v = strtod_l(z, &e, cl);
+    if (e != z + n || !std::isfinite(v) || (v == 0 && nz)) return false;
+    x = v;
+    return true;
+}
+inline bool rddbl(const char* p, size_t n, double& x) {
+#if defined(_LIBCPP_VERSION)
+    return rddblc(p, n, x);
+#else
+    double v; const auto r = std::from_chars(p, p + n, v);
+    if (r.ec != std::errc() || r.ptr != p + n || !std::isfinite(v)) return false;
+    x = v;
+    return true;
+#endif
+}
 inline int squash(int x) { x = std::max(-tabs::XR, std::min(tabs::XR, x)); return tb().sq[tabs::XR + x]; }
 inline int stretch(int p16) { return tb().st[p16 >> 4]; }
 
@@ -293,8 +348,8 @@ inline bool cellk(const spec& s, const char* p, size_t n, i64& k, std::string& t
         if (K / s.mul > (u64(1) << 61)) return false;
         k = neg ? -i64(K / s.mul) : i64(K / s.mul);
     } else {
-        double x; auto r = std::from_chars(p, p + n, x);
-        if (r.ec != std::errc() || r.ptr != p + n || !std::isfinite(x)) return false;
+        double x;
+        if (!rddbl(p, n, x)) return false;
         const double kk = std::nearbyint(x / s.q);
         if (std::fabs(kk) > 1.6e7 && s.rule == 1) return false;
         if (std::fabs(kk) > 4e15) return false;
@@ -449,7 +504,7 @@ inline spec colspec(const std::vector<cellv>& cells, int force) {
     {
         std::vector<double> vals; vals.reserve(N);
         double mx = 0;
-        for (const cellv& c : cells) { double x; auto r = std::from_chars(c.p, c.p + c.n, x); if (r.ec == std::errc() && r.ptr == c.p + c.n && std::isfinite(x)) { vals.push_back(x); mx = std::max(mx, std::fabs(x)); } }
+        for (const cellv& c : cells) { double x; if (rddbl(c.p, c.n, x)) { vals.push_back(x); mx = std::max(mx, std::fabs(x)); } }
         if (vals.size() * 10 >= N * 9 && force != 3) {
             const double q = findq(vals, mx * std::ldexp(1.0, -23) + 1e-6);
             if (q > 0) {

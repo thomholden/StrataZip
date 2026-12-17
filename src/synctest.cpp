@@ -12,6 +12,7 @@
 
 #include "sync.h"
 #include "testswitch.h"
+#include "platform.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -72,7 +73,7 @@ bool wrt(const QString& p, const QByteArray& d) {
 QByteArray rd(const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<none>"); }
 void bump(const QString& p, int sec) {                       // a time moved, content unchanged
     struct stat s; if (::stat(QFile::encodeName(p).constData(), &s) != 0) return;
-    struct timespec ts[2] = {s.st_atim, s.st_mtim};
+    struct timespec ts[2] = {stratazip::plt::atims(s), stratazip::plt::mtims(s)};
     ts[1].tv_sec += sec;
     ::utimensat(AT_FDCWD, QFile::encodeName(p).constData(), ts, 0);
 }
@@ -615,7 +616,7 @@ S::slftst(
         const QString ak = t + "/k.stz";
         const QStringList ds{t + "/k0", t + "/k1", t + "/k2"};
         for (const QString& d : ds) QDir().mkpath(d);
-        int kil = 0, fin = 0, bad = 0, cut = 0;
+        int fin = 0, bad = 0, cut = 0;
         QString why;
         for (int i = 0; i < loops; ++i) {
             const QString d = ds[i % 3];
@@ -623,7 +624,7 @@ S::slftst(
             p.start(exe, {"--snc-child", d, ak, QString::number(g.generate()), QString::number(1 + g.bounded(8))});
             if (g.bounded(2)) {
                 QThread::msleep(5 + g.bounded(150));
-                if (p.state() != QProcess::NotRunning) { p.kill(); ++kil; }   // kil: tried; cut: died of it
+                if (p.state() != QProcess::NotRunning) { p.kill(); }   // cut: died of it
             }
             p.waitForFinished(120000);
             if (p.exitStatus() == QProcess::NormalExit) { ++fin; if (p.exitCode() == 2) { ++bad; why = QString::fromUtf8(p.readAllStandardError()); } }

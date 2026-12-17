@@ -233,7 +233,7 @@ run(const chkf& chk) {
     {
         bool ok = true;
         QString why;
-        int ncase = 0, nlong = 0, njoin = 0, nhard = 0;
+        int ncase = 0, njoin = 0, nhard = 0;
         for (int c = 0; c < 60 && ok; ++c) {
             QByteArray d = doc(r, v, 1 + int(r.u(30)), c % 7 == 3);
             if (c % 10 == 5) d += QByteArray("\n\n") + QByteArray("word ").repeated(650) + "end\n";      // one sentence of 651 words
@@ -262,7 +262,6 @@ run(const chkf& chk) {
             if (!ok) break;
             const QList<QByteArray> whole = d.simplified().isEmpty() ? QList<QByteArray>() : wsplit(d);
             if (all != whole) { ok = false; why = QString("the passages hold %1 words of the text's %2").arg(all.size()).arg(whole.size()); }
-            for (const auto& x : cs) if (x.wrd_ >= quint32(S::psgmax) - 5) ++nlong;
         }
         const bool emp = S::psgcut(reinterpret_cast<const quint8*>(" \n\t "), 4).empty() && S::psgcut(nullptr, 0).empty();
         ok = ok && emp && njoin > 0 && nhard >= 3;

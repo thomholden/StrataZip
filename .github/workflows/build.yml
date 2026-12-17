@@ -64,6 +64,26 @@ jobs:
             r
             r.stz
 
+  macos:
+    # macOS on Apple silicon: built with Apple's clang and libc++ and Homebrew's Qt, the quick tests
+    # (the golden archives among them), an archive made here read back. Built and tested only: no
+    # Mac package is released yet, and the release does not wait for it.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Qt 6 and CMake
+        run: brew install qtbase cmake
+      - name: Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)"
+          cmake --build build -j"$(sysctl -n hw.ncpu)"
+      - name: Self-test (the golden archives among it)
+        run: build/stratazip --test
+      - name: An archive made here, read back
+        run: |
+          head -c 3000000 /dev/urandom > r
+          build/stratazip -l 9 -c r r.stz && build/stratazip -v r.stz && build/stratazip -d r.stz r2 && cmp r r2
+
   arm64-to-x86:
     # The other way: the archive ARM64 made, read by the x86-64 build, to the same bytes.
     needs: [linux, linux-arm64]

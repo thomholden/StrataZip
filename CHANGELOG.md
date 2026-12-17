@@ -71,6 +71,32 @@ that uses a feature it does not know, and says so; one whose history is coded af
   that holds a version coded so (an entry whose files gain nothing from their earlier
   versions codes them alone and sets no bit); an archive 1.2 made stays as it was until
   `--upgrade`.
+- **macOS, from source.** StrataZip builds on a Mac with Homebrew's Qt and Apple's clang,
+  and CI builds and tests it on Apple silicon (the README's "On a Mac"). What differs there:
+  the drive is Linux's alone for now; `--watch` polls; memory is read as macOS keeps it.
+  On every system, an archive is now refused only when the machine's whole memory could
+  not hold what it needs (a note when what is free now is short), and `--memory=N` sets the
+  budget; `--poll` makes `--watch` poll on Linux too (for network and FUSE folders).
+- **Names a file system takes for one.** A Mac's disk by default, FAT, exFAT and Windows
+  shares ignore case (and a Mac's, Unicode form), so `README` and `Readme` are one name
+  there. Extracting or syncing such a pair onto one now stops before writing, naming both,
+  where the second used to replace the first without a word (and a two-way sync then
+  recorded the first as deleted). Where a tree is archived or synced, a note names such
+  pairs, and `--info` does too.
+- **Extracted files are private until whole.** Every file is written as `0600` and every
+  folder made `0700`, each given its archived mode once it is complete, so a private file
+  or folder is never readable by others on the way (it was, for the whole extraction, in a
+  folder's case).
+- **The seal checks itself before it is used.** Each primitive (ten) gives its known answer
+  once in a process, before a key is made or anything sealed or signed; one that does not
+  refuses by name.
+- **Passwords in their composed form.** A password typed in Unicode's decomposed form (as a
+  Mac's older disks keep names) opens what was sealed with it composed, and the reverse:
+  new locks and key files take the composed form, and opening tries the bytes as given,
+  then that form, so every archive sealed before opens as it did.
+- **On a Mac**, a refusal the privacy settings could have made names them as the likely
+  cause (a file locked by its flags is named as that), and what comes out of a downloaded
+  archive carries its quarantine, as with Archive Utility.
 
 ## 1.2.1 (2026-12-16)
 

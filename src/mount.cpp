@@ -11,6 +11,9 @@
 
 #include "mount.h"
 
+// M1a: Linux's FUSE protocol, built on Linux alone (the drive on a Mac is its own package).
+#if defined(__linux__)
+
 #include <linux/fuse.h>
 
 #include <algorithm>
@@ -377,3 +380,12 @@ srv(int fd, fsy& f, bool rw, const volatile std::sig_atomic_t* stp, int tck, std
 
 } // namespace mnt
 } // namespace stratazip
+
+#else
+
+// Elsewhere the drive is not built; --umount says so before it gets here (main), so this is never
+// reached, and only links.
+#include <cerrno>
+namespace stratazip { namespace mnt { int off(const std::string&) { return ENOSYS; } } }
+
+#endif

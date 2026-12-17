@@ -19,8 +19,8 @@
 // read against it line by line.
 
 #include "sealprim.h"
+#include "platform.h"                 // M1a: random bytes from the platform
 
-#include <sys/random.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -46,14 +46,7 @@ inline quint64 ror64(quint64 v, int n) { return (v >> n) | (v << (64 - n)); }
 // ------------------------------------------------------------------------------
 
 bool
-rnd(quint8* out, size_t len) {
-    while (len) {
-        const ssize_t n = getrandom(out, len, 0);
-        if (n < 0) { if (errno == EINTR) continue; return false; }
-        out += n; len -= size_t(n);
-    }
-    return true;
-}
+rnd(quint8* out, size_t len) { return stratazip::plt::rnd(out, len); }     // getrandom; a Mac's getentropy
 
 bool
 ctq(const quint8* a, const quint8* b, size_t len) {

@@ -85,7 +85,7 @@ vocab(rnd& r, int n) {
     std::vector<QByteArray> v;
     const char* syl[] = {"ka", "lo", "mi", "ne", "ru", "sta", "pre", "tor", "vel", "qui", "an", "der", "ix", "um", "zo", "phe", "gra", "nt", "ol", "be"};
     const char* oth[] = {"\xc3\xa4rger", "gro\xe1\xba\x9e", "na\xc3\xafve", "\xce\x95\xce\xbb\xce\xbb\xce\xb7\xce\xbd\xce\xb9\xce\xba\xce\xac", "\xd1\x81\xd0\xbb\xd0\xbe\xd0\xb2\xd0\xbe",
-                         "\xe6\x9d\xb1\xe4\xba\xac\xe9\x83\xbd", "Caf\xc3\xa9", "\xc3\x9c" "ber", "\xc3\x85ngstr\xc3\xb6m", "2026", "7", "x86"};
+                         "\xe6\x9d\xb1\xe4\xba\xac\xe9\x83\xbd", "Caf\xc3\xa9", "\303\234ber", "\xc3\x85ngstr\xc3\xb6m", "2026", "7", "x86"};
     for (const char* o : oth) v.push_back(o);
     for (const char* s : {"the", "and", "of", "to", "in", "is", "that", "with", "for", "on"}) v.push_back(s);
     std::set<QByteArray> seen(v.begin(), v.end());
@@ -468,7 +468,7 @@ S::slftst(
         arx a(z, aa);
         S::bru b;
         S::brumak(z, a.f, a.x, b);
-        int sh = 0, sk = 0;
+        int sh = 0;
         bool sok = a.err.isEmpty();
         for (const QString& q : qgen(b, r, 20)) {
             std::vector<hit> hs;
@@ -479,8 +479,7 @@ S::slftst(
                 bool in = false;
                 const QByteArray u = h.snp_.toUtf8();
                 tkns(reinterpret_cast<const quint8*>(u.constData()), size_t(u.size()), [&](const std::string& w) { in = in || std::binary_search(qt.begin(), qt.end(), w); });
-                if (in && h.lin_ > 0) ++sk;
-                else sok = false;
+                if (!(in && h.lin_ > 0)) sok = false;
             }
         }
         ck(sok && sh > 0, QString("--snippets: %1 hits of 20 queries, each with a line holding a word of its query (a long line cut around its first such word)").arg(sh));

@@ -88,6 +88,7 @@ public:
         bool                                                       cmp_        = false;   // --compact after the commit
         bool                                                       mrg_        = true;    // --no-merge: texts not merged, both kept
         bool                                                       fsy_        = false;   // --fsync each file written into the folder before its rename
+        bool                                                       pol_        = false;   // M1a: --poll, --watch by a pass every interval (a Mac always; Linux on a network or FUSE mount)
         bool                                                       pok_        = false;   // --plain-ok: sync though locks the archive has are not open
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
         QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
@@ -139,6 +140,8 @@ public:
         double                                                     sec_        = 0;
         // 1.2.1
         QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said
+        QStringList                                                fld_;                  // M1a-2: pairs of names a folding file system would take for one (a note)
+        int                                                        fln_        = 0;       //   how many in all
         bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
     };
 

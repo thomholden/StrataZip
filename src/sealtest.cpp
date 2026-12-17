@@ -19,6 +19,8 @@
 #include "sealprim.h"
 #include "mldsa_acvp.h"
 #include "mldsa.h"
+#include "sha256.h"
+#include "testswitch.h"
 
 #include <QByteArray>
 
@@ -132,6 +134,87 @@ const quint8* u8(const QByteArray& b) { return reinterpret_cast<const quint8*>(b
 QByteArray qb(const quint8* p, size_t n) { return QByteArray(reinterpret_cast<const char*>(p), qsizetype(n)); }
 
 } // namespace
+
+QString
+stratazip::sel::kat() {
+    // the self-test's switch: a primitive named, its answer taken as wrong (the refusal's path)
+    const QByteArray bad = stratazip::tst::env("STRATAZIP_KATBAD");
+    auto ok = [&](bool c, const char* n) { return c && bad != n; };
+    auto s3 = [](const QByteArray& b) { quint8 d[32]; s3256(d, u8(b), size_t(b.size())); return qb(d, 32); };
+    {
+        quint8 d[64];
+        b2bhsh(d, 64, reinterpret_cast<const quint8*>("abc"), 3);
+        if (!ok(qb(d, 64) == hx("ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923"), "BLAKE2b")) return QStringLiteral("BLAKE2b");
+    }
+    {
+        QByteArray k(32, 0), n(24, 0);
+        for (int i = 0; i < 32; ++i) k[i] = char(0x80 + i);
+        for (int i = 0; i < 24; ++i) n[i] = char(0x40 + i);
+        const QByteArray ad = hx("50515253c0c1c2c3c4c5c6c7"), m = "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        QByteArray c(m.size() + 16, 0), o(m.size(), 0);
+        aedenc(u8(k), u8(n), u8(ad), 12, u8(m), size_t(m.size()), reinterpret_cast<quint8*>(c.data()));
+        bool g = c == hx("bd6d179d3e83d43b9576579493c0e939572a1700252bfaccbed2902c21396cbb731c7f1b0b4aa6440bf3a82f4eda7e39ae64c6708c54c216cb96b72e1213b4522f8c9ba40db5d945b11b69b982c1bb9e3f3fac2bc369488f76b2383565d3fff921f9664c97637da9768812f615c68b13b52ec0875924c1c7987947deafd8780acf49")
+              && aeddec(u8(k), u8(n), u8(ad), 12, u8(c), size_t(c.size()), reinterpret_cast<quint8*>(o.data())) && o == m;
+        c[7] = char(c[7] ^ 1);
+        g = g && !aeddec(u8(k), u8(n), u8(ad), 12, u8(c), size_t(c.size()), reinterpret_cast<quint8*>(o.data()));
+        if (!ok(g, "XChaCha20-Poly1305")) return QStringLiteral("XChaCha20-Poly1305");
+    }
+    {
+        quint8 pw[32], salt[16], sec[8], ad[12], o[32];
+        std::memset(pw, 1, 32); std::memset(salt, 2, 16); std::memset(sec, 3, 8); std::memset(ad, 4, 12);
+        if (!ok(a2id(o, 32, pw, 32, salt, 16, 3, 32, 4, sec, 8, ad, 12) && qb(o, 32) == hx("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659"), "Argon2id")) return QStringLiteral("Argon2id");
+    }
+    {
+        // SHA-256 on this processor's best kernel (SHA-NI, lanes, or plain), and against the plain one
+        const auto h = stratazip::cryprm::sha256("abc", 3);
+        QByteArray m(1000, 0);
+        for (int i = 0; i < m.size(); ++i) m[i] = char(i * 7);
+        const bool g = qb(h.data(), 32) == hx("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+                    && stratazip::cryprm::sha256(m.constData(), size_t(m.size())) == stratazip::cryprm::sha256(m.constData(), size_t(m.size()), stratazip::cryprm::sha256knl::kscl);
+        if (!ok(g, "SHA-256")) return QStringLiteral("SHA-256");
+    }
+    {
+        quint8 d[64];
+        s512hsh(d, reinterpret_cast<const quint8*>("abc"), 3);
+        if (!ok(qb(d, 64) == hx("ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"), "SHA-512")) return QStringLiteral("SHA-512");
+    }
+    {
+        quint8 a[32], c[32];
+        s3256(a, reinterpret_cast<const quint8*>("abc"), 3);
+        shk256(c, 32, nullptr, 0);
+        if (!ok(qb(a, 32) == hx("3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532") && qb(c, 32) == hx("46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f"), "SHA-3")) return QStringLiteral("SHA-3");
+    }
+    {
+        const QByteArray ask = hx("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"), bsk = hx("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb");
+        quint8 bp[32], s1[32];
+        x255b(bp, u8(bsk));
+        if (!ok(x255(s1, u8(ask), bp) && qb(s1, 32) == hx("4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"), "X25519")) return QStringLiteral("X25519");
+    }
+    {
+        const QByteArray seed = hx("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+        quint8 pk[32], sg[64];
+        e255pub(pk, u8(seed));
+        e255sig(sg, nullptr, 0, u8(seed), false);
+        const bool g = qb(pk, 32) == hx("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+                    && qb(sg, 64) == hx("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+                    && e255ver(sg, nullptr, 0, pk, false);
+        if (!ok(g, "Ed25519")) return QStringLiteral("Ed25519");
+    }
+    {
+        quint8 ek[1184], dk[2400];
+        mlkkey(ek, dk, u8(hx(kgd)), u8(hx(kgz)));
+        if (!ok(s3(qb(ek, 1184)) == hx(kgek3) && s3(qb(dk, 2400)) == hx(kgdk3), "ML-KEM-768")) return QStringLiteral("ML-KEM-768");
+    }
+    {
+        // the key set of the master seed 20 21 .. 3f: its ML-DSA-65 public key (the cryptography library's golden)
+        quint8 msd[32];
+        for (int i = 0; i < 32; ++i) msd[i] = quint8(32 + i);
+        kys ks;
+        const bool g = kysfrm(msd, ks).isEmpty() && size_t(ks.dpk_.size()) == dpklen && s3(ks.dpk_).toHex() == "6068587049d94e1e08ef6d4498b69fda98cebe9f795330b42c6cad555539e0f3";
+        if (!ok(g, "ML-DSA-65")) return QStringLiteral("ML-DSA-65");
+    }
+    return {};
+}
 
 bool
 stratazip::sel::slftst(QStringList& log) {

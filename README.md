@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-8A9199"></a>
   <a href="COMMERCIAL.md"><img alt="Commercial licence available" src="https://img.shields.io/badge/commercial-licence%20available-D1AA55"></a>
-  <img alt="Platform: Linux x86-64; 64-bit ARM from source" src="https://img.shields.io/badge/platform-Linux%20x86--64%20%C2%B7%20ARM64%20from%20source-30A46C">
+  <img alt="Platform: Linux x86-64; 64-bit ARM and macOS from source" src="https://img.shields.io/badge/platform-Linux%20x86--64%20%C2%B7%20ARM64%20and%20macOS%20from%20source-30A46C">
 </p>
 
 **StrataZip.** Measured compression. Living archives. Traceable data.
@@ -341,7 +341,42 @@ sudo cmake --install build
 Releases are built for 64-bit x86 processors (anything from about 2009 on). StrataZip also
 builds from source on 64-bit ARM, where every change is checked by CI: it passes the quick
 tests there, and an archive made on ARM reads on x86 to the same bytes. It is developed and
-tested on Linux. Windows and macOS builds, and a desktop app, are planned.
+tested on Linux. It builds on macOS too (below). Windows builds and a desktop app are planned.
+
+### On a Mac
+
+There is no Mac package yet: StrataZip builds from source with Homebrew's Qt and Apple's
+own compiler, and every change is built and checked by CI on Apple silicon (the quick tests,
+the golden archives among them). It has been run on macOS 15 so far; an Intel Mac should
+build the same way, but has not been tried, and a Mac in everyday hands is next.
+
+```
+xcode-select --install                    # Apple's compiler, if it is not there yet
+brew install qtbase cmake
+cmake -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qtbase)" && cmake --build build -j
+build/stratazip --test
+```
+
+What is different on a Mac:
+
+- **The drive (`--mount`) is Linux's alone for now**: it speaks Linux's FUSE. Every other
+  command works, and the drive is planned.
+- **`--watch` polls**, a pass every `--commit-interval` seconds (default 30), where Linux is
+  told of each change.
+- **A Mac's disk ignores case and Unicode form by default**, so `README` and `Readme`, or a
+  name typed in its two Unicode forms, are one name there. An archive made on Linux can hold
+  both; extracting or syncing it onto such a disk stops before writing, naming the pair,
+  rather than let one replace the other. Where an archive or a sync is made, StrataZip says
+  so first (a note, and in `--info`), so the pair can be renamed while that is easy. The same
+  holds for FAT and exFAT drives and Windows shares on any system.
+- **Privacy settings** guard Desktop, Documents, Downloads, iCloud Drive and removable
+  drives. When access there is refused, StrataZip's message names them as the likely
+  cause: allow your terminal in System Settings, Privacy & Security.
+- **What you download stays checked by Gatekeeper**: whatever comes out of a downloaded
+  archive carries the archive's quarantine, as with the Mac's own Archive Utility.
+- **Memory** is read as macOS keeps it (little is ever free, by design): an archive is
+  refused only when the whole machine could not hold what it needs, and level 10 takes
+  smaller tables when the system says memory is tight. `--memory=8G` sets the budget by hand.
 
 ## Usage
 

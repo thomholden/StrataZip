@@ -222,6 +222,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -500,11 +501,42 @@ public:
         QString                                                    rfw_;                  //   the first of them, and the cell
         QStringList                                                phn_;                  // the replay's tombstones for a path not in the tree, taken as nothing (-v names them)
         QStringList                                                lft_;                  // 1.2.1: what a walk could not keep (a name not UTF-8, a folder it cannot open), one line each, named
+        QStringList                                                fld_;                  // M1a-2: pairs of names a folding file system would take for one (fldprs), the walk's; a note
+        int                                                        fln_        = 0;       //   how many such pairs in all
+        bool                                                       flr_        = false;   // M1a-2: extraction refused before writing anything: names the target folder would fold together
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
         quint64                                                    hsh_        = 0;       // bytes read to hash
     };
+
+    // M1a-2 (22.127, settled: the names): what one run writes into a folder, so that a
+    // name the folder's file system folds onto another written (or, for the sync, known) this run is
+    // found before anything is written over it: by device and inode first; where a file system's
+    // inode numbers are not the file's own (FUSE gives one per name looked up: exfat-fuse), by
+    // spelling: the name resolves, its folder lists no entry spelled so, and one that folds to it
+    // was written. And the folders an extraction made, 0700 until each is given its mode.
+    struct                                          xout {
+        QByteArray                                                 odr;                   // the folder written into
+        int                                                        fld         = 0;       // what it folds (plt::fldprb's bits; probe())
+        QByteArray                                                 qrn;                   // a Mac: the archive's quarantine, given to everything made
+        std::map<std::pair<quint64, quint64>, QByteArray>          ids;                   // (device, inode) of each path written or entered -> its path
+        std::set<QByteArray>                                       wrote;                 // the paths written or entered (the sync: and those its scan found)
+        mutable std::map<QByteArray, std::set<QByteArray>>         dls;                   // a folder's names, read when first needed, with what was added since
+        std::set<QByteArray>                                       made, moded;           // folders made; those then given an archived mode
+        std::map<QByteArray, quint32>                              dmd;                   // the archive's mode of each folder made (given by finish if the run ends early)
+        std::vector<QByteArray>                                    top;                   // the folders above, made for the target folder itself (absolute)
+        bool                                                       mktop(const QString& dir);          // the target folder and those above it made, 0700
+        QByteArray                                                 abs(const QByteArray& rel) const;
+        QString                                                    why(const QByteArray& a, const QByteArray& b) const;
+        QString                                                    clash(const QByteArray& rel) const;   // empty, or why rel is not to be written
+        void                                                       note(const QByteArray& rel);          // rel written (or entered)
+        QString                                                    pre(const std::vector<QByteArray>& ps) const;   // the clashes among ps, before writing
+        void                                                       finish();              // folders made and given no mode: as mkdir makes them
+        static int                                                 probe(const QByteArray& dir);         // plt::fldprb, 0 when it cannot ask
+    };
+    // M1a-2: a Mac's quarantine of the archive being read (in, or the file a lim reads), else empty.
+    static QByteArray                               arcqrn(const QIODevice& in);
 
     // Archive the tree at root. base: an earlier archive of it ("" for none), whose
     // unchanged segments are copied rather than coded again.
@@ -1212,6 +1244,27 @@ public:
     static
     QString                                         escnam(
          const QByteArray&                                          p
+    );
+
+    // M1a-2 (22.127, the names): a path as a file system that folds names would hold
+    // it, by the bits of plt::fldprb (case, Unicode form, trailing dots), each part of the path
+    // folded: Unicode's simple case folding, then the decomposed form (as APFS compares), a
+    // trailing dot dropped. A path that is not UTF-8 folds only its ASCII letters' case.
+    static
+    QByteArray                                      fldkey(
+         const QByteArray&                                          p
+        ,int                                                        bits
+    );
+    // The pairs of paths among ps that such a file system would take for one, each as
+    // "\"a\" and \"b\"" (escnam's text); a pair is named once, at the highest folder where the two
+    // part (Docs/ and docs/ are one pair, not one for every file under them). At most max pairs;
+    // *all, if given, the whole count.
+    static
+    QStringList                                     fldprs(
+         const std::vector<QByteArray>&                             ps
+        ,int                                                        bits
+        ,int                                                        max         = 20
+        ,int*                                                       all         = nullptr
     );
 
     // ==== v11, stage 5: M3 to M5 ====

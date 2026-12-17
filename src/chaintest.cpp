@@ -288,7 +288,7 @@ run(const chkf& chk) {
         put(src + "/doc.txt", d); put(src + "/log.txt", lg); put(src + "/tmp.txt", tp);
         for (const QString& a : {arc, aa, av}) run({"-q", "-l", "4", "-c", src, a});
         std::vector<std::map<QByteArray, QByteArray>> sum{{{"doc.txt", sha(d)}, {"log.txt", sha(lg)}, {"tmp.txt", sha(tp)}}};
-        int whc = 0, wha = 0, nsy = 0;
+        int whc = 0, wha = 0;
         for (int i = 1; i <= 20; ++i) {
             d = edit(d, 900 + i); put(src + "/doc.txt", d);
             lg += "entry " + QByteArray::number(i) + " " + doc(200 + i, 2); put(src + "/log.txt", lg);
@@ -296,7 +296,7 @@ run(const chkf& chk) {
             if (i >= 9) { tp = edit(tp, 950 + i); put(src + "/tmp.txt", tp); }
             if (i == 7 || i == 13) put(src + "/copy.txt", d);
             const out o = run({"-q", "-l", "4", "--sync", src, arc, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_HSTWHL=1"});
-            whc += int(o.e.count("whole replay, for a commit")); ++nsy;
+            whc += int(o.e.count("whole replay, for a commit"));
             wha += int(run({"-q", "-l", "4", "--sync", src, aa, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_HSTA=1", "STRATAZIP_HSTWHL=1"}).e.count("whole replay, for a commit"));
             run({"-q", "-l", "4", "--sync", src, av, "--confirm-deletions"}, {"STRATAZIP_CKP=4", "STRATAZIP_CKPV1=1"});
             std::map<QByteArray, QByteArray> m{{"doc.txt", sha(d)}, {"log.txt", sha(lg)}};

@@ -42,6 +42,7 @@ add_executable(stratazip
     src/mldsa.cpp
     src/mount.cpp
     src/namestest.cpp
+    src/platform.cpp
     src/recompress.cpp
     src/seal.cpp
     src/sealcurve.cpp
@@ -70,6 +71,7 @@ add_executable(stratazip
     src/mldsa_acvp.h
     src/mount.h
     src/picture.h
+    src/platform.h
     src/recompress.h
     src/seal.h
     src/sealprim.h

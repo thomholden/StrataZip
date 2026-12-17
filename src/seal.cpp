@@ -21,6 +21,7 @@
 #include <QFile>
 
 #include <algorithm>
+#include <mutex>
 #include <cstdio>
 #include <cstring>
 
@@ -99,6 +100,34 @@ kdfrun(const stratazip::sel::sbf& pwd, const quint8* salt, quint32 t, quint32 m,
     key = stratazip::sel::sbf(32);
     if (!key.dat() || !a2id(key.dat(), 32, pwd.dat(), pwd.len(), salt, 16, t, m, lns)) { msg = "not enough memory for the key derivation"; return false; }
     return true;
+}
+
+// M1a-2 (22.128, the tenth pass, item 3): a password's composed form (NFC), into out, when its bytes
+// are UTF-8 and the form differs from them; false otherwise (ASCII, already composed, or not UTF-8:
+// its bytes alone are the password). New ways in are made from this form; a way is opened by the
+// bytes as given, then by it, so a password typed decomposed (as a Mac's HFS+ names are kept)
+// opens what was sealed with it composed, and every archive sealed before 1.3 still opens.
+// The copies Qt makes on the way are wiped where they can be reached (normalized()'s own
+// working copies cannot).
+bool
+pwnfc(const stratazip::sel::sbf& p, stratazip::sel::sbf& out) {
+    if (stratazip::tst::set("STRATAZIP_PWRAW")) return false;             // the self-test: a way made from the bytes, as before 1.3
+    bool hi = false;
+    for (size_t i = 0; i < p.len() && !hi; ++i) hi = p.dat()[i] & 0x80;
+    if (!hi) return false;
+    const char* c = reinterpret_cast<const char*>(p.dat());
+    QString s = QString::fromUtf8(c, qsizetype(p.len()));
+    QByteArray back = s.toUtf8();
+    const bool utf = size_t(back.size()) == p.len() && std::memcmp(back.constData(), c, p.len()) == 0;
+    std::memset(back.data(), 0, size_t(back.size()));
+    QString n = utf ? s.normalized(QString::NormalizationForm_C) : QString();
+    std::memset(static_cast<void*>(s.data()), 0, size_t(s.size()) * sizeof(QChar));
+    QByteArray nb = n.toUtf8();
+    std::memset(static_cast<void*>(n.data()), 0, size_t(n.size()) * sizeof(QChar));
+    const bool dif = utf && !(size_t(nb.size()) == p.len() && std::memcmp(nb.constData(), c, p.len()) == 0);
+    if (dif) out = stratazip::sel::sbf(nb.constData(), size_t(nb.size()));
+    std::memset(nb.data(), 0, size_t(nb.size()));
+    return dif && out.dat();
 }
 
 void
@@ -243,7 +272,22 @@ stratazip::sel::pubof(const kys& ks) {
 }
 
 QString
+stratazip::sel::katonce() {
+    static std::once_flag f;
+    static QString r;
+    std::call_once(f, [] { r = kat(); });
+    return r;
+}
+
+QString
+stratazip::sel::katmsg(const QString& prm) {
+    return "the seal's self-check failed on this machine: " + prm + " did not give its known answer, so nothing is sealed and no key is made here"
+           " (the compiler or the processor's instructions for it are at fault; --test names it)";
+}
+
+QString
 stratazip::sel::kysgen(kys& out) {
+    if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
     sbf m(32);
     if (!m.dat() || !rnd(m.dat(), 32)) return QStringLiteral("no random numbers or secure memory");
     return kysfrm(m.dat(), out);
@@ -331,6 +375,7 @@ stratazip::sel::pprred(const QString& txt, kys& out) {
 
 QString
 stratazip::sel::secfil(const kys& ks, const sbf& pwd, QByteArray& out, int cst) {
+    if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
     if (!pwd.len()) return QStringLiteral("empty password");
     if (size_t(ks.pub_.size()) != publen || ks.msd_.len() != 32) return QStringLiteral("incomplete key set");
     quint32 t, m;
@@ -338,9 +383,9 @@ stratazip::sel::secfil(const kys& ks, const sbf& pwd, QByteArray& out, int cst) 
     std::array<quint8, 16> salt;
     std::array<quint8, 24> non;
     if (!rnd(salt.data(), 16) || !rnd(non.data(), 24)) return QStringLiteral("no random numbers");
-    sbf kek;
+    sbf kek, nf;
     QString msg;
-    if (!kdfrun(pwd, salt.data(), t, m, 1, kek, msg)) return msg;
+    if (!kdfrun(pwnfc(pwd, nf) ? nf : pwd, salt.data(), t, m, 1, kek, msg)) return msg;   // M1a-2: the composed form
     out = QByteArray(kfmag, 4);
     out.append(char(kfver)); out.append(char(1)); le32put(out, t); le32put(out, m); out.append(char(1));
     out.append(reinterpret_cast<const char*>(salt.data()), 16);
@@ -357,10 +402,15 @@ stratazip::sel::secred(const QByteArray& fil, const sbf& pwd, kys& out) {
     if (size_t(fil.size()) != kfhdr + 48 || std::memcmp(fil.constData(), kfmag, 4)) return QStringLiteral("not a secret key file (HCK2)");
     const quint8* p = u8(fil);
     if (p[4] != kfver || p[5] != 1) return QStringLiteral("unsupported key file version");
-    sbf kek, m(32);
+    sbf kek, m(32), nf;
     QString msg;
     if (!kdfrun(pwd, p + 15, rd32(p + 6), rd32(p + 10), p[14], kek, msg)) return msg;
-    if (!m.dat() || !aeddec(kek.dat(), p + 31, p, kfhdr, p + kfhdr, 48, m.dat())) return QStringLiteral("wrong password, or the key file is altered");
+    bool opn = m.dat() && aeddec(kek.dat(), p + 31, p, kfhdr, p + kfhdr, 48, m.dat());
+    if (!opn && m.dat() && pwnfc(pwd, nf)) {                  // M1a-2: the bytes as given, then their composed form
+        if (!kdfrun(nf, p + 15, rd32(p + 6), rd32(p + 10), p[14], kek, msg)) return msg;
+        opn = aeddec(kek.dat(), p + 31, p, kfhdr, p + kfhdr, 48, m.dat());
+    }
+    if (!opn) return QStringLiteral("wrong password, or the key file is altered");
     msg = kysfrm(m.dat(), out);
     if (msg.isEmpty() && kidof(out.pub_) != fil.mid(55, kidlen)) { out = kys(); msg = QStringLiteral("the key file's seed does not make its key id"); }
     return msg;
@@ -439,6 +489,7 @@ QString
 stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, const quint8* lk,
                  const std::vector<const sbf*>& pwds, const std::vector<QByteArray>& pubs,
                  int cst, std::vector<quint8>& out, quint8 flg) {
+    if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
     const size_t nw = pwds.size() + pubs.size();
     if (flg & ~krfpad) return QStringLiteral("a key record's flags: only padding is written (a hidden name is reserved)");
     // A test hook, as STRATAZIP_FUTURE: the hidden-name bit written as a later version would, so the
@@ -474,9 +525,9 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
         std::array<quint8, 40> sn;                               // salt (16), nonce (24)
         if (!rnd(sn.data(), 40)) return QStringLiteral("no random numbers");
         put(w, sn.data(), 40);
-        sbf kek;
+        sbf kek, nf;
         QString msg;
-        if (!kdfrun(*pw, sn.data(), t, m, 1, kek, msg)) return msg;
+        if (!kdfrun(pwnfc(*pw, nf) ? nf : *pw, sn.data(), t, m, 1, kek, msg)) return msg;   // M1a-2: a new way in, from the composed form
         std::vector<quint8> ad = pre;
         put(ad, w.data(), w.size());
         std::array<quint8, wrplen> wr;
@@ -574,6 +625,8 @@ stratazip::sel::krcopn(const krc& r, const sbf* pwd, const std::vector<const kys
         return ok;
     };
     bool tried = false, cmtbad = false;
+    sbf pnf;                                                     // M1a-2: the password's composed form, if it differs
+    const bool nfd = pwd && pwd->len() && pwnfc(*pwd, pnf);
     for (const krc::way& w : r.way_) {
         const quint8* q = w.raw_.data();
         // stage 2: ways named apart (removed ones passed over, or only those tried).
@@ -585,13 +638,17 @@ stratazip::sel::krcopn(const krc& r, const sbf* pwd, const std::vector<const kys
         }
         if (w.knd_ == 1 && pwd && pwd->len()) {
             tried = true;
-            sbf kek;
-            if (!kdfrun(*pwd, q + 11, w.kdt_, w.kdm_, w.kdl_, kek, why)) return false;
             std::vector<quint8> ad = r.pfx_;
             put(ad, q, pwdway - wrplen);
-            if (aeddec(kek.dat(), q + 27, ad.data(), ad.size(), q + pwdway - wrplen, wrplen, lk.dat())) {
-                if (good()) return true;
-                cmtbad = true;
+            // M1a-2: the bytes as given, then their composed form (NFC) if it differs
+            for (int f = 0; f < 2; ++f) {
+                if (f == 1 && !nfd) break;
+                sbf kek;
+                if (!kdfrun(f ? pnf : *pwd, q + 11, w.kdt_, w.kdm_, w.kdl_, kek, why)) return false;
+                if (aeddec(kek.dat(), q + 27, ad.data(), ad.size(), q + pwdway - wrplen, wrplen, lk.dat())) {
+                    if (good()) return true;
+                    cmtbad = true;
+                }
             }
         } else if (w.knd_ == 4 && via) {
             // stage 2: opened by the key of the lock it was rotated into.
@@ -805,6 +862,7 @@ bool
 stratazip::sel::selput(const opn& o, const lid& arc, const lid& sid, quint32 idx, quint8 omod, quint32 rawlen,
                  quint8 imod, quint32 icrc, const quint8* pay, size_t n, std::vector<quint8>& out) {
     out.clear();
+    if (!katonce().isEmpty()) return false;                      // M1a-2: nothing sealed where a primitive gave a wrong answer
     if (quint64(n) > quint64(0xffffffffu) - selovr) return false;
     const quint64 tot = o.pad_ ? padme(quint64(selovr) + n) : quint64(selovr) + n;
     if (tot > quint64(0xffffffffu)) return false;

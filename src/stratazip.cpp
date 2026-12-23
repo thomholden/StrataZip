@@ -9315,7 +9315,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.1");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.2");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -13492,7 +13492,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.1: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.2: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================

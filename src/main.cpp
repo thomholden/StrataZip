@@ -7104,7 +7104,17 @@ int nowhole = 0;
 int
 main(int argc, char* argv[]) {
     stratazip::Archiver::jstclr();
-    const int rc = mainrun(argc, argv);
+    int rc = mainrun(argc, argv);
+    // 1.2.2: what a command prints is its result: where standard output refuses it (a full disk), the command failed,
+    // whichever it was (-c, -d and --get to "-", --list, --sums, --log, --info: each ended 0, the bytes lost).
+    out.flush();
+    errno = 0;
+    if (std::fflush(stdout) != 0 || std::ferror(stdout)) {
+        const int en = errno;
+        QTextStream e(stderr);
+        e << "error: cannot write standard output" << (en ? ": " + QString::fromLocal8Bit(std::strerror(en)) : QString()) << "\n";
+        if (!rc) rc = 1;
+    }
     bool own = false;                                     // commands that say it themselves: the tests, -v, the remedies
     for (int i = 1; i < argc; ++i) {
         const QByteArray a(argv[i]);
@@ -7381,7 +7391,13 @@ mainrun(int argc, char* argv[]) {
         const QString& a = arg[i];
         if (a == "--lock" && i == 0)               mod = "Z";      // --lock <mountpoint> <lock>: the command, not the option
         else if ((a == "-l" || a == "-b" || a == "-j" || a == "-r") && i + 1 < arg.size()) {
-            int v = arg[++i].toInt();
+            const QString vs = arg[++i];
+            int v = vs.toInt();
+            if (a == "-r") {                               // 1.2.2: a percentage it cannot read was 0: no recovery records, and nothing said
+                bool ok = false;
+                v = (vs.endsWith('%') ? vs.chopped(1) : vs).toInt(&ok);
+                if (!ok || v < 0 || v > 100) { QTextStream e(stderr); e << "-r takes a percentage, 0 to 100: not " << stratazip::Archiver::escnam(vs.toUtf8()) << "; nothing done\n"; return 2; }
+            }
             if (a == "-l") { lvl = v; lgv = true; } else if (a == "-b") blk = v; else if (a == "-r") rcv = v; else thr = v;
         }
         else if (a == "--from" && i + 1 < arg.size()) from = arg[++i];
@@ -7481,7 +7497,11 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--to" && i + 1 < arg.size())     tos << arg[++i];
         else if (a == "--key" && i + 1 < arg.size())    kys << arg[++i];
         else if (a == "--restore" && i + 1 < arg.size()) rst = arg[++i];
-        else if (a == "--expect-commit" && i + 1 < arg.size()) expc = arg[++i];
+        else if (a == "--expect-commit" && i + 1 < arg.size()) {
+            expc = arg[++i];
+            static const QRegularExpression ec(QStringLiteral("^[0-9]{1,18}(:[0-9A-Fa-f]{1,64})?$"));   // 1.2.2: a mistyped one was read as 0, and the check passed
+            if (!ec.match(expc).hasMatch()) { QTextStream e(stderr); e << "--expect-commit takes a commit's number, or number:sha256: not " << stratazip::Archiver::escnam(expc.toUtf8()) << "; nothing done\n"; return 2; }
+        }
         else if (a == "--kdf" && i + 1 < arg.size()) {
             const QString k = arg[++i];
             if (k == "interactive") kdf = stratazip::sel::kdfint; else if (k == "moderate") kdf = stratazip::sel::kdfmod; else if (k == "sensitive") kdf = stratazip::sel::kdfsen;
@@ -7542,6 +7562,19 @@ mainrun(int argc, char* argv[]) {
             return 2;
         }
         if (ixf && mod != "SY" && mod != "IX") { err << "-n (a plan, nothing written) does not go with --index: it writes; nothing done\n"; return 2; }
+    }
+    // 1.2.2: a password or key where nothing would be sealed by it: a sync that makes the archive, and the shards of -c
+    // --shards. Each wrote in clear, exit 0, without a word. Refused before anything is asked or written.
+    {
+        const bool pwl = spw || (!pwfile.isEmpty() && kys.isEmpty() && (sgw.isEmpty() || !sgpf.isEmpty())), scr = pwl || !kys.isEmpty() || !tos.isEmpty();
+        const bool rmt = pos.value(1).startsWith("ssh://");
+        if ((mod == "SY" || mod == "WA") && scr && !sun && !so.dry_ && pos.size() == 2 && !rmt && !QFileInfo::exists(pos[1]) && QFileInfo(pos[0]).isDir()) {
+            QTextStream(stderr) << pos[1] << " is not there yet, so it has no lock a password or key could open, and what the sync makes would be in clear. Nothing written. -c "
+                                << pos[0] << " " << pos[1] << " -p makes it sealed\n";
+            return 2;
+        }
+        if (mod == "c" && shn > 0 && scr) { QTextStream(stderr) << "-c --shards does not seal: its shards would be in clear, the password or key unused. Nothing written\n"; return 2; }
+        if (mod == "c" && !kys.isEmpty() && !pwl && tos.isEmpty()) { QTextStream(stderr) << "-c takes no --key: a key opens a lock, and --to <pub> or -p makes one. Nothing written (it would have been in clear)\n"; return 2; }
     }
     // 1.2.1: --keygen (and --restore) never writes over a key: a secret key is the one file no
     // command replaces, and every archive sealed only to the old one would be lost with it.

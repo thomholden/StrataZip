@@ -2664,6 +2664,8 @@ S::remote(
     // The cache.
     const QString cdir = qEnvironmentVariableIsSet("STRATAZIP_CACHE") ? qEnvironmentVariable("STRATAZIP_CACHE") : QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/stratazip";
     QDir().mkpath(cdir);
+    if (rend == 0 && o.rng_ && !o.dry_)                    // 1.2.2: as for an archive here: it would have been made in clear
+        return fail("there is no archive there yet, so it has no lock a password or key could open, and what the sync makes would be in clear. Nothing written. Make it sealed here (-c <folder> <archive> -p), copy it there, then sync");
     if (rend == 0) {
         // no archive there yet: made here from the folder, then sent whole
         const QString tmp = cdir + "/new-" + QString::number(QRandomGenerator::global()->generate(), 16) + ".stz";

@@ -4,6 +4,23 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.2 (2026-12-23)
+
+Three fixes on 1.2.1. The format is unchanged. Two of them refuse, with status 2 and nothing written, what
+1.2.1 accepted and did not do.
+
+- **A password or key that would lock nothing is refused.** `--sync` and `--watch` given `-p`, `--pwfile`,
+  `--key` or `--to` where the archive was not there yet made it **in clear**, exit 0, and said nothing; `-c
+  --shards` with a password, and `-c` with `--key` alone, did the same. If you made an archive so,
+  `--locks <archive>` says "no locks": seal what should be sealed (`--seal <archive>
+  <path>... --lock <name> -p`) and `--compact` it, which drops the plain copies, or make it again with
+  `-c <folder> <archive> -p`; a copy made before then is still in clear. A sync into an archive that is there is unchanged.
+- **Two numbers a typo turned off.** `--expect-commit`, the check for a rolled-back archive, read `abc` or
+  `9x` as 0 and passed; `-r 5%` was read as 0 and made no recovery records. A value that cannot be read
+  is refused; `5%` is 5.
+- **A full disk on standard output ended 0.** `-c`, `-d` and `--get` to `-`, and the listings, lost their bytes
+  without a word when standard output was refused; the command now ends with status 1 and says so.
+
 ## 1.2.1 (2026-12-16)
 
 Seven fixes on 1.2.0. The format is unchanged: 1.2.0 reads every archive 1.2.1 writes, and the

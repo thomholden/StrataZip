@@ -92,7 +92,7 @@ public:
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
         QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
         quint64                                                    pmn_        = quint64(1) << 20;   // --patch-min: a changed file this large is tried as a patch
-        quint64                                                    gmn_        = 1024;    // 1.2.1: a file that only grew, from this size on, gets the shortcut (its new bytes one run) whatever --patch-min says: below 1 KiB a new run can cost more than coding the file again (measured, DATAFLOW-ZIP 22.136)
+        quint64                                                    gmn_        = 1024;    // 1.2.1: a file that only grew, from this size on, gets the shortcut (its new bytes one run) whatever --patch-min says: below 1 KiB a new run can cost more than coding the file again (measured)
         int                                                        lvl_        = 0;       // the journal's level; 0 the archive's own (arclvl)
         int                                                        blk_        = 0;       // a new archive's block size, KiB (0 the coder's)
         int                                                        thr_        = 0;

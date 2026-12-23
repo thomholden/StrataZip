@@ -485,13 +485,13 @@ run(const chkf& chk) {
 
     // ---- --help ----
     {
-        const out h = run({"--help"});
+        const out h = run({"--help", "all"});
         const QByteArray s = h.o.simplified();
         const bool ok = s.contains("removing a way in is not revocation") && s.contains("--rotate is") && s.contains("a one-stream archive does not mount")
                      && s.contains("exit status:") && s.contains("3 done, but the archive needs --repair") && s.contains("--passages") && s.contains("--budget <words>")
                      && s.contains("--same-owner") && s.contains("--format 9") && s.contains("--pad") && s.contains("--sign-every") && s.contains("--confirm-deletions")
                      && s.contains("--replica-age") && s.contains("--forget-replicas") && s.contains("\"cut as\"") && s.contains("--salvage") && s.contains("with one, --repair mends");
-        chk(ok, "--help says what the round changed: removing a way in is not revocation, --rotate is; a one-stream archive does not mount; the exit status, 3 included; what -r buys; --passages and --budget; --same-owner, --format 9, --pad, --sign-every, the sync's guards and replicas, --analyze's \"cut as\"");
+        chk(ok, "--help all says what the round changed: removing a way in is not revocation, --rotate is; a one-stream archive does not mount; the exit status, 3 included; what -r buys; --passages and --budget; --same-owner, --format 9, --pad, --sign-every, the sync's guards and replicas, --analyze's \"cut as\"");
     }
 }
 

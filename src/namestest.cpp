@@ -240,7 +240,7 @@ run(const chkf& chk) {
         run({"--sync", w, b}, {"STRATAZIP_WRITER=right", "STRATAZIP_OUTTIME=1:" + QString::number(old)});
         const lg lo = log(b);
         const out ao = run({"--sums", "--at", "2000-01-02", b});
-        chk(!lo.c.empty() && lo.c.back().otm == "author=" + QString::number(old) + ";" && ao.e.contains("at its base"), "rule 3: an outside (author) time is shown by --log and --at does not resolve by it");
+        chk(!lo.c.empty() && lo.c.back().otm == "author=" + QString::number(old) + ";" && ao.rc == 2 && ao.e.contains("[cmtmisrfs]"), "rule 3: an outside (author) time is shown by --log and --at does not resolve by it");
     }
 
     // 6. The commit index, every 4 entries here (STRATAZIP_CKP): an open from it gives the tree, the attic,

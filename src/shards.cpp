@@ -9,6 +9,7 @@
 // shards.cpp - StrataZip 1.2,shard collections (see the header).
 
 #include "shards.h"
+#include "codes.h"                 // R1a: the codes (cod::put)
 
 #include <QDir>
 #include <QFile>
@@ -35,11 +36,11 @@ bool unhx(const QByteArray& h, std::array<quint8, N>& a) {
 
 bool opnidx(Z& z, const QString& p, QFile& f, Z::idx& x, QString& er) {
     f.setFileName(p);
-    if (!f.open(QIODevice::ReadOnly)) { er = "cannot read " + p; return false; }
-    if (Z::arckind(f) != 2) { er = p + ": not a directory archive"; return false; }
+    if (!f.open(QIODevice::ReadOnly)) { er = stratazip::cod::cer("arcunrrfs", "cannot read " + p); return false; }
+    if (Z::arckind(f) != 2) { er = stratazip::cod::cer("arckndrfs", p + ": not a directory archive"); return false; }
     f.seek(0);
     const Z::rsl r = z.idxopn(f, x);
-    if (!r.oky_) { er = p + ": " + r.msg_; return false; }
+    if (!r.oky_) { er = p + ": " + stratazip::cod::txt(r); return false; }
     return true;
 }
 
@@ -65,35 +66,35 @@ bool catdec(const QByteArray& b, cat& c, QString& er) {
     int at = 0;
     auto line = [&](QByteArray& l) { const int e = b.indexOf('\n', at); if (e < 0) return false; l = b.mid(at, e - at); at = e + 1; return true; };
     QByteArray l;
-    if (!line(l) || l != "STZSHARD 1") { er = "the route is not one this version reads"; return false; }
+    if (!line(l) || l != "STZSHARD 1") { er = stratazip::cod::cer("rtenewrfs", "the route is not one this version reads"); return false; }
     bool ok = false;
-    if (!line(l)) { er = "the route is cut short"; return false; }
+    if (!line(l)) { er = stratazip::cod::cer("rtedmgfal", "the route is cut short"); return false; }
     const qulonglong n = l.toULongLong(&ok);
-    if (!ok || n > 1000000) { er = "the route's shard count is bad"; return false; }
+    if (!ok || n > 1000000) { er = stratazip::cod::cer("rtedmgfal", "the route's shard count is bad"); return false; }
     for (qulonglong k = 0; k < n; ++k) {
-        if (!line(l)) { er = "the route is cut short"; return false; }
+        if (!line(l)) { er = stratazip::cod::cer("rtedmgfal", "the route is cut short"); return false; }
         const QList<QByteArray> f = l.split(' ');
-        if (f.size() < 5) { er = "a shard line of the route is bad"; return false; }
+        if (f.size() < 5) { er = stratazip::cod::cer("rtedmgfal", "a shard line of the route is bad"); return false; }
         sent s;
         s.hid_ = f[0] != "-";
         bool o1 = false, o2 = false;
-        if ((s.hid_ && !unhx(f[0], s.id_)) || !unhx(f[1], s.dig_)) { er = "a shard line of the route is bad"; return false; }
+        if ((s.hid_ && !unhx(f[0], s.id_)) || !unhx(f[1], s.dig_)) { er = stratazip::cod::cer("rtedmgfal", "a shard line of the route is bad"); return false; }
         s.fil_ = f[2].toULongLong(&o1); s.byt_ = f[3].toULongLong(&o2);
-        if (!o1 || !o2) { er = "a shard line of the route is bad"; return false; }
+        if (!o1 || !o2) { er = stratazip::cod::cer("rtedmgfal", "a shard line of the route is bad"); return false; }
         s.nam_ = l.mid(f[0].size() + f[1].size() + f[2].size() + f[3].size() + 4);
-        if (s.nam_.isEmpty()) { er = "a shard line of the route has no name"; return false; }
+        if (s.nam_.isEmpty()) { er = stratazip::cod::cer("rtedmgfal", "a shard line of the route has no name"); return false; }
         c.shd_.push_back(s);
     }
     while (at < b.size()) {
         const int e = b.indexOf('\0', at);
-        if (e < 0) { er = "the route's last path is cut short"; return false; }
+        if (e < 0) { er = stratazip::cod::cer("rtedmgfal", "the route's last path is cut short"); return false; }
         const QByteArray r = b.mid(at, e - at);
         at = e + 1;
         const int s1 = r.indexOf(' ');
-        if (s1 < 1 || r.size() < s1 + 4 || r[s1 + 2] != ' ') { er = "a path of the route is bad"; return false; }
+        if (s1 < 1 || r.size() < s1 + 4 || r[s1 + 2] != ' ') { er = stratazip::cod::cer("rtedmgfal", "a path of the route is bad"); return false; }
         const int k = r.left(s1).toInt(&ok);
         const char kd = r[s1 + 1];
-        if (!ok || k < 0 || k >= int(c.shd_.size()) || (kd != 'f' && kd != 'l' && kd != 'd')) { er = "a path of the route is bad"; return false; }
+        if (!ok || k < 0 || k >= int(c.shd_.size()) || (kd != 'f' && kd != 'l' && kd != 'd')) { er = stratazip::cod::cer("rtedmgfal", "a path of the route is bad"); return false; }
         c.rte_[r.mid(s1 + 3)] = rte{k, kd};
     }
     return true;
@@ -119,15 +120,15 @@ Z::rsl catred(Z& z, const QString& arc, cat& c) {
     Z::rsl res;
     QFile f;
     Z::idx x;
-    if (!opnidx(z, arc, f, x, res.msg_)) return res;
-    if (!(x.prp_.ftr_[Z::fmr] & Z::frshd)) { res.msg_ = arc + ": not a shard catalog"; return res; }
+    if (QString e; !opnidx(z, arc, f, x, e)) { stratazip::cod::put(res, e); return res; }
+    if (!(x.prp_.ftr_[Z::fmr] & Z::frshd)) { stratazip::cod::put(res, stratazip::cod::cer("catnotrfs", arc + ": not a shard catalog")); return res; }
     const auto i = x.atl_.byp_.find(rtenam);
-    if (i == x.atl_.byp_.end()) { res.msg_ = arc + ": a shard catalog with no route"; return res; }
+    if (i == x.atl_.byp_.end()) { stratazip::cod::put(res, stratazip::cod::cer("rtedmgfal", arc + ": a shard catalog with no route")); return res; }
     std::vector<quint8> v;
     Z::bcache cch(quint64(64) << 20);
     const Z::rsl r = z.dirread(f, x, x.ent_[i->second], 0, x.ent_[i->second].m_.siz_, v, cch);
-    if (!r.oky_) { res.msg_ = arc + ": the route: " + r.msg_; return res; }
-    if (!catdec(QByteArray(reinterpret_cast<const char*>(v.data()), int(v.size())), c, res.msg_)) { res.msg_ = arc + ": " + res.msg_; return res; }
+    if (!r.oky_) { res.cod_ = r.cod_ ? r.cod_ : "rtedmgfal"; stratazip::cod::put(res, arc + ": the route: " + r.msg_); return res; }
+    if (QString e; !catdec(QByteArray(reinterpret_cast<const char*>(v.data()), int(v.size())), c, e)) { stratazip::cod::put(res, arc + ": " + e); return res; }
     res.oky_ = true;
     return res;
 }
@@ -136,21 +137,21 @@ Z::rsl catwrt(Z& z, const QString& arc, const cat& c) {
     Z::rsl res;
     if (!QFileInfo::exists(arc)) {                        // a new catalog: an empty tree with the bit set
         QTemporaryDir td;
-        if (!td.isValid()) { res.msg_ = "cannot make a temporary folder"; return res; }
+        if (!td.isValid()) { res.cod_ = "arcunwrfs"; res.msg_ = "cannot make a temporary folder"; return res; }
         QSaveFile sv(arc);
-        if (!sv.open(QIODevice::WriteOnly)) { res.msg_ = "cannot write " + arc + ": " + sv.errorString(); return res; }
+        if (!sv.open(QIODevice::WriteOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot write " + arc + ": " + sv.errorString()); return res; }
         z.setcat(true);
         const Z::rsl r = z.direnc(td.path(), sv);
         z.setcat(false);
-        if (!r.oky_) { sv.cancelWriting(); res.msg_ = arc + ": " + r.msg_; return res; }
-        if (!sv.commit()) { res.msg_ = "cannot write " + arc + ": " + sv.errorString(); return res; }
+        if (!r.oky_) { sv.cancelWriting(); stratazip::cod::put(res, arc + ": " + r.msg_); return res; }
+        if (!sv.commit()) { res.cod_ = "arcunwfal"; stratazip::cod::put(res, "cannot write " + arc + ": " + sv.errorString()); return res; }
     }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite) || !Z::jrnlck(f)) { res.msg_ = "cannot open " + arc + " for writing (or it is in use)"; return res; }
+    if (!f.open(QIODevice::ReadWrite) || !Z::jrnlck(f)) { if (f.isOpen()) stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); else { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " for writing: " + f.errorString()); } return res; }
     Z::idx x;
     const Z::rsl r0 = z.idxopn(f, x);
-    if (!r0.oky_) { res.msg_ = arc + ": " + r0.msg_; return res; }
-    if (!(x.prp_.ftr_[Z::fmr] & Z::frshd)) { res.msg_ = arc + ": an archive, not a shard catalog: it is left as it is"; return res; }
+    if (!r0.oky_) { stratazip::cod::put(res, arc + ": " + r0.msg_); return res; }
+    if (!(x.prp_.ftr_[Z::fmr] & Z::frshd)) { stratazip::cod::put(res, stratazip::cod::cer("catnotrfs", arc + ": an archive, not a shard catalog: it is left as it is")); return res; }
     const QByteArray dat = catenc(c);
     Z::jent e;
     Z::jmbr j;
@@ -162,7 +163,7 @@ Z::rsl catwrt(Z& z, const QString& arc, const cat& c) {
         if (part != -2) return -1;
         const qint64 k = std::min<qint64>(n, dat.size() - at);
         std::memcpy(p, dat.constData() + at, size_t(k)); at += k; return k; }, nullptr);
-    if (!r.oky_) { res.msg_ = arc + ": " + r.msg_; return res; }
+    if (!r.oky_) { stratazip::cod::put(res, arc + ": " + r.msg_); return res; }
     res.oky_ = true;
     return res;
 }
@@ -187,9 +188,9 @@ Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg)
     for (const QString& sp : shards) {
         QFile f;
         Z::idx x;
-        if (!opnidx(z, sp, f, x, res.msg_)) return res;
-        if (x.prp_.ftr_[Z::fmr] & Z::frshd) { res.msg_ = sp + ": a shard catalog cannot be a shard"; return res; }
-        if (QFileInfo(sp).absoluteFilePath() == QFileInfo(arc).absoluteFilePath()) { res.msg_ = sp + ": the catalog itself"; return res; }
+        if (QString e; !opnidx(z, sp, f, x, e)) { stratazip::cod::put(res, e); return res; }
+        if (x.prp_.ftr_[Z::fmr] & Z::frshd) { stratazip::cod::put(res, stratazip::cod::cer("catkndrfs", sp + ": a shard catalog cannot be a shard")); return res; }
+        if (QFileInfo(sp).absoluteFilePath() == QFileInfo(arc).absoluteFilePath()) { stratazip::cod::put(res, stratazip::cod::cer("catkndrfs", sp + ": the catalog itself, which cannot be its own shard")); return res; }
         sent s;
         s.hid_ = x.prp_.hid_;
         s.id_ = x.prp_.id_;
@@ -197,7 +198,7 @@ Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg)
         const QString ab = QFileInfo(sp).absoluteFilePath();
         const QString rl = cd.relativeFilePath(ab);
         s.nam_ = QFile::encodeName(rl.startsWith("../") ? ab : rl);
-        if (s.nam_.contains('\n')) { res.msg_ = sp + ": a shard's name may not hold a line break"; return res; }
+        if (s.nam_.contains('\n')) { stratazip::cod::put(res, stratazip::cod::cer("namunsrfs", sp + ": a shard's name may not hold a line break")); return res; }
         int k = -1;
         for (size_t i = 0; i < c.shd_.size(); ++i)
             if ((s.hid_ && c.shd_[i].hid_ && c.shd_[i].id_ == s.id_) || (!s.hid_ && !c.shd_[i].hid_ && c.shd_[i].dig_ == s.dig_)) { k = int(i); break; }
@@ -272,21 +273,22 @@ int plan(const std::vector<Z::mbr>& m, int n, std::vector<int>& asg) {
     return n;
 }
 
-bool catchk(Z& z, const QString& arc, const cat& c, const QString& sdir, QStringList& out, QStringList& pths) {
+bool catchk(Z& z, const QString& arc, const cat& c, const QString& sdir, QStringList& out, QStringList& pths, std::vector<std::pair<const char*, QString>>* prb) {
     bool ok = true;
+    auto pr = [&](const char* c, const QString& t) { if (prb) prb->push_back({c, t}); };
     std::vector<std::vector<QByteArray>> by(c.shd_.size());
     for (const auto& [p, r] : c.rte_) by[size_t(r.shd_)].push_back(p);
     for (size_t k = 0; k < c.shd_.size(); ++k) {
         const sent& s = c.shd_[k];
         const QString nm = QFile::decodeName(s.nam_);
         const QString fp = shdfnd(arc, s, sdir);
-        if (fp.isEmpty()) { out << QString("shard %1 (%2): MISSING: %3 path(s) cannot be reached; the other shards' can").arg(k + 1).arg(nm).arg(by[k].size()); ok = false; continue; }
+        if (fp.isEmpty()) { out << QString("shard %1 (%2): MISSING: %3 path(s) cannot be reached; the other shards' can").arg(k + 1).arg(nm).arg(by[k].size()); pr("shdmisomt", QString("shard %1 (%2): missing: %3 path(s) not reached").arg(k + 1).arg(nm).arg(by[k].size())); ok = false; continue; }
         QFile f;
         Z::idx x;
         QString er;
-        if (!opnidx(z, fp, f, x, er)) { out << QString("shard %1 (%2): %3").arg(k + 1).arg(nm).arg(er); ok = false; continue; }
-        if (s.hid_ && (!x.prp_.hid_ || x.prp_.id_ != s.id_)) { out << QString("shard %1 (%2): not the archive the catalog lists (another archive's id)").arg(k + 1).arg(nm); ok = false; continue; }
-        if (!s.hid_ && Z::treedig(x) != s.dig_) { out << QString("shard %1 (%2): its tree is not the one listed (an archive with no id is known by its fingerprint)").arg(k + 1).arg(nm); ok = false; continue; }
+        if (!opnidx(z, fp, f, x, er)) { out << QString("shard %1 (%2): %3").arg(k + 1).arg(nm).arg(stratazip::cod::cln(er)); pr("shdunromt", QString("shard %1 (%2): %3: %4 path(s) not reached").arg(k + 1).arg(nm).arg(stratazip::cod::cln(er)).arg(by[k].size())); ok = false; continue; }
+        if (s.hid_ && (!x.prp_.hid_ || x.prp_.id_ != s.id_)) { out << QString("shard %1 (%2): not the archive the catalog lists (another archive's id)").arg(k + 1).arg(nm); pr("shddfromt", QString("shard %1 (%2): another archive, not the shard listed: %3 path(s) not reached").arg(k + 1).arg(nm).arg(by[k].size())); ok = false; continue; }
+        if (!s.hid_ && Z::treedig(x) != s.dig_) { out << QString("shard %1 (%2): its tree is not the one listed (an archive with no id is known by its fingerprint)").arg(k + 1).arg(nm); pr("shddfromt", QString("shard %1 (%2): its tree is not the one listed: %3 path(s) not reached").arg(k + 1).arg(nm).arg(by[k].size())); ok = false; continue; }
         quint64 gone = 0, extra = 0;
         for (const QByteArray& p : by[k]) if (!x.find(p)) ++gone;
         const std::set<QByteArray> anc = ancestors(x);
@@ -297,7 +299,7 @@ bool catchk(Z& z, const QString& arc, const cat& c, const QString& sdir, QString
         }
         const bool chg = Z::treedig(x) != s.dig_;
         QString l = QString("shard %1 (%2): %3 path(s) routed to it").arg(k + 1).arg(nm).arg(by[k].size());
-        if (gone) { l += QString(", %1 of them no longer in it (--add-shard refreshes the route)").arg(gone); ok = false; }
+        if (gone) { l += QString(", %1 of them no longer in it (--add-shard refreshes the route)").arg(gone); pr("rteoldomt", QString("shard %1 (%2): %3 routed path(s) no longer in it (--add-shard refreshes the route)").arg(k + 1).arg(nm).arg(gone)); ok = false; }
         if (extra) l += QString("; %1 path(s) in it routed elsewhere or added since (newer in another shard, or --add-shard refreshes)").arg(extra);
         else if (chg && !gone) l += "; changed since it was added, every routed path still in it";
         out << l;

@@ -1,208 +1,388 @@
-.\" The StrataZip manual page, written by packaging/man.py from the program's --help.
+.\" The StrataZip manual page, written by packaging/man.py from the program's --help all.
 .TH STRATAZIP 1 "" "StrataZip 1.2.90" "User Commands"
 .SH NAME
 stratazip \- measured compression, living archives, traceable data
 .SH SYNOPSIS
 .B stratazip
-[\fB\-l\fR \fI1\-10\fR] [\fIoptions\fR] \fImode\fR \fIarguments\fR
+\fIcommand\fR \fIpaths\fR [\fIoptions\fR]
 .SH DESCRIPTION
 StrataZip is an archiver. Each block of your data is tried against several coders, and the one that measures smallest on that block is kept: context mixing for text, code and tables, a picture coder for 16\-bit images, a waveform coder for 16\-bit audio, a two\-bit coder for DNA, LZ for the rest. Every block is checked by a CRC\-32 and every file by its SHA\-256 on the way out.
 .PP
 A folder archive keeps living after it is made: it can be mounted as a drive, synced with one or several folders, locked and signed, indexed and searched. Every change is a commit appended to the archive, which can be read as it stood after any of them, and a crash costs only what was written since the last one. With recovery records (\-r) a damaged archive is mended; without them, damage is found and reported, never decoded into wrong bytes.
 .SH OPTIONS
-This is the program's own \-\-help, in full.
+This is the program's own \-\-help all, in full; stratazip \-\-help <command> gives one command's part of it.
 .PP
 .nf
 .ft CR
-usage: stratazip [\-l 1\-10] [\-e] [\-F] [\-b KiB] [\-j threads] [\-r percent] [\-q] <mode>
-  \-c, \-\-compress    <in> <out>   "\-" for stdin or stdout; <in> may be a directory
-      \-\-from        <arc>        with a directory: the archive it replaces, for speed
-      \-\-exclude <glob>, \-\-exclude\-from <file>   with a directory: leave out what matches a
-                                 name or a path (a folder and all under it), as \-\-sync does
-      \-\-no\-owners                no owners written (also \-\-sync, \-\-compact)
-      \-\-ref <archive>            an archive this one is built on (repeatable: a collection),
-                                 named in it by its content fingerprint
-      \-\-fingerprint <archive>    the content fingerprint a \-\-ref names an archive by
-      \-\-resolve\-refs <archive>   compact an archive built on references into one that needs none
-      \-\-embed\-refs <archive>     carry the reference files its blocks read inside it (every saving kept)
-      \-\-shards <n>               with a directory: n shard archives (<out>.s1.stz ...) of about
-                                 equal bytes, and <out> a catalog routing each path to its shard
-      \-\-add\-shard <catalog> <archive>...   archives added to a catalog (made if missing), or
-                                 refreshed when listed; each has its own writer, newest wins
-      \-\-shard\-dir <dir>          where shards are looked for when not beside the catalog
-      \-\-group\-alike              near\-copies of dense files (images, archives, noise) kept
-                                 together across the whole tree, so they are coded as one
-                                 (to be the default at levels 7 to 10; \-\-no\-group\-alike: never)
-      \-\-read\-back                the new archive read back and checked before it takes its
-                                 name (also \-\-compact, \-\-repair, \-\-salvage): on a failure the
-                                 old one stands and the command says why
-  \-d, \-\-decompress  <in> <out> [path...]   a directory archive into the directory <out>;
-                                 with paths, only those files and folders
-      \-\-list        <in>         the members of a directory archive
-      \-\-get         <in> <path> <out>   one member of a directory archive; a folder is
-                                 written as the directory <out>
-      \-\-log         <in> [path]  every commit the archive holds: its number, time, what it
-                                 added (+), changed (~) and deleted (\-), its bytes, whether a
-                                 signature reaches it, the replica that made it; with a path,
-                                 the commits that touched it or anything under it; \-\-json.
-                                 After a compaction the history starts again (it says so)
-      \-\-at <commit|time>         with \-\-list, \-d, \-\-get, \-\-sums, \-\-diff, \-\-info and \-\-mount:
-                                 the archive as it stood after that commit (0 the base; now;
-                                 a time, 2026\-11\-18T23:15 local or with Z, or @<seconds>: the
-                                 last commit at or before it). \-\-diff takes it twice: the old
-                                 side's, then the new side's (one: what changed since). A mount
-                                 at a commit is read\-only
-      \-\-info        <in>...      what an archive is made of, without decoding it: its
-                                 coders, properties and feature bits, its state (whole, a
-                                 torn tail, needs \-\-repair, damaged), the journal, the locks,
-                                 how far the signatures reach, the attic, the replicas and
-                                 the search index; with \-\-json, all of it as JSON, and a
-                                 directory's members with their sizes, times and SHA\-256s
-  \-v, \-\-verify      <in>...      decode and check, writing nothing; exit 0 OK, 3 NEEDS REPAIR
-                                 (nothing lost: damage the recovery records mend is mended in
-                                 memory and read through; \-\-repair writes it back), 1 FAIL
-      \-\-quick                    \-v without decoding: every record framed, every CRC no decoder
-                                 is needed for, the base's digest, each commit's SHA\-256, each
-                                 recovery record's shards; says what it did not check. With
-                                 \-\-pubkey <key> (after \-v), the signatures too. DAMAGED where
-                                 only a decoder can say whether a file is lost (exit 1)
-  \-x, \-\-repair      <in> <out>   repair a copy from the recovery records (and commit records
-                                 from their copies)
-      \-\-salvage     <in> <out>   a new archive of every file that can still be read from a
-                                 damaged one, and a list of what was lost
-  locks and signatures (the seal):
-      \-\-keygen <name> [\-\-paper] [\-\-restore <file>]   a key set: <name>.key and <name>.pub
-      \-\-seal <in> <path>... \-\-lock <name>   seal files or folders (\-p, \-\-to for a new lock)
-      \-\-unseal <in> <path>...      open them back (\-p or \-\-key)
-      \-\-relock <in> \-\-lock <name>  add a way in (\-\-add\-password, \-\-to), or remove one
-                                 (\-\-remove\-password, \-\-remove\-pwfile <f>, \-\-remove\-key <id>);
-                                 removing a way in is not revocation (who had it may have kept
-                                 the key): \-\-rotate is
-      \-\-rotate <in> \-\-lock <name>  a new key (its ways: \-\-add\-password, \-\-to)
-      \-\-locks <in>                 the locks, their ways in and sizes
-      \-\-sign <key> <in>; \-\-verify\-sig <pub> <in> (says how far the signatures reach)
-      \-\-sign\-with <key>            a command signs once, after its last commit; the drive
-                                 at unmount, when a lock is shut, and every \-\-sign\-every s
-                                 (300; 0: every commit). Ed25519ph and ML\-DSA\-65; verifying
-                                 needs both, and so an hcy4pub key: \-\-pubkey <key>
-      \-\-sign\-pwfile <f>            the signing key's password from a file of its own (\-\-pwfile
-                                 is then the lock's or \-\-key's; with \-\-sign\-with alone it is the key's)
-      \-\-pad                        a new lock padded: sealed lengths say little (at most 12% more)
-    on a mounted archive (its control socket):
-      \-\-unlock <mountpoint> <lock> (\-p or \-\-key); \-\-lock <mountpoint> <lock>
-      \-\-seal <path>... \-\-lock <name>, \-\-unseal <path>..., \-\-seal\-dir <path> \-\-lock <name>
-      \-c <dir> <out> \-p | \-\-to <pub>   a whole tree sealed
-      \-p, \-\-pwfile <f>, \-\-key <f>, \-\-to <pub>, \-\-kdf <cost>, \-\-expect\-commit <n>
-  \-k, \-\-check       <in>...      round trip in memory, report ratio and speed
-      \-\-mount       <in> <dir>   serve a directory archive as a drive (Linux), until
-                                 \-\-umount <dir> or Ctrl\-C; read\-only unless \-\-rw (a one\-stream
-                                 archive does not mount: archive a folder)
-      \-\-umount      <dir>        end a mount
-      \-\-compact     <in>         fold the journal a writable mount appended into a new
-                                 archive at the archive's own level (or \-l), unchanged
-                                 segments copied still compressed; replaces it by one
-                                 rename, so a crash leaves the old or the new
-      \-\-sums        <in>         every file's SHA\-256 as sha256sum writes it, from the
-                                 archive's index, decoding nothing: for sha256sum \-c
-      \-\-diff        <a> <b>      what changed from a to b, each an archive or a folder,
-                                 without unpacking: A added, D removed, M changed, T another
-                                 kind, P permissions only; by size and time as the quick
-                                 check, or with \-\-hash by SHA\-256; exit 0 the same, 1 not
-      \-\-analyze     <path>       what the analysis sees in a file (or each file of a
-                                 folder) and the coder each level takes; \-\-estimate adds
-                                 sizes at levels 4, 5 and 9 from samples; \-\-json for tools;
-                                 "cut as" is the kind a file is given in a folder (text,
-                                 table, picture, audio, DNA, code, binary, compressed or
-                                 stored by signature); "shares blocks with" names the files
-                                 it would share a block with at the level given (\-l)
-  sync:
-      \-\-sync <dir> <arc>         the folder into the archive: one commit of what changed (the
-                                 quick check, then the hash); a missing archive is made
-        \-\-two\-way                both ways through the archive, which remembers what each
-                                 folder last agreed to (nothing is written in the folder but
-                                 its files); one change propagates, the same change
-                                 converges, texts merge (diff3), other conflicts keep both;
-                                 \-\-replica <name> names the folder (else machine and path)
-        \-\-confirm\-deletions      allow a sync that deletes more than half of the tree's files
-        <arc> = ssh://[user@]host[:port]/path   remote: only the archive's tail crosses
-        \-n (the plan only), \-\-compact, \-\-exclude <glob>, \-\-prefer newer|local|archive,
-        \-\-no\-merge, \-\-fsync, \-\-patch\-min MiB (default 1), \-\-plain\-ok, \-\-ssh <cmd>,
-        \-\-remote\-cmd <prog>, \-p/\-\-key (open locks), \-\-sign\-with <key>
-      \-\-watch <dir> <arc>        \-\-sync on every change, at most every \-\-commit\-interval s
-                                 (default 30); \-\-compact\-every 7d; \-\-two\-way; \-\-unit: a
-                                 systemd user unit for it
-                                 \-\-poll (and always on macOS): a pass every interval, for a
-                                 network or FUSE mount whose changes the kernel misses
-      \-\-merge <a> <b>            b's changes since their common commit fused into a
-      \-\-serve <arc>              the far side of a remote sync (stdin and stdout)
-      \-\-compact \-\-replica\-age <days>   a folder not synced for that long is forgotten (180)
-      \-\-compact \-\-forget\-replicas      every folder forgotten: an archive to give away
-  search:
-      \-c <dir> <out> \-\-index     index the text files as it archives (every commit after keeps
-                                 the index current; compaction writes it again)
-      \-\-index <arc>              index an archive, or bring its index up to date
-      \-\-search "words" <arc>     the files that match, ranked by BM25, nothing decoded;
-                                 \-\-top <n> (default 20), \-\-json, \-\-snippets (each hit's best
-                                 line, decoded), \-p/\-\-key (sealed files of open locks too)
-        \-\-passages               passages for a language model instead of files: the best
-                                 files' text cut into paragraphs, ranked (BM25 and the embedding)
-                                 and spread (MMR: a passage like one chosen gives way); \-\-top <n>
-                                 passages (10), \-\-files <n> read (20), \-\-budget <words>, \-\-json
-                                 (each with its path, bytes, lines, scores and text)
-      \-\-similar <path> <arc>     the files most like that one (by a hashed embedding of words)
-      \-\-test                     self\-test, quick (seconds): the golden archives, round trips,
-                                 the ciphers' known answers, damage found and mended
-      \-\-test=medium              more (minutes): damage at every byte of small archives,
-                                 crash loops, locks and signatures
-  \-t, \-\-test=full                all of it (about an hour; what each build is checked with);
-                                 what needs a mount or more is said and skipped if unavailable
-options:
-  \-l 1\-10                        level (default 4): 1 to 3 fast both ways; 4 about xz \-6's
-                                 size, slower to make, as fast to open; 5 and 6 smaller on
-                                 text and tables, slower to open; 7 for strength, 9 for the
-                                 smallest file at a practical pace
-  \-e, \-\-extreme                  level 10: every resource for the last bits; tables sized to
-                                 the free memory (at most 75% of it); decoding needs the same
-                                 memory per thread, and fewer threads if memory is short;
-                                 a reader refuses only when the machine's whole memory is
-                                 too small, and says so when what is free now is short
-      \-\-memory N                 the memory budget, for making and reading alike (MiB, or
-                                 with K, M, G or T: \-\-memory=12G); otherwise what the
-                                 system says is available
-  \-F, \-\-compress\-all             code everything, even data as dense as noise
-      \-\-same\-owner               with \-d: owners (by name, else number) and hard links given
-                                 back, as root always
-      \-\-format 9                 StrataZip 1.1's format (levels 1 to 3), for an archive that
-                                 must go to a 1.1: no properties, journal, locks or sync
-                                 (archives, encrypted data), which levels 1 to 9 store as it is
-  \-b KiB                         block size (default 4096; 16384 at level 4; 65536 at
-                                 levels 5 and 6; 8192 at level 9; 262144 at level 10)
-  \-j threads                     worker threads (default all)
-  \-r percent                     recovery record, 0 to 100 (default 0): with one, \-\-repair mends
-                                 a damaged byte to the original; without, damage is found and
-                                 said, no writer touches the archive, \-\-salvage keeps the rest
-  \-q, \-\-quiet                    no report after compressing
-mount options:
+usage: stratazip <command> <paths> [options]
+One command a line; options before or after it. An option given twice counts as given last, unless it is
+repeatable. A path that starts with \- is written ./\-name. An option a command cannot keep is refused.
+
+make and open:
+  \-c, \-\-compress <in> <out>      archive a file or a folder; "\-" for stdin or stdout. A folder given
+                                 \-p or \-\-to is sealed whole.
+  \-d, \-\-decompress <archive> <out> [path...]
+                                 extract it: a folder's archive into the directory <out>; with
+                                 paths, only those files and folders.
+  \-\-get <archive> <path> <out>   one member of a folder's archive; a folder is written as the
+                                 directory <out>.
+  \-\-compact <archive>            fold the commits appended to an archive into a new one at the
+                                 archive's own level (or \-l), unchanged segments copied still
+                                 compressed; it replaces the old by one rename, so a crash leaves
+                                 the old or the new. A signature it was not asked to renew
+                                 (\-\-sign\-with) is named, and the status is 4.
+  \-\-upgrade <archive>            give an archive an older version made lasting names for its
+                                 commits; after it, StrataZip 1.2 can read the archive but no longer
+                                 write it. With \-\-compact, as it compacts.
+
+list and look back:
+  \-\-list <archive>               the members of a folder's archive.
+  \-\-sums <archive>               every file's SHA\-256 as sha256sum writes it, from the archive's
+                                 index, decoding nothing: for sha256sum \-c.
+  \-\-diff <a> <b>                 what changed from a to b, each an archive or a folder, without
+                                 unpacking: A added, D removed, M changed, T another kind, P
+                                 permissions only, ? perhaps under a lock not open; by size and time
+                                 as the quick check, or with \-\-hash by SHA\-256; exit 0 the same, 1
+                                 not.
+  \-\-log <archive> [path]         every commit the archive holds: its number, time, what it added
+                                 (+), changed (~) and deleted (\-), its bytes, whether a signature
+                                 reaches it, the replica that made it, whether it is the search
+                                 index's own; with a path, the commits that touched it or anything
+                                 under it. After a compaction the history starts again (it says so).
+  \-\-versions <archive> [path]    every version of every path (or of one, or a folder's) that the
+                                 archive still holds: what it was, and from which commit until
+                                 which.
+  \-\-info <archive>...            what an archive is made of, without decoding it: its coders,
+                                 properties and feature bits, its state (whole, a torn tail, needs
+                                 \-\-repair, damaged), the journal, the locks, how far the signatures
+                                 reach, the attic, the replicas and the search index; with \-\-json,
+                                 all of it as JSON, and a directory's members with their sizes,
+                                 times and SHA\-256s.
+  \-\-analyze <path>               what the analysis sees in a file (or each file of a folder) and the
+                                 coder each level takes; "cut as" is the kind a file is given in a
+                                 folder (text, table, picture, audio, DNA, code, binary, compressed
+                                 or stored by signature); "shares blocks with" names the files it
+                                 would share a block with at the level given (\-l).
+  \-k, \-\-check <file>...          round trip in memory, and report ratio and speed.
+
+check and mend:
+  \-v, \-\-verify <archive>...      decode and check, writing nothing; exit 0 OK, 3 NEEDS REPAIR
+                                 (nothing lost: damage the recovery records mend is mended in memory
+                                 and read through, as \-d, \-\-get and the listings do; \-\-repair writes
+                                 it back), 1 FAIL.
+  \-x, \-\-repair <archive> <out>   a copy repaired from the recovery records (and commit records from
+                                 their copies); damage no record reaches is named, exit 1.
+  \-\-salvage <archive> <new archive>
+                                 a new archive of every file that can still be read from a damaged
+                                 one, and a list of what was lost.
+
+the drive:
+  \-\-mount <archive> <dir>        serve a folder's archive as a drive (Linux), until \-\-umount <dir>
+                                 or Ctrl\-C; read\-only unless \-\-rw (a one\-stream archive does not
+                                 mount: archive a folder).
+  \-\-umount <dir>                 end a mount.
+
+sync:
+  \-\-sync <folder> <archive>      the folder into the archive: one commit of what changed (the quick
+                                 check, then the hash); a missing archive is made. <archive> may be
+                                 ssh://[user@]host[:port]/path: only the archive's tail crosses.
+  \-\-watch <folder> <archive>     \-\-sync on every change, at most every \-\-commit\-interval seconds
+                                 (30).
+  \-\-merge <a> <b>                b's changes since their common commit fused into a.
+  \-\-serve <archive>              the far side of a remote sync (stdin and stdout).
+
+locks and signatures:
+  \-\-keygen <name>                a key set: <name>.key (secret, locked by a password) and <name>.pub
+                                 (to share).
+  \-\-pubkey <key>                 the public key (hcy4pub) of a secret key file.
+  \-\-seal <archive> <path>... \-\-lock <name>
+                                 seal files or folders under a lock (\-p, \-\-to for a new one). On a
+                                 mount: \-\-seal <path>... \-\-lock <name>.
+  \-\-unseal <archive> <path>...   open them back (\-p or \-\-key). On a mount: \-\-unseal <path>...
+  \-\-relock <archive> \-\-lock <name>
+                                 add a way in (\-\-add\-password, \-\-to), or remove one
+                                 (\-\-remove\-password, \-\-remove\-pwfile, \-\-remove\-key); removing a way
+                                 in is not revocation (who had it may have kept the key): \-\-rotate
+                                 is.
+  \-\-rotate <archive> \-\-lock <name>
+                                 a new key for a lock; its ways in are \-\-add\-password, \-\-to.
+  \-\-locks <archive>              the locks, their ways in and sizes.
+  \-\-unlock <mountpoint> <lock>   open a lock on a mounted archive (\-p or \-\-key).
+  \-\-lock <mountpoint> <lock>     shut a lock on a mounted archive. (Given first; anywhere else
+                                 \-\-lock is the option.)
+  \-\-seal\-dir <path in a mount> \-\-lock <name>
+                                 a folder of a mounted archive sealed, and what is put in it from
+                                 then on.
+  \-\-sign <key> <archive>         sign an archive as it stands: Ed25519ph and ML\-DSA\-65; verifying
+                                 needs both.
+  \-\-verify\-sig <pub> <archive>   check the signatures by a public key, and say how far they reach.
+
+search:
+  \-\-index <archive>              index an archive's text files, or bring its index up to date. With
+                                 \-c or \-\-sync, as they write.
+  \-\-search "words" <archive>     the files that match, ranked by BM25, nothing decoded; \-p or \-\-key
+                                 reaches the sealed files of open locks too.
+  \-\-similar <path> <archive>     the files most like that one (by a hashed embedding of words).
+
+archives built on others, and shards:
+  \-\-fingerprint <archive>        the content fingerprint a \-\-ref names an archive by.
+  \-\-embed\-refs <archive>         carry the reference files its blocks read inside it (every saving
+                                 kept).
+  \-\-add\-shard <catalog> <archive>...
+                                 archives added to a catalog (made if missing), or refreshed when
+                                 listed; each has its own writer, newest wins.
+
+StrataZip itself:
+  \-\-test, \-\-test=quick, \-\-test=medium, \-\-test=full, \-t
+                                 the self\-test: quick (seconds: the golden archives, round trips,
+                                 the ciphers' known answers, damage found and mended); =medium more
+                                 (minutes: damage at every byte of small archives, crash loops,
+                                 locks and signatures); =full, or \-t, all of it (about an hour; what
+                                 each build is checked with). What needs a mount or more is said and
+                                 skipped if unavailable.
+  \-\-kernels                      the processor paths this machine takes, each checked against the
+                                 plain one.
+  \-\-version                      the version, and the formats it writes and reads.
+  \-\-help, \-h [<command> | all]   the first commands to know; one command's form and options; or
+                                 everything.
+
+options, making an archive:
+  \-l <1\-10>                      the level (default 4): 1 to 3 fast both ways; 4 about xz \-6's size,
+                                 slower to make, as fast to open; 5 and 6 smaller on text and
+                                 tables, slower to open; 7 for strength, 9 for the smallest file at
+                                 a practical pace; 10 is \-e. With \-c, \-\-sync, \-\-watch, \-\-merge,
+                                 \-\-compact, \-\-salvage, \-\-seal, \-\-unseal, \-\-rotate, \-\-seal\-dir,
+                                 \-\-embed\-refs, \-\-add\-shard, \-\-analyze and \-k.
+  \-e, \-\-extreme                  level 10: every resource for the last bits; tables sized to the
+                                 free memory (at most 75% of it); decoding needs the same memory per
+                                 thread, and fewer threads if memory is short; a reader refuses only
+                                 when the machine's whole memory is too small, and says so when what
+                                 is free now is short. With \-c, \-\-sync, \-\-watch, \-\-compact,
+                                 \-\-salvage, \-\-analyze and \-k.
+  \-F, \-\-compress\-all             code everything, even data as dense as noise (archives, encrypted
+                                 data), which levels 1 to 9 store as it is. With \-c, \-\-sync,
+                                 \-\-watch, \-\-compact, \-\-salvage, \-\-analyze and \-k.
+  \-b <KiB>                       the block size, 64 to 1048576 (default 4096; 16384 at level 4;
+                                 65536 at levels 5 and 6; 8192 at level 9; 262144 at level 10). An
+                                 archive keeps the one it was made with. With \-c, \-\-sync, \-\-watch,
+                                 \-\-analyze and \-k.
+  \-r <percent>                   recovery records, 0 to 100 (default 0): with one, \-\-repair mends a
+                                 damaged byte to the original; without, damage is found and said, no
+                                 writer touches the archive, \-\-salvage keeps the rest. An archive
+                                 keeps the percentage it was made with. With \-c, \-\-sync, \-\-watch,
+                                 \-\-salvage, \-\-add\-shard and \-k.
+  \-\-from <archive>               the archive this one replaces, for speed: what has not changed is
+                                 copied from it. With \-c of a folder.
+  \-\-exclude <glob>               leave out what matches a name or a path (a folder and all under
+                                 it); repeatable. With \-c of a folder, \-c of a folder given \-p or
+                                 \-\-to, \-c with \-\-shards, \-\-sync and \-\-watch.
+  \-\-exclude\-from <file>          the same, one glob a line. With \-c of a folder, \-c of a folder
+                                 given \-p or \-\-to, \-c with \-\-shards, \-\-sync and \-\-watch.
+  \-\-no\-owners                    no owners in what it writes. (\-c records owners, and so does a
+                                 \-\-sync that makes the archive; what later syncs write has none.)
+                                 With \-c of a folder, \-c of a folder given \-p or \-\-to, \-c with
+                                 \-\-shards, \-\-sync, \-\-watch, \-\-merge, \-\-compact, \-\-salvage, \-\-seal,
+                                 \-\-unseal and \-\-rotate.
+  \-\-one\-file\-system              enter no file system mounted inside the folder. With \-c of a
+                                 folder, \-c of a folder given \-p or \-\-to, \-c with \-\-shards, \-\-sync
+                                 and \-\-watch.
+  \-\-cross\-mounts                 enter network and FUSE mounts inside it too (else omitted, named).
+                                 With \-c of a folder, \-c of a folder given \-p or \-\-to, \-c with
+                                 \-\-shards, \-\-sync and \-\-watch.
+  \-\-group\-alike                  near\-copies of dense files (images, archives, noise) kept together
+                                 across the whole tree, so they are coded as one. With \-c of a
+                                 folder, \-c with \-\-shards, \-\-sync, \-\-watch, \-\-compact, \-\-salvage and
+                                 \-\-analyze.
+  \-\-no\-group\-alike               never (as today, unless \-\-group\-alike is given). With \-c of a
+                                 folder, \-c of a folder given \-p or \-\-to, \-c with \-\-shards, \-\-sync,
+                                 \-\-watch, \-\-compact, \-\-salvage and \-\-analyze.
+  \-\-read\-back                    the new archive read back and checked before it takes its name: on
+                                 a failure the old one stands and the command says why. With \-c of
+                                 one file, \-c of a folder, \-c of a folder given \-p or \-\-to,
+                                 \-\-compact, \-x and \-\-salvage.
+  \-\-format <9|11>                9: StrataZip 1.1's format (levels 1 to 3), for an archive that must
+                                 go to a 1.1: no properties, journal, locks or sync. With \-c of one
+                                 file, \-c of a folder, \-c of a folder given \-p or \-\-to, \-c with
+                                 \-\-shards and \-k.
+  \-\-resolve\-refs                 compact an archive built on references into one that needs none.
+                                 With \-\-compact.
+  \-\-replica\-age <days>           a compaction forgets a folder not synced for that long (180; 0
+                                 keeps every one). With \-\-compact, \-\-sync, \-\-watch and \-\-mount \-\-rw.
+  \-\-forget\-replicas              a compaction forgets every folder: an archive to give away. With
+                                 \-\-compact, \-\-sync, \-\-watch and \-\-mount \-\-rw.
+
+options, reading one:
+  \-\-at <commit|time>             the archive as it stood after that commit (0 the base; now; a time,
+                                 2026\-11\-18T23:15 local or with Z, or @<seconds>: the last commit at
+                                 or before it). A time before the archive began is refused, with
+                                 when it began. \-\-diff takes it twice: the old side's, then the new
+                                 side's (one: what changed since). A mount at a commit is read\-only.
+                                 With \-d, \-\-get, \-\-list, \-\-sums, \-\-diff, \-\-info and \-\-mount.
+  \-\-same\-owner                   owners (by name, else number) and hard links given back, as root
+                                 always. With \-d and \-\-get.
+  \-\-jsonl, \-\-csv                 the listing as a table, a row a line, the same columns always
+                                 (docs/GUIDE.md names them); what is omitted is said on standard
+                                 error with its code (status 4), never as a row. With \-\-list,
+                                 \-\-sums, \-\-diff, \-\-log and \-\-versions.
+  \-\-json                         one JSON document. With \-\-diff, \-\-log, \-\-info, \-\-analyze, \-\-search
+                                 and \-\-similar.
+  \-\-hash                         compare contents by SHA\-256. With \-\-diff.
+  \-\-estimate                     add sizes at levels 4, 5 and 9 from samples. With \-\-analyze.
+  \-\-quick                        without decoding: every record framed, every CRC no decoder is
+                                 needed for, the base's digest, each commit's SHA\-256, each recovery
+                                 record's shards; says what it did not check. DAMAGED where only a
+                                 decoder can say whether a file is lost (exit 1). With \-v.
+  \-\-pubkey <key>                 after \-v \-\-quick: the signatures too. With \-v.
+  \-\-expect\-commit <n[:sha256]>   refuse an archive whose last commit is older than the one named, or
+                                 another: it may have been rolled back. With the commands that open
+                                 an archive, \-\-sign and \-\-verify\-sig.
+
+options, the drive:
   \-\-rw                           writable: changes go into a journal appended to the archive,
-                                 committed on fsync, every \-\-commit\-interval seconds and at
-                                 unmount; a crash costs only what was written since
-  \-\-commit\-interval s            default 5; 0 commits only on fsync, 256 MiB staged, unmount
-  \-\-fast\-fsync                   an fsync commits its file alone; a patch's SHA\-256 is left
-                                 pending until the next whole commit (the archive gets the
-                                 must\-read bit "pending hashes" until \-\-compact)
-  \-\-allow\-other, \-\-no\-allow\-other  other users may enter, their permissions checked against
-                                 the owners kept (on as root; otherwise needs user_allow_other)
-  \-\-journal\-level 1\-9            the level changes are coded at (default 4)
-  \-\-compact\-on\-unmount           compact the archive when the mount ends (as \-\-compact)
-  \-\-cache MiB                    decoded blocks kept (default a quarter of free memory, at most 1 GiB)
-  \-v, \-\-verify                   check a file's SHA\-256 before serving any of it
-exit status:
-  0 done; 1 failed, or nothing found (\-\-search, \-\-diff, \-\-salvage that lost a file), or a
-  \-\-two\-way sync that kept a conflict; 2 not done (an error or a refusal; the archive unchanged);
-  3 done, but the archive needs \-\-repair: its journal is damaged (the commits after the damage
-  are out of reach, and what was read is the tree before it), or a commit, the properties or a
-  record header was read from its copy; 4 done, but not whole: something was left out and named
-  on stderr (a name that is not UTF\-8, a folder it cannot open, a lock not opened)
+                                 committed on fsync, every \-\-commit\-interval seconds and at unmount;
+                                 a crash costs only what was written since. With \-\-mount.
+  \-\-commit\-interval <seconds>    the drive's: default 5; 0 commits only on fsync, 256 MiB staged,
+                                 unmount. \-\-watch's: default 30. With \-\-mount \-\-rw and \-\-watch.
+  \-\-fast\-fsync                   an fsync commits its file alone; a patch's SHA\-256 is left pending
+                                 until the next whole commit (the archive gets the must\-read bit
+                                 "pending hashes" until \-\-compact). With \-\-mount \-\-rw.
+  \-\-allow\-other, \-\-no\-allow\-other
+                                 other users may enter, their permissions checked against the owners
+                                 kept (on as root; otherwise needs user_allow_other). With \-\-mount.
+  \-\-journal\-level <1\-9>          the level changes are coded at (default 4). With \-\-mount \-\-rw.
+  \-\-compact\-on\-unmount           compact the archive when the mount ends (as \-\-compact). With
+                                 \-\-mount \-\-rw.
+  \-\-cache <MiB>                  decoded blocks kept, 16 or more (default a quarter of free memory,
+                                 at most 1 GiB). With \-\-mount.
+  \-\-no\-use\-record                keep no record of which files are read. With \-\-mount \-\-rw.
+  \-v, \-\-verify                   check a file's SHA\-256 before serving any of it. With \-\-mount.
+
+options, the sync:
+  \-n, \-\-dry\-run                  the plan only: nothing written. With \-\-sync, \-\-watch, \-\-merge,
+                                 \-\-compact, \-\-list, \-\-log, \-\-versions, \-\-sums, \-\-diff, \-\-analyze,
+                                 \-\-info, \-k, \-v, \-\-locks, \-\-verify\-sig, \-\-pubkey, \-\-fingerprint,
+                                 \-\-search and \-\-similar.
+  \-\-two\-way                      both ways through the archive, which remembers what each folder
+                                 last agreed to (nothing is written in the folder but its files);
+                                 one change propagates, the same change converges, texts merge
+                                 (diff3), other conflicts keep both. With \-\-sync and \-\-watch.
+  \-\-replica <name>               names the folder (else machine and path). With \-\-sync and \-\-watch.
+  \-\-confirm\-deletions            allow a sync that deletes more than half of the tree's files. With
+                                 \-\-sync and \-\-watch.
+  \-\-compact                      compact after it. With \-\-sync and \-\-watch.
+  \-\-prefer <newer|local|archive>
+                                 which side keeps the name in a conflict. With \-\-sync, \-\-watch and
+                                 \-\-merge.
+  \-\-no\-merge                     no text merge: a file changed on both sides is a conflict. With
+                                 \-\-sync, \-\-watch and \-\-merge.
+  \-\-fsync                        sync each file it writes into the folder. With \-\-sync and \-\-watch.
+  \-\-patch\-min <MiB>              files this large are patched, not written whole (default 1). With
+                                 \-\-sync and \-\-watch.
+  \-\-plain\-ok                     sync though a file could go into the plain tree: a lock not open
+                                 may hold its path, or no lock holds its folder. With \-\-sync and
+                                 \-\-watch.
+  \-\-ssh <command>                the ssh to run. With \-\-sync with ssh://.
+  \-\-remote\-cmd <program>         stratazip's name on the far side. With \-\-sync with ssh://.
+  \-\-compact\-every <time>         compact as it goes: 90s, 30m, 12h, 7d. With \-\-watch.
+  \-\-unit                         print a systemd user unit for this watch, with the options given.
+                                 With \-\-watch.
+  \-\-poll                         a pass every interval (always so on macOS), for a network or FUSE
+                                 mount whose changes the kernel misses. With \-\-watch.
+
+options, locks and signatures:
+  \-p, \-\-password                 a password, asked for. With the commands that open an archive, \-c
+                                 of a folder given \-p or \-\-to, \-\-unlock and \-\-seal\-dir.
+  \-\-pwfile <file>                a password read from a file: the lock's, \-\-key's or \-\-sign\-with's.
+                                 With the commands that open an archive, \-c of a folder given \-p or
+                                 \-\-to, \-c of a folder, \-\-unlock, \-\-seal\-dir, \-\-keygen, \-\-sign and
+                                 \-\-pubkey.
+  \-\-key <file>                   a secret key that opens a lock; repeatable. With the commands that
+                                 open an archive, \-\-unlock and \-\-seal\-dir.
+  \-\-to <pub>                     a public key that will open the lock; repeatable. With \-c of a
+                                 folder given \-p or \-\-to, \-\-seal, \-\-relock, \-\-rotate and \-\-seal\-dir.
+  \-\-lock <name>                  the lock meant; for a reader, the one lock to open (else every lock
+                                 the key opens). With the commands that open an archive, \-c of a
+                                 folder given \-p or \-\-to and \-\-seal\-dir.
+  \-\-kdf <interactive|moderate|sensitive>
+                                 what a guess at a password costs (moderate). With \-c of a folder
+                                 given \-p or \-\-to, \-\-seal, \-\-relock, \-\-rotate, \-\-seal\-dir and
+                                 \-\-keygen.
+  \-\-pad                          a new lock padded: sealed lengths say little (at most 12% more).
+                                 With \-c of a folder given \-p or \-\-to, \-\-seal, \-\-rotate and
+                                 \-\-seal\-dir.
+  \-\-add\-password                 a new password as a way in, asked for. With \-\-relock and \-\-rotate.
+  \-\-remove\-password              a password's way in removed, asked for. With \-\-relock.
+  \-\-remove\-pwfile <file>         the same, read from a file. With \-\-relock.
+  \-\-remove\-key <id|pub>          a key's way in removed; repeatable. With \-\-relock.
+  \-\-paper                        print a paper key too, which makes the whole key set again. With
+                                 \-\-keygen.
+  \-\-restore <file>               make the key set from a paper key. With \-\-keygen.
+  \-\-sign\-with <key>              the command signs once, after its last commit; the drive at
+                                 unmount, when a lock is shut, and every \-\-sign\-every seconds.
+                                 Ed25519ph and ML\-DSA\-65; verifying needs both, and so an hcy4pub
+                                 key: \-\-pubkey <key>. With \-c of a folder, \-c of a folder given \-p
+                                 or \-\-to, \-c of one file, \-\-sync, \-\-watch, \-\-merge, \-\-compact,
+                                 \-\-upgrade, \-\-mount \-\-rw, \-\-seal, \-\-unseal, \-\-relock, \-\-rotate,
+                                 \-\-index and \-\-embed\-refs.
+  \-\-sign\-pwfile <file>           the signing key's password from a file of its own (\-\-pwfile is then
+                                 the lock's or \-\-key's; with \-\-sign\-with alone it is the key's).
+                                 With \-c of a folder, \-c of a folder given \-p or \-\-to, \-c of one
+                                 file, \-\-sync, \-\-watch, \-\-merge, \-\-compact, \-\-upgrade, \-\-mount \-\-rw,
+                                 \-\-seal, \-\-unseal, \-\-relock, \-\-rotate, \-\-index and \-\-embed\-refs.
+  \-\-sign\-every <seconds>         how often the drive signs (300; 0: every commit). With \-\-mount
+                                 \-\-rw.
+
+options, search:
+  \-\-index                        index the text files as it archives (every commit after keeps the
+                                 index current; compaction writes it again). With \-c of a folder, \-c
+                                 of a folder given \-p or \-\-to, \-c with \-\-shards and \-\-sync.
+  \-\-top <n>                      how many (20 files, 10 passages; 0: all). With \-\-search and
+                                 \-\-similar.
+  \-\-snippets                     each hit's best line, decoded. With \-\-search.
+  \-\-brute                        from the files themselves, no index needed: slow, and what the
+                                 index is checked against. With \-\-search and \-\-similar.
+  \-\-passages                     passages for a language model instead of files: the best files'
+                                 text cut into paragraphs, ranked (BM25 and the embedding) and
+                                 spread (MMR: a passage like one chosen gives way); with \-\-json,
+                                 each with its path, bytes, lines, scores and text. With \-\-search.
+  \-\-files <n>                    with \-\-passages: how many files are read (20). With \-\-search.
+  \-\-budget <words>               with \-\-passages: at most this many words. With \-\-search.
+
+options, references and shards:
+  \-\-ref <archive>                an archive this one is built on (repeatable: a collection), named
+                                 in it by its content fingerprint; for a reader, where to find it.
+                                 With the commands that open an archive, \-c of a folder, \-c of a
+                                 folder given \-p or \-\-to and \-c with \-\-shards.
+  \-\-shards <n>                   n shard archives (<out>.s1.stz ...) of about equal bytes, and <out>
+                                 a catalog routing each path to its shard. With \-c with \-\-shards.
+  \-\-shard\-dir <dir>              where shards are looked for when not beside the catalog. With \-d,
+                                 \-\-get, \-\-list, \-\-info, \-v, \-\-diff, \-\-mount, \-\-search and \-\-similar.
+  \-\-upgrade                      lasting names for the commits, as it compacts. With \-\-compact.
+
+options, every command:
+  \-j <threads>                   worker threads, at most (default 0: all).
+  \-\-memory <size>                the memory budget, for making and reading alike (MiB, or with K, M,
+                                 G or T: \-\-memory=12G); otherwise what the system says is available.
+  \-\-strict                       refuse, writing nothing, where something would be omitted.
+  \-q, \-\-quiet                    no report. What was omitted, and every line with a code, is still
+                                 said.
+
+exit status: one table for every command; each message on stderr ends with its code, whose
+  last three letters give the status:
+  0 done (a note, a warning); 1 failed after it started, or the answer was no: nothing found
+  (\-\-get, \-\-search, \-\-salvage that lost a file), damage the recovery records cannot mend, \-\-diff
+  found a difference, a sync or a merge kept a conflict, or a remote sync's connection broke;
+  2 refused before it started: nothing written (a usage mistake, another writer holding the
+  archive, an archive not there or not an archive, one a later version wrote that this one cannot
+  read or write faithfully, an output it cannot write, a wrong key, a commit not the one
+  \-\-expect\-commit names, too little memory, a shard or a reference it needs not found, \-\-strict);
+  3 done, but the archive needs \-\-repair: a commit, the properties or a record header was read from
+  its copy, or damage was mended in memory from the recovery records, and nothing is lost;
+  4 done, but not whole: something omitted and named on stderr (a file it cannot read or make,
+  one that changed while read, a mount not entered, a name that is not UTF\-8, a folder it cannot
+  open, a lock not open or of a later version, a member a later version must read, a shard of a
+  catalog not found or not the one listed, paths a route sends to a shard that no longer holds
+  them, files a search could not reach, a signature a compaction was not asked to renew)
 .ft R
 .fi
 .SH EXAMPLES
@@ -274,13 +454,18 @@ stratazip \-\-repair backup.stz mended.stz
 Done.
 .TP
 .B 1
-Failed, or nothing found (\-\-search, \-\-diff, a \-\-salvage that lost a file), or a \-\-two\-way sync that kept a conflict.
+Failed after it started, or the answer was no: nothing found (\-\-get, \-\-search, a \-\-salvage that lost a file), damage the recovery records cannot mend, \-\-diff found a difference, a sync or a merge kept a conflict, or a remote sync's connection broke.
 .TP
 .B 2
-Not done: an error or a refusal. The archive is unchanged.
+Refused before it started: nothing written (a usage mistake, another writer holding the archive, an archive not there or not an archive, an output it cannot write, a wrong key, a shard or a reference it needs not found, \-\-strict).
 .TP
 .B 3
-Done, but the archive needs \-\-repair.
+Done, but the archive needs \-\-repair: something was read from its copy or mended in memory from the recovery records, and nothing is lost.
+.TP
+.B 4
+Done, but not whole: something omitted, and named on stderr (a file it cannot read or make, one that changed while it was read, a mount not entered, a name that is not UTF\-8, a folder it cannot open, a lock not open, a shard of a catalog not found or not the one listed, paths a route sends to a shard that no longer holds them, files a search could not reach, a signature a compaction was not asked to renew).
+.PP
+Every message on stderr ends with its code in brackets, such as [filbsyomt]: the thing it is about, what about it, and what happened, whose last three letters give the status: nte and wrn 0, fal 1, rfs and usg 2, rpr 3, omt 4. The guide lists every code.
 .SH SEE ALSO
 .PP
 The guide: six jobs walked through, with their real output.

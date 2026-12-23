@@ -242,6 +242,7 @@ public:
     struct                                          rsl {
         bool                                                       oky_        = false;
         QString                                                    msg_;
+        const char*                                                cod_        = nullptr; // R1a: its code (cod.h), when it has one
     };
 
                                                     Archiver(
@@ -349,6 +350,7 @@ public:
     // data that is already compressed is stored as it is at levels 1 to 9 (the maintainer, 26 and
     // 28 October); the extreme level tries everything anyway.
     void                                            setall(bool a) { all_ = a; }
+    bool                                            getall() const { return all_; }   // R1a-3: --sync -F, into the journal's coder
 
     // ====format 11 finished ====
     // F1: every archive is format 11 at every level; --format 9 (setfm9) writes 1.1's format at
@@ -356,6 +358,8 @@ public:
     void                                            setfm9(bool f) { fm9_ = f; }
     // F5: owners and hard links given back on extraction (--same-owner); as root always.
     void                                            setsow(bool f) { sow_ = f; }
+    void                                            setstr(bool f) { str_ = f; }   // R1a: --strict
+    void                                            setmnw(int w) { mnw_ = w; }   // R1a: mounts inside a tree (scnmnw)
     bool                                            fm9() const { return fm9_; }
 
     // F2: the archive's own page. A properties record (mode 26) is the first record after the
@@ -500,7 +504,8 @@ public:
         int                                                        rfd_        = 0;       // files left out of an extraction, refused by a must-read cell of a later version
         QString                                                    rfw_;                  //   the first of them, and the cell
         QStringList                                                phn_;                  // the replay's tombstones for a path not in the tree, taken as nothing (-v names them)
-        QStringList                                                lft_;                  // 1.2.1: what a walk could not keep (a name not UTF-8, a folder it cannot open), one line each, named
+        QStringList                                                lft_;                  // 1.2.1: what a walk could not keep (a name not UTF-8, a folder it cannot open), one line each, named; R1a: each ends with its code's tag
+        QStringList                                                nte_;                  // R1a: the walk's notes (a mount entered or stopped at), one line each, tagged
         QStringList                                                fld_;                  // M1a-2: pairs of names a folding file system would take for one (fldprs), the walk's; a note
         int                                                        fln_        = 0;       //   how many such pairs in all
         bool                                                       flr_        = false;   // M1a-2: extraction refused before writing anything: names the target folder would fold together
@@ -670,6 +675,7 @@ public:
             int                                                    fgd_        = 0;       //   removals not made with the lock's key (ignored)
             std::shared_ptr<const sel::opn>                        opn_;                  // open: its key, else null
             QString                                                why_;                  // not open: why not
+            bool                                                   new_        = false;   // R1a-1's sweep, batch 3: its suite or KEM is a later version's: never opened, why_ says so
             int                                                    sgn_        = 0;       // sealed segments
             quint64                                                byt_        = 0;       // their records' bytes
             quint64                                                raw_        = 0;       // their data's raw length (the records' clear raw lengths)
@@ -1029,6 +1035,7 @@ public:
     // The keys a reader tries on the locks it meets (idxopn, and every read through it); null:
     // none, the plain tree only.
     void                                            setrng(std::shared_ptr<sel::rng> r) { rng_ = std::move(r); }
+    bool                                            hasrng() const { return rng_ != nullptr; }   // R1a-3
     // (--pad): a lock this object makes is padded (its key record's krfpad), so every record
     // sealed under it has the length Padme gives; a rotation keeps a padded lock padded.
     void                                            setpad(bool p) { pad_ = p; }
@@ -1179,6 +1186,7 @@ public:
         int                                                        atw_        = 0;       // attic members the keeper wrote afresh
         int                                                        atd_        = 0;       //   and left out
         QString                                                    fld_;                  // what it folded, and where its summary is ("" none folded)
+        QString                                                    sgx_;                  // R1a-3 (the eleventh pass): the last signature it dropped: whose, and how far it reached ("" none)
     };
     // what a compaction writes into the attic afresh. The keeper
     // the sync registers (setatk) is asked, with the old archive open and indexed, what to change:
@@ -1272,7 +1280,8 @@ public:
     // ---- --sums ----
     // Every file of the live tree (the last commit's), in path order, with its size and
     // SHA-256: from the index alone, so segment headers are decoded and no data block is.
-    // Directories and links are left out, as sha256sum has nothing to say of them.
+    // Directories and links are left out, as sha256sum has nothing to say of them; and pipes, sockets and
+    // devices (R1a-2): `sha256sum -c` opened a pipe and waited for ever.
     rsl                                             arcsum(
          QIODevice&                                                 in
         ,std::vector<mbr>&                                          out
@@ -1371,6 +1380,7 @@ public:
         int                                                        shut_       = 0;       // sealed segments of locks not open: what they did is not known
         int                                                        lck_        = 0;       // key records (locks made or changed)
         bool                                                       sig_        = false;   // a signature record follows it (checked only with --pubkey)
+        bool                                                       srx_        = false;   // R1a-3 (item 10): the search index's own: search segments and nothing else
         QString                                                    rep_;                  // the replica that made it, where the attic says
         quint64                                                    wtr_        = 0;       // its name, (writer, count), and the writer's label
         quint64                                                    cnt_        = 0;
@@ -1387,6 +1397,37 @@ public:
         ,std::vector<jlg>&                                          out
         ,const QByteArray&                                          under       = {}
     ) const;
+    // R1a-2: --versions: every version of every path the archive still
+    // holds, a row a version: what the path was from one commit until just before another. fro_: the commit's
+    // place in idx::cmt_ (-1 the base: from it, or from before it); til_: the commit that changed or deleted it
+    // (-2: none, it is there now). In path order, a path's versions by time; a lock's apart from the plain tree's
+    // (a path sealed ends in the plain tree and begins in the lock's, in one commit).
+    struct                                          jvr {
+        mbr                                                        m_;
+        bool                                                       pnd_        = false;   // a pending patch's result: m_.sha_ is no content's hash
+        int                                                        lck_        = -1;      // the open lock that holds it (idx::lks_), -1 the plain tree
+        long                                                       fro_        = -1;
+        long                                                       til_        = -2;
+    };
+    // under: as jrnlog's (empty: every path). Paths only a lock not open holds are not in it: the caller says so.
+    rsl                                             jrnvrs(
+         QIODevice&                                                 in
+        ,idx&                                                       x
+        ,std::vector<jvr>&                                          out
+        ,const QByteArray&                                          under       = {}
+    ) const;
+    // R1a-2, the seal's audit (audit.h searches what it gives): everything
+    // in the archive that can be read with the keys at hand (none: what anyone with the file can read), decoded and
+    // handed to f with where it was: every record's bytes as they lie, from the first to the file's last byte; each
+    // segment's file list as members (every version, deletions and the attic's too: a list shares the beginnings of its
+    // names, so its bytes alone can lack one); each segment's data; every search segment; the compaction summary, the
+    // cells and the writers. An error when anything does not frame or decode, so silence is never taken for absence.
+    rsl                                             arcall(
+         QIODevice&                                                 in
+        ,const std::function<void(const QString&, const QByteArray&)>& f
+    ) const;
+    // Whether a lock not open holds anything sealed, so a path not found may be under it.
+    static bool                                     idxsht(const idx& x);
     // ====names and time ====
     // A commit's name is a path: the archive (its id, once), the writer (an index into the writer table),
     // the writer's own count, which never starts again. Writer 0 is what wrote before the table: the base
@@ -1801,6 +1842,8 @@ private:
     bool                                            pad_        = false;    // new locks padded
     bool                                            fm9_        = false;    // --format 9, 1.1's format at levels 1 to 3
     bool                                            sow_        = false;    // --same-owner
+    bool                                            str_        = false;    // R1a: --strict: what would be left out refuses the run, before writing
+    int                                             mnw_        = 0;        // R1a: 0 network and FUSE mounts left out, 1 every mount entered, 2 none
     bool                                            nown_       = false;    // --no-owners
     std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)
     catfn                                           ctl_;                                // setcatlod

@@ -674,7 +674,7 @@ S::slftst(
             return p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;
         };
         QByteArray o, e;
-        bool ok = run({"-c", t + "/a", ac, "--index", "-b", "64", "-q"}, nullptr, &e) == 0 && e.contains("search index brought up to date");
+        bool ok = run({"-c", t + "/a", ac, "--index", "-b", "64"}, nullptr, &e) == 0 && e.contains("search index brought up to date");
         const int rj = run({"--search", "QUOKKA caf\xc3\xa9", ac, "--json", "--snippets"}, &o);
         const QJsonObject j = QJsonDocument::fromJson(o).object();
         const QJsonArray ha = j["hits"].toArray();

@@ -77,7 +77,8 @@ int                             plan(const std::vector<Z::mbr>& m, int n, std::v
 
 // The catalog checked against its shards: each found, its id the one listed, each routed path
 // live in it. Lines for --verify; ok false on a missing shard or a path not where it is routed.
-bool                            catchk(Z& z, const QString& arc, const cat& c, const QString& sdir, QStringList& out, QStringList& pths);
+bool                            catchk(Z& z, const QString& arc, const cat& c, const QString& sdir, QStringList& out, QStringList& pths,
+                                       std::vector<std::pair<const char*, QString>>* prb = nullptr);   // R1a batch 5: what was not reached, coded
 
 } // namespace shd
 } // namespace stratazip

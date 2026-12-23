@@ -88,6 +88,8 @@ public:
         bool                                                       cmp_        = false;   // --compact after the commit
         bool                                                       mrg_        = true;    // --no-merge: texts not merged, both kept
         bool                                                       fsy_        = false;   // --fsync each file written into the folder before its rename
+        bool                                                       str_        = false;   // R1a: --strict: what would be left out refuses the pass, before its commit
+        int                                                        mnw_        = 0;       // R1a: mounts inside the folder: 0 network and FUSE left out, 1 every one entered, 2 none
         bool                                                       pol_        = false;   // M1a: --poll, --watch by a pass every interval (a Mac always; Linux on a network or FUSE mount)
         bool                                                       pok_        = false;   // --plain-ok: sync though locks the archive has are not open
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
@@ -139,10 +141,14 @@ public:
         bool                                                       cmp_        = false;   // compacted after
         double                                                     sec_        = 0;
         // 1.2.1
-        QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said
+        QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said; R1a: tagged with its code, and the files changed while read
+        QStringList                                                nte_;                  // R1a: the walk's notes (a mount entered or stopped at), tagged
         QStringList                                                fld_;                  // M1a-2: pairs of names a folding file system would take for one (a note)
+        QStringList                                                cfn_;                  // R1a-1's sweep, batch 4: the conflicts kept, "path (the other as name)", names escaped
         int                                                        fln_        = 0;       //   how many in all
         bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
+        quint64                                                    icm_        = 0;       // R1a-3 (item 10): the search index's own commit after it (0: none)
+        QString                                                    sgx_;                  // R1a-3: a signature its compaction dropped (cmps::sgx_)
     };
 
     // ---- One pass ----
@@ -224,6 +230,8 @@ public:
     // the host ("ssh" by default, or $STRATAZIP_SSH); rcmd: the program on the far side.
     struct                                          rms {
         quint64                                                    got_        = 0;       // bytes fetched
+        quint64                                                    old_        = 0;       // R1a-3 (the tenth pass, item 8): commits sent that an earlier run, cut off, could not
+        int                                                        lkn_        = -1;      // R1a-3: the far archive's locks (-1: not known)
         quint64                                                    snt_        = 0;       //   sent
         int                                                        try_        = 0;       // pushes tried (the server moved: fetched, merged, again)
         bool                                                       all_        = false;   // fetched whole (no cache, or the server's archive compacted)

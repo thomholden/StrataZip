@@ -29,6 +29,7 @@ set_target_properties(stratazip_c PROPERTIES LINKER_LANGUAGE C)
 target_compile_definitions(stratazip_c PRIVATE Z_PREFIX)
 
 add_executable(stratazip
+    src/audittest.cpp
     src/celltest.cpp
     src/chaintest.cpp
     src/cuttest.cpp
@@ -59,10 +60,12 @@ add_executable(stratazip
     src/sync.cpp
     src/synctest.cpp
     src/xorkernels.cpp
+    src/audit.h
     src/bwt.h
     src/bwt2.h
     src/cm10.h
     src/cm9.h
+    src/codes.h
     src/golden.h
     src/keccak.h
     src/lstm.h
@@ -70,6 +73,7 @@ add_executable(stratazip
     src/mldsa.h
     src/mldsa_acvp.h
     src/mount.h
+    src/options.h
     src/picture.h
     src/platform.h
     src/recompress.h
@@ -81,6 +85,7 @@ add_executable(stratazip
     src/simd.h
     src/stratazip.h
     src/sync.h
+    src/table.h
     src/tables.h
     src/testswitch.h
     src/words.h

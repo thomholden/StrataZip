@@ -191,7 +191,9 @@ it cannot be reached, and StrataZip says so rather than cutting them:
   from its copy; nothing is lost), or damaged (with the byte and the commits out of reach).
 - `-v` says NEEDS REPAIR (exit **3**) when the recovery records mend the damage (it mends it
   in memory and reads every commit through it; nothing is lost), and FAIL (exit **1**) when
-  they cannot; every other command reads the tree it can reach, warns, and exits **3**.
+  they cannot. Every command that reads does the same: `-d`, `--get` and the listings read
+  through the recovery records and exit **3**, or read what they can reach, say what is lost,
+  and exit **1**.
 - No command writes to a damaged archive, or to one that needs a repair, until it is mended.
 - `--repair <archive> <copy>` mends the copy: commit records from their second copies,
   everything else from the recovery records. With recovery records (`-r 5` for 5%) a
@@ -218,16 +220,30 @@ cut inside its first part, reports it damaged. And if the mount has dropped when
 starts, its folder is an empty local one, and `--sync` makes a new archive there; check the
 archive is where you expect (`--info`) before trusting a sync over a mount.
 
-Exit status: **0** done; **1** failed, or nothing found (`--search`, `--diff`, a `--salvage`
-that lost a file), or a `--two-way` sync that kept a conflict; **2** not done (an error or a
-refusal; the archive is unchanged); **3** done, but the archive needs `--repair`; **4** done,
-but not whole: something was left out and named on stderr (a name that is not UTF-8, a folder
-it cannot open, a lock not opened).
+Exit status, the same for every command:
+
+| Status | Means |
+|---|---|
+| **0** | done (a note or a warning may be said) |
+| **1** | failed after it started, or the answer was no: nothing found (`--get`, `--search`, a `--salvage` that lost a file), `--diff` found a difference, damage the recovery records cannot mend, a sync or a merge kept a conflict, or a remote sync's connection broke |
+| **2** | refused before it started: nothing written (a usage mistake, another writer holding the archive, an archive not there or not an archive, one a later version wrote that this one cannot read or write faithfully, an output it cannot write, a wrong key, a commit not the one `--expect-commit` names, too little memory, a shard or a reference it needs not found, `--strict`) |
+| **3** | done, but the archive needs `--repair`: something was read from its copy or mended in memory from the recovery records, and nothing is lost |
+| **4** | done, but not whole: something omitted and named on stderr (a file it cannot read or make, one that changed while it was read, a member a later version must read, a lock a later version sealed, a network or FUSE mount not entered, a name that is not UTF-8, a folder it cannot open, a lock not open, a shard of a catalog not found or not the one listed, paths a route sends to a shard that no longer holds them, files a search could not reach, a signature a compaction was not asked to renew); `--strict` refuses instead where it can tell before writing |
+
+Every message on stderr ends with a code in brackets, such as `[filbsyomt]`: the thing it is
+about, what about it, and what happened (here a file, busy, omitted). Its last three letters
+give the status (`nte` and `wrn` 0, `fal` 1, `rfs` and `usg` 2, `rpr` 3, `omt` 4), so a script can act
+on the code and leave the words to people. [docs/GUIDE.md](docs/GUIDE.md) lists every code.
+
+**Listings as tables.** `--list`, `--sums`, `--diff`, `--log` and `--versions` give their rows as
+JSON Lines with `--jsonl` or as CSV with `--csv`, for a spreadsheet, a database or a script. The
+columns are the same every time, and [docs/GUIDE.md](docs/GUIDE.md#listings-as-tables) names them.
 
 **The history is in the archive.** The journal keeps every commit until a compaction, so the
 archive as it stood after any of them can be read. `--log <archive>` lists the commits (what
 each added, changed and deleted, its size, whether a signature reaches it, the folder that
-synced it); `--log <archive> <path>` only those that touched that path. `--at <commit>` (or
+synced it); `--log <archive> <path>` only those that touched that path. `--versions <archive> [path]` lists
+every version of every file that is still held, and from which commit until which. `--at <commit>` (or
 `--at <time>`: the last commit at or before it) reads that moment with `--list`, `-d`,
 `--get`, `--sums`, `--info` and a read-only `--mount`; `--diff <archive> <archive> --at 10
 --at 20` compares two moments, and one `--at` shows what changed since. A changed file is
@@ -262,11 +278,21 @@ below.
   lock: every later write to it is padded too.
 - **Removing a way in is not revocation; `--rotate` is.** `--relock --remove-password` or
   `--remove-key` stops a way from opening the lock, but whoever had it may have kept the
-  key. To make them lose the data, `--rotate` the lock to a new key.
+  key. To make them lose the data, `--rotate` the lock to a new key, then `--compact` with the lock
+  open (`-p` or `--key`), which drops the records under the old key. **An old
+  copy of the archive still opens with the old key**: a backup or a synced copy made before the
+  rotation holds the old records, and no command here can reach it. Replace or destroy those copies.
+- **What anyone with the file can see, without a key.** That the archive has a lock, its name, how
+  many ways in it has and of which kinds (a password, a key and that key's id); how many sealed records
+  it holds, how long each is and where it lies; and when each commit was made. What they cannot see: the
+  files' names, how many there are, their sizes, times or owners, or a byte of what is in them. (Files
+  sealed where they stood leave their plain copies and names in the file until `--compact`.) Every
+  listing says which lock it could not read, and never counts what may be inside as not there.
 - `--sign-with <key>`: a command signs once, after its last commit; a mounted drive signs
   every `--sign-every` seconds (300 by default) while commits are unsigned, when a lock is
   shut, and at unmount. `--verify-sig <pub>` says how far the good signatures reach:
-  "signed through commit #N; K later commit(s) unsigned", or "everything is covered".
+  "signed through commit #N; K later commit(s) unsigned", or "everything is covered"; a
+  verdict that is not yes ends with its code (`sgnmisfal`, `sgnbadfal`), as `-v`'s lines do.
   A signature record has no copy: if one is damaged, the commits after it need
   `--salvage`, and the archive signing again.
 
@@ -390,13 +416,14 @@ stratazip --info <in.stz>                      what it is made of, decoding noth
 stratazip --sync <folder> <in.stz>             a folder's changes into the archive, as one commit
 stratazip --mount <in.stz> <dir> [--rw]        the archive as a drive (Linux)
 stratazip --log <in.stz>                       its commits; --at <commit|time> reads any of them
-stratazip --help                               every option
+stratazip --help                               the first commands to know
+stratazip --help <command>                     its form, and every option it takes
 ```
 
 Useful options: `-r 5` adds recovery records (5%), so damage can be mended; `-j` sets the
 threads; `-q` keeps it quiet. Every option, with what it does, is in
-[the guide](docs/GUIDE.md#every-option), in `stratazip --help`, and once installed in
-`man stratazip`.
+[the guide](docs/GUIDE.md#every-option), in `stratazip --help all`, and once installed in
+`man stratazip`. An option a command cannot keep is refused, never ignored.
 
 ## Licensing
 

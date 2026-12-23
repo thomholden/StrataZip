@@ -429,7 +429,7 @@ S::slftst(
         bump(B + "/both.bin", 60);                          // B's is newer: it wins the path
         const cli c1 = sy(A), c2 = sy(B), c3 = sy(A);
         const QStringList ca = cfls(A), cb = cfls(B);
-        chk(c2.rc == 1 && count(c2.e, "conflicts kept") == 1 && rd(A + "/both.bin") == vb && rd(B + "/both.bin") == vb && ca.size() == 1 && cb.size() == 1 && rd(ca.value(0)) == va && man(A) == man(B),
+        chk(c2.rc == 1 && count(c2.e, "conflicts kept") == 1 && c2.e.contains("[cflkptfal]") && rd(A + "/both.bin") == vb && rd(B + "/both.bin") == vb && ca.size() == 1 && cb.size() == 1 && rd(ca.value(0)) == va && man(A) == man(B),
             "a binary changed on both sides: a conflict (exit 1), the newer (B's) in place on both, A's kept beside it on both as both.stz-conflict-<time>-local.bin");
         for (const QString& f : ca) QFile::remove(f);
         sy(A); sy(B);
@@ -825,7 +825,7 @@ S::p14tst(
         QDir(B).removeRecursively(); QDir().mkpath(B); wrt(B + "/fresh.txt", "made in the new folder\n");
         const cli c = two(B, a);
         const cli l = run1({"--list", a});
-        chk(c.rc == 0 && c.e.contains("met as a new folder") && count(c.e, "deleted") == 0 && l.o.count(".txt") == 25 && QFileInfo::exists(B + "/f23.txt"),
+        chk(c.rc == 0 && c.e.contains("[dirrplnte]") && count(c.e, "deleted") == 0 && l.o.count(".txt") == 25 && QFileInfo::exists(B + "/f23.txt"),
             "a folder deleted and made again at the same path: met as new (its identity changed), nothing deleted from the archive; its files come back, its new file goes in");
         for (int i = 0; i < 20; ++i) QFile::remove(B + "/f" + QString::number(i) + ".txt");
         const QByteArray ab = rd(a);
@@ -833,7 +833,7 @@ S::p14tst(
         const bool un = rd(a) == ab;
         const cli d2 = two(B, a, {"--confirm-deletions"});
         const cli l2 = run1({"--list", a});
-        chk(d1.rc == 2 && d1.e.contains("--confirm-deletions") && un && d2.rc == 0 && l2.o.count(".txt") == 5,
+        chk(d1.rc == 2 && d1.e.contains("[delmnyrfs]") && un && d2.rc == 0 && l2.o.count(".txt") == 5,
             "two ways: a sync that would delete 20 of 25 files stops and asks for --confirm-deletions, the archive byte for byte unchanged; with it, done");
         const QString O = t + "/DO";
         for (int i = 0; i < 24; ++i) wrt(O + "/o" + QString::number(i) + ".txt", QByteArray::number(i) + "\n");
@@ -841,7 +841,7 @@ S::p14tst(
         for (int i = 0; i < 24; ++i) QFile::remove(O + "/o" + QString::number(i) + ".txt");
         const cli o1 = run1({"--sync", O, one});
         const cli o2 = run1({"--sync", O, one, "--confirm-deletions"});
-        chk(o1.rc == 2 && o1.e.contains("--confirm-deletions") && o2.rc == 0, "one way: the same guard (an emptied folder does not empty its backup without being asked)");
+        chk(o1.rc == 2 && o1.e.contains("[delmnyrfs]") && o2.rc == 0, "one way: the same guard (an emptied folder does not empty its backup without being asked)");
     }
 
     // ---- the shortcut for a file that only grew ----

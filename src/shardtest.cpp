@@ -229,12 +229,12 @@ void run(const chkf& chk) {
     QDir().mkpath(T + "/else");
     QFile::rename(sh[1], T + "/else/cat.s2.stz");
     r = run({"--list", cat});
-    chk(r.rc == 1 && r.e.contains("cat.s2.stz") && r.e.contains("missing") && r.o.count('\n') > 10, "--list with a shard missing: the rest listed, the missing one named, exit 1");
+    chk(r.rc == 4 && r.e.contains("cat.s2.stz") && r.e.contains("[shdmisomt]") && r.o.count('\n') > 10, "--list with a shard missing: the rest listed, the missing one omitted and named [shdmisomt], exit 4");   // R1a batch 5: was 1
     {
         QTemporaryDir od;
         r = run({"-d", cat, od.path()});
         const auto got = tree(od.path());
-        chk(r.rc == 1 && got.size() > 10 && got.size() < want.size(), QString("-d with a shard missing: what the others hold (%1 of %2), exit 1").arg(got.size()).arg(want.size() + 2));
+        chk(r.rc == 4 && r.e.contains("[shdmisomt]") && got.size() > 10 && got.size() < want.size(), QString("-d with a shard missing: what the others hold (%1 of %2), omitted [shdmisomt], exit 4").arg(got.size()).arg(want.size() + 2));   // R1a batch 5: was 1
     }
     {
         const QString mp = T + "/mp2";

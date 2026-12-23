@@ -120,10 +120,10 @@ run(const chkf& chk) {
             // Readers.
             const out x = run({"-d", a, d + ".out"});
             const out v = run({"-v", a});
-            if (arcscope) must(x.rc != 0 && x.e.contains("tag 383") && files(d + ".out").empty() && v.rc != 0, "the archive refused by every reader, the cell named, nothing extracted");
+            if (arcscope) must(x.rc == 2 && x.e.contains("[arcnewrfs]") && x.e.contains("tag 383") && files(d + ".out").empty() && v.rc != 0, "the archive refused by every reader, the cell named, nothing extracted [arcnewrfs], 2");
             else if (r == 3 && (plc == "lst" || plc == "jrn")) {
                 const auto got = files(d + ".out");
-                bool part = x.rc == 1 && x.e.contains("must-read field of a later version") && x.e.contains("tag 383") && v.rc == 0;
+                bool part = x.rc == 4 && x.e.contains("[mbrnewomt]") && x.e.contains("must-read field of a later version") && x.e.contains("tag 383") && v.rc == 0;   // R1a batch 2: omitted, 4
                 // the members it names are left out; every other comes out whole
                 if (plc == "jrn") part = part && !got.count("added.txt") && got.size() + 1 == tree.size();
                 else part = part && got.empty();
@@ -138,7 +138,7 @@ run(const chkf& chk) {
             const bool wref = r >= 2 && plc != "snc";
             // a refusal names the cell (or, for a room, the room and its feature)
             const QByteArray nm = plc == "rom" ? QByteArray("room .stz-tst/, a later version's, feature 63") : "tag " + QByteArray::number(380 + r);
-            if (wref) must(sa.rc != 0 && sa.e.contains(nm) && rdall(ap) == b0, "an append refused, named, the file unchanged");
+            if (wref) must(sa.rc == 2 && sa.e.contains("[arcnewrfs]") && sa.e.contains(nm) && rdall(ap) == b0, "an append refused, named [arcnewrfs], 2, the file unchanged");
             else {
                 must(sa.rc == 0, "an append");
                 if (!arcscope) must(info(ap).contains(seen(plc, r)), "the cell stands after an append (it leaves it)");
@@ -178,7 +178,7 @@ run(const chkf& chk) {
                 const QString dm = t + "/" + k + ".dm.stz", rp = t + "/" + k + ".rp.stz";
                 wrall(dm, bd);
                 const out rx = run({"--repair", dm, rp});
-                must(rx.rc == 0 && rdall(rp) == b0, "a repair gives every byte back, the cell with them");
+                must(rx.rc == 0 && rdall(rp) == b0, QString::fromUtf8(rx.e) + "a repair gives every byte back, the cell with them");
             }
             // --from: a new archive from the folder, the base's coded bytes reused only where they are what
             // it would write: no cell of the base, whatever its rule.

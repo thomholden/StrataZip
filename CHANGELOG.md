@@ -94,9 +94,89 @@ that uses a feature it does not know, and says so; one whose history is coded af
   Mac's older disks keep names) opens what was sealed with it composed, and the reverse:
   new locks and key files take the composed form, and opening tries the bytes as given,
   then that form, so every archive sealed before opens as it did.
+- **Listings as tables.** `--list`, `--sums`, `--diff` and `--log` give their rows as JSON Lines
+  (`--jsonl`) or CSV (`--csv`), the same columns in every row, named in the guide. `--json` keeps
+  the one document it gave with `--diff` and `--log`; with `--list` and `--sums`, which have none, it is
+  now refused rather than ignored.
+- **`--versions`.** Every version of every file an archive still holds, and the commits it lived
+  between, for a reader or as a table.
+- **A listing that could not be written says so.** Any command whose standard output is refused (a full
+  disk) ends with status 1; `--list`, `--sums`, `--log` and `--info` ended 0 with their lines lost.
+- **`--log`** prints names escaped, as the other listings do (a name with a line break in it could look
+  like a commit); with a path, it ends with status 4 when a lock not open may hide what was done to it; and
+  it no longer advises `--upgrade` to an archive that names its commits already.
+- **`--sums` leaves out pipes, sockets and devices**, which have no content: `sha256sum -c` waited on a
+  pipe for ever.
+- **The seal's rule, written down and checked.** FORMAT.md says what may cross a lock's edge (nothing),
+  and the self-test looks for it by decoding every structure of an archive. It found one count that
+  crossed, in builds of `main` only: a compaction with a lock open counted that lock's own sync records
+  in the plain summary (`--log --json`'s `attic`).
+- **No option is dropped without a word.** An option is taken where its command can keep it, and refused
+  (status 2, nothing written) where it cannot, naming the commands it goes with. Before, most were
+  ignored, and some of that did harm:
+  - `--sync` given a password or a key, where the archive was not there yet, made it **in clear**; `-c
+    --shards` with a password made plain shards. Both are refused. So is a sync that would put a new
+    path in clear into an archive sealed whole (`--plain-ok` allows it); and a sync given a password for
+    an archive with no locks says that what it writes is in clear.
+  - `--expect-commit`, the check for a rollback, passed when mistyped, and `--sync`, `--log`, `--info`,
+    `--compact` and others ignored it. A mistyped one is refused, and every command on one archive keeps it.
+  - `-r 5%` made no recovery records. A number that is none, or out of its range, is refused; `5%` is 5.
+  - `--at` with a shard catalog showed today's tree for any date: refused.
+  - `--watch --unit` left out every option but `--two-way`: the unit now has them all, `--exclude` too.
+  - Two commands in one line: the last won. Refused.
+  - `-c -p --exclude` archived what it was told to leave out; `--sync --compact` that found nothing new did
+    not compact; `-q` did not silence `-d`, `--compact` and others. Each is kept now.
+- **The help.** `--help` is one screen; `--help <command>` gives a command's form and every option it takes;
+  `--help all` is everything, and the manual page.
+- **Damage, one rule.** Where the recovery records mend it, `-d`, `--get` and the listings read through them,
+  as `-v` did, and end with status 3; where they cannot, 1. `--repair` of an archive without recovery
+  records looks at what it holds, and says what is damaged (it said "no damage found", status 0).
+- **A compaction that drops a signature says so**, whose it was and how far it reached, with status 4,
+  unless `--sign-with` signs the new archive.
+- **`--at` a time before the archive began**, or before what a compaction folded, is refused, saying when;
+  it showed the base as if it had stood then.
+- **Smaller ones.** A sync into an indexed archive names both its commits, and `--log` marks the index's
+  (`index_only` in its tables and JSON); a restore stopped by a full disk says how many files were
+  written; `--umount` tells a file still open from a folder that is no mount; the drive's top folder has a
+  time; a remote sync says when it sends commits an earlier one, cut off, could not.
+- **Every message has a code, and the exit status follows it.** Scripts that read a status should look at
+  these, which moved since 1.2.1:
+  - **1 to 2**, refused before anything was written: an archive that is not there or is not one (`-d`,
+    `-v`); an output that cannot be written (`-d`); an archive a later version must read; too little memory
+    to decode; `--sums` of one stream; the refusals of `--seal`, `--unseal`, `--relock`, `--rotate`,
+    `--restore` and `--expect-commit`; `--verify-sig` with a key of the wrong kind; another writer holding
+    the archive; `--umount` and the mount commands' refusals; a shard or a reference one path or a
+    compaction needs.
+  - **2 to 1**, failed once begun: `--diff` and `--sums` on damage; a remote sync's broken connection;
+    written but not signed under `--sign-with`; `--get` of a block whose reference is missing.
+  - **To 4**, done but something omitted and named: a lock not open, in every reader (0); a member a later
+    version must read (1); a file that cannot be read, in `-c` (it stopped the run); a file that changed
+    while it was read; a catalog's missing shard (1); files a search could not reach (0, or 1 when nothing
+    was found); a compaction that drops a signature (0).
+  - **0 to 2**: `--list` of one stream; the options and numbers above. **0 to 1**: a full disk on standard
+    output; `--repair` that leaves damage. **3 to 1**: a damaged journal no recovery record mends. **1 to
+    3**: `-d` and `--get` of damage the records mend. **2 to 0**: `--watch` where inotify is used up, which
+    now polls.
 - **On a Mac**, a refusal the privacy settings could have made names them as the likely
   cause (a file locked by its flags is named as that), and what comes out of a downloaded
   archive carries its quarantine, as with Archive Utility.
+
+## 1.2.2 (2026-12-23)
+
+Three fixes on 1.2.1. The format is unchanged. Two of them refuse, with status 2 and nothing written, what
+1.2.1 accepted and did not do.
+
+- **A password or key that would lock nothing is refused.** `--sync` and `--watch` given `-p`, `--pwfile`,
+  `--key` or `--to` where the archive was not there yet made it **in clear**, exit 0, and said nothing; `-c
+  --shards` with a password, and `-c` with `--key` alone, did the same. If you made an archive so,
+  `--locks <archive>` says "no locks": seal what should be sealed (`--seal <archive>
+  <path>... --lock <name> -p`) and `--compact` it, which drops the plain copies, or make it again with
+  `-c <folder> <archive> -p`; a copy made before then is still in clear. A sync into an archive that is there is unchanged.
+- **Two numbers a typo turned off.** `--expect-commit`, the check for a rolled-back archive, read `abc` or
+  `9x` as 0 and passed; `-r 5%` was read as 0 and made no recovery records. A value that cannot be read
+  is refused; `5%` is 5.
+- **A full disk on standard output ended 0.** `-c`, `-d` and `--get` to `-`, and the listings, lost their bytes
+  without a word when standard output was refused; the command now ends with status 1 and says so.
 
 ## 1.2.1 (2026-12-16)
 

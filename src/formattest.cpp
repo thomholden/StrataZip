@@ -126,7 +126,7 @@ golden(const chkf& chk, const QString& t) {
         if (k == "dir") {
             ok = treedig(f, &er) == e;
             const out v = run({"-v", f});
-            ok = ok && v.rc == 0;
+            ok = ok && (v.rc == 0 || (v.rc == 4 && v.e.contains("[lckclsomt]")));   // R1a: a lock read without its key is omitted, status 4
             if (QByteArray(g.nam).startsWith("recovery")) rcv = b;
         } else if (k == "one") {
             QFile in(f);
@@ -143,7 +143,7 @@ golden(const chkf& chk, const QString& t) {
             QFile in(f);
             ok = stratazip::sel::pprred(QString::fromLatin1(pp), ks).isEmpty() && treedig(f, &er, rg) == dg
                  && in.open(QIODevice::ReadOnly) && Z().arcsgv(in, stratazip::sel::pubof(ks), sv).oky_ && !sv.empty() && sv.back().oky_ && sv.back().all_
-                 && run({"-v", f}).rc == 0;
+                 && [&] { const out v = run({"-v", f}); return v.rc == 0 || (v.rc == 4 && v.e.contains("[lckclsomt]")); }();   // R1a: as above
         } else if (k == "rep") {                          // replicas' records: the tree, how many replicas, how many bases kept
             const QList<QByteArray> ps = e.split('|');
             const QByteArray in = info(f);
@@ -167,7 +167,7 @@ golden(const chkf& chk, const QString& t) {
             else if (w == "wref") ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && co.rc != 0 && (co.o + co.e).contains("later version") && rdall(cp) == b;
             else if (w.startsWith("mref:")) {
                 const out x = run({"-d", f, o});
-                ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && x.rc == 1 && x.e.contains(w.mid(5) + " member(s) left out") && co.rc != 0;
+                ok = treedig(f, &er) == ps[0] && run({"-v", f}).rc == 0 && x.rc == 4 && x.e.contains(w.mid(5) + " member(s): each holds a must-read field") && x.e.contains("[mbrnewomt]") && co.rc != 0;   // R1a batch 2: omitted, 4
             } else if (w == "aref") {
                 const out l = run({"--list", f});
                 ok = l.rc != 0 && l.e.contains("later version") && co.rc != 0 && rdall(cp) == b;

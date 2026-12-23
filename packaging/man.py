@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (C) 2026 Steven Thomas Holden
 #
-# Writes the manual page, docs/stratazip.1, from the program's own --version and --help, so the
-# page never says something the program does not. Run it after a build whenever --help changes:
+# Writes the manual page, docs/stratazip.1, from the program's own --version and --help all, so the
+# page never says something the program does not. Run it after a build whenever --help all changes:
 #
 #   python3 packaging/man.py build/stratazip > docs/stratazip.1
 #
@@ -12,7 +12,7 @@ import datetime, re, subprocess, sys
 
 exe = sys.argv[1]
 ver = subprocess.run([exe, '--version'], capture_output=True, text=True).stdout.strip()
-hlp = subprocess.run([exe, '--help'], capture_output=True, text=True)
+hlp = subprocess.run([exe, '--help', 'all'], capture_output=True, text=True)
 hlp = (hlp.stdout or hlp.stderr).rstrip('\n').split('\n')
 num = re.search(r'StrataZip (\d+\.\d+\.\d+)', ver).group(1)
 if hlp and hlp[0].startswith('StrataZip '):
@@ -33,13 +33,13 @@ def para(t):
 
 out = []
 w = out.append
-w('.\\" The StrataZip manual page, written by packaging/man.py from the program\'s --help.')
+w('.\\" The StrataZip manual page, written by packaging/man.py from the program\'s --help all.')
 w('.TH STRATAZIP 1 "" "StrataZip %s" "User Commands"' % num)
 w('.SH NAME')
 w('stratazip \\- measured compression, living archives, traceable data')
 w('.SH SYNOPSIS')
 w('.B stratazip')
-w('[\\fB\\-l\\fR \\fI1\\-10\\fR] [\\fIoptions\\fR] \\fImode\\fR \\fIarguments\\fR')
+w('\\fIcommand\\fR \\fIpaths\\fR [\\fIoptions\\fR]')
 w('.SH DESCRIPTION')
 w(para('StrataZip is an archiver. Each block of your data is tried against several coders, and '
        'the one that measures smallest on that block is kept: context mixing for text, code and '
@@ -54,7 +54,7 @@ w(para('A folder archive keeps living after it is made: it can be mounted as a d
        'damaged archive is mended; without them, damage is found and reported, never decoded '
        'into wrong bytes.'))
 w('.SH OPTIONS')
-w(para('This is the program\'s own --help, in full.'))
+w(para('This is the program\'s own --help all, in full; stratazip --help <command> gives one command\'s part of it.'))
 w('.PP')
 w('.nf')
 w('.ft CR')
@@ -97,14 +97,30 @@ w('.B 0')
 w('Done.')
 w('.TP')
 w('.B 1')
-w(para('Failed, or nothing found (--search, --diff, a --salvage that lost a file), or a '
-       '--two-way sync that kept a conflict.'))
+w(para('Failed after it started, or the answer was no: nothing found (--get, --search, a '
+       '--salvage that lost a file), damage the recovery records cannot mend, --diff found a '
+       'difference, a sync or a merge kept a '
+       "conflict, or a remote sync's connection broke."))
 w('.TP')
 w('.B 2')
-w(para('Not done: an error or a refusal. The archive is unchanged.'))
+w(para('Refused before it started: nothing written (a usage mistake, another writer holding the '
+       'archive, an archive not there or not an archive, an output it cannot write, a wrong key, '
+       'a shard or a reference it needs not found, --strict).'))
 w('.TP')
 w('.B 3')
-w(para('Done, but the archive needs --repair.'))
+w(para('Done, but the archive needs --repair: something was read from its copy or mended in '
+       'memory from the recovery records, and nothing is lost.'))
+w('.TP')
+w('.B 4')
+w(para('Done, but not whole: something omitted, and named on stderr (a file it cannot read or '
+       'make, one that changed while it was read, a mount not entered, a name that is not UTF-8, '
+       'a folder it cannot open, a lock not open, a shard of a catalog not found or not the one '
+       'listed, paths a route sends to a shard that no longer holds them, files a search could '
+       'not reach, a signature a compaction was not asked to renew).'))
+w('.PP')
+w(para('Every message on stderr ends with its code in brackets, such as [filbsyomt]: the thing it is '
+       'about, what about it, and what happened, whose last three letters give the status: nte and wrn 0, '
+       'fal 1, rfs and usg 2, rpr 3, omt 4. The guide lists every code.'))
 w('.SH SEE ALSO')
 G = 'https://github.com/thomholden/StrataZip/blob/main/'
 for say, url in [('The guide: six jobs walked through, with their real output.', G + 'docs/GUIDE.md'),

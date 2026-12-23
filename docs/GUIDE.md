@@ -2,7 +2,7 @@
 
 The [README](../README.md) describes each feature on its own. This guide shows how the
 features fit together on real jobs. Every command and every line of output below was copied
-from a run of StrataZip 1.2.0 on Linux (the line saying `-c` signed the backup is 1.2.1's,
+from a run of StrataZip 1.2.0 on Linux ("Listings as tables" is 1.3's; the line saying `-c` signed the backup is 1.2.1's,
 which signs what `-c` writes). The files are small samples made for the guide: a
 day of readings from a made-up weather station, a month of made-up application logs, and
 StrataZip's own source code and documents. So the sizes show how each job goes; they are
@@ -14,7 +14,8 @@ not benchmarks. For those, see [BENCHMARKS.md](BENCHMARKS.md).
 4. [Two machines, one archive](#4-two-machines-one-archive)
 5. [Find things without unpacking them](#5-find-things-without-unpacking-them)
 6. [When a disk goes bad](#6-when-a-disk-goes-bad)
-7. [Every option](#every-option)
+7. [Listings as tables](#listings-as-tables)
+8. [Every option](#every-option)
 
 ---
 
@@ -168,7 +169,7 @@ plain copies stay in the file until the next `--compact`, and the command says s
 ```
 $ stratazip --seal office.stz hr --lock hr --pwfile pw.txt
 sealed 2 file(s), 1 folder(s), 0 link(s), 884 bytes; commit #2, a new lock
-the plain copies stay in the file until --compact (and in any older copy of it, such as a backup)
+warning: the plain copies stay in the file until --compact (and in any older copy of it, such as a backup) [selcpywrn]
 $ stratazip --compact office.stz
 office.stz: compacted at level 4 (recorded in the archive): 2 commit(s) folded in; 18713 -> 17574 bytes (93.9%); 5 member(s), 42094 bytes of data; 0 segment(s) copied still compressed, 1 coded again; 0.03 s; locks: 1 sealed segment(s) copied shut, 0 lock(s) written afresh, 0 dropped (no ways in, no paths)
 $ stratazip --list office.stz
@@ -185,7 +186,12 @@ name,role,salary
 Avery,engineer,100000
 ```
 
-Without the password, `hr` is not even listed. On a mounted archive, `--unlock ~/office-drive
+Without the password, `hr` is not even listed. Anyone with the file can still see that there is a lock
+called `hr`, that a password opens it, how many sealed records it holds, how long they are, and when each
+commit was made; not the files' names, how many there are, or anything in them. If the password gets out,
+`--rotate office.stz --lock hr -p --add-password` asks for the old one and a new one and makes a new
+key; then `--compact office.stz -p`, with the new one, drops the records under the old key. A copy of the
+archive made before that still opens with the old password, so replace your backups too. On a mounted archive, `--unlock ~/office-drive
 hr` opens it and `--lock ~/office-drive hr` shuts it again, with the drive still mounted.
 [SECURITY.md](../SECURITY.md) says what a lock protects and what it does not.
 
@@ -231,6 +237,7 @@ $ stratazip --sync laptop shared.stz --two-way --replica laptop
 synced: 0 new, 1 changed (0 patched), 0 same data, 0 deleted; into the folder 1 written, 0 removed; 0 converged, 0 merged, 0 conflicts kept; 40 bytes in; quick check spared 1, hashed 1 (40 bytes); commit #7; 0.01 s
 $ stratazip --sync desktop shared.stz --two-way --replica desktop
 synced: 0 new, 1 changed (0 patched), 0 same data, 0 deleted; into the folder 0 written, 0 removed; 0 converged, 0 merged, 1 conflicts kept; 44 bytes in; quick check spared 1, hashed 1 (44 bytes); commit #9; 0.01 s
+failed: 1 conflict(s): changed on both sides, both kept, the other beside it: notes/list.txt (the archive's as notes/list.stz-conflict-20261126-163450-archive.txt) [cflkptfal]
 [exit 1]
 $ ls desktop/notes
 list.stz-conflict-20261126-163450-archive.txt
@@ -239,7 +246,9 @@ monday.txt
 ```
 
 **Across the network:** give the archive as `ssh://user@host/path/shared.stz` and only the
-archive's tail crosses the wire. `--watch` syncs on every change, at most every 30 seconds.
+archive's tail crosses the wire. `--watch` syncs on every change, at most every 30 seconds;
+each line it logs carries its code as any message does, a pass that fails is said and the watch
+goes on (it ends with status 1), and a first pass refused (a folder not there) ends it.
 
 ---
 
@@ -287,7 +296,9 @@ it cannot be reached, and StrataZip says so rather than cutting them:
   from its copy; nothing is lost), or damaged (with the byte and the commits out of reach).
 - `-v` says NEEDS REPAIR (exit **3**) when the recovery records mend the damage (it mends it
   in memory and reads every commit through it; nothing is lost), and FAIL (exit **1**) when
-  they cannot; every other command reads the tree it can reach, warns, and exits **3**.
+  they cannot. Every command that reads does the same: `-d`, `--get` and the listings read
+  through the recovery records and exit **3**, or read what they can reach, say what is lost,
+  and exit **1**.
 - No command writes to a damaged archive, or to one that needs a repair, until it is mended.
 - `--repair <archive> <copy>` mends the copy: commit records from their second copies,
   everything else from the recovery records. With recovery records (`-r 5` for 5%) a
@@ -311,7 +322,7 @@ $ stratazip -r 5 -c project safe.stz
       LZMA-class    1 block(s):      2095258 ->       434642 bytes (20.7%)
 $ printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' | dd of=safe.stz bs=1 seek=300000 conv=notrunc status=none
 $ stratazip -v safe.stz
-safe.stz: NEEDS REPAIR, 26 files, 0 directories, 0 links, 2095258 bytes; 0 stored once for more than one path, every SHA-256 checked; damaged (block 0 (bytes from 0): LZMA-class block corrupt), within its recovery records' reach: mended in memory, every commit read whole through them, nothing lost (--repair <archive> <copy> writes it back)
+safe.stz: NEEDS REPAIR, 26 files, 0 directories, 0 links, 2095258 bytes; 0 stored once for more than one path, every SHA-256 checked; damaged (block 0 (bytes from 0): LZMA-class block corrupt), within its recovery records' reach: mended in memory, every commit read whole through them, nothing lost (--repair <archive> <copy> writes it back) [arcdmgrpr]
 [exit 3]
 $ stratazip --repair safe.stz mended.stz
 1 damaged shard(s) rebuilt
@@ -319,8 +330,9 @@ $ stratazip -v mended.stz
 mended.stz: OK, 26 files, 0 directories, 0 links, 2095258 bytes; 0 stored once for more than one path, every SHA-256 checked
 ```
 
-`-v` exits 3, NEEDS REPAIR: everything was read, through the recovery records. `--repair`
-writes a mended copy and leaves the damaged one alone.
+`-v` exits 3, NEEDS REPAIR: everything was read, through the recovery records. `-d`, `--get` and the
+listings read through them too, and exit 3. `--repair` writes a mended copy and leaves the damaged
+one alone.
 
 Without recovery records, damage is still found, never decoded into wrong bytes. `--salvage`
 then keeps every file it can prove whole by its SHA-256, and names the ones it cannot. Smaller
@@ -332,7 +344,7 @@ $ stratazip -b 256 -c project plain.stz
       LZMA-class   10 block(s):      2095258 ->       491732 bytes (23.5%)
 $ printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' | dd of=plain.stz bs=1 seek=300000 conv=notrunc status=none
 $ stratazip -v plain.stz
-plain.stz: FAIL block 5 (bytes from 1081581): LZMA-class block corrupt
+plain.stz: FAIL block 5 (bytes from 1081581): LZMA-class block corrupt [arcdmgfal]
 [exit 1]
 $ stratazip --salvage plain.stz rescued.stz
 lost: shardtest.cpp: its bytes cannot be read whole
@@ -346,192 +358,623 @@ bad sector from lost files into a repair.
 
 ---
 
+## Listings as tables
+
+`--list`, `--sums`, `--diff`, `--log` and `--versions` give their rows for another program with
+`--jsonl` (JSON Lines, one object a line) or `--csv` (a first line of column names). A command has one
+set of columns, the same in both forms and in every row; a later version may add columns at the end
+of a row, before `escaped` where there is one, and never renames or removes one.
+
+`--versions` shows a history at once: each version of each file the archive still holds, and the
+commits it lived between. `#0` is the archive as first made, or as last compacted.
+
+```
+$ stratazip --versions site.stz
+site.stz: 7 version(s) of 5 path(s), over 2 commit(s) since the archive was made
+#0 until #2  l 0777            0 home -> index.html
+#0 and now   - 0644            6 index.html
+#0 and now   d 0755            0 reports
+#0 until #1  - 0644           14 reports/q1.txt
+#1 until #2  - 0644           14 reports/q1.txt
+#2 and now   - 0644           25 reports/q1.txt
+#1 and now   - 0644           14 reports/q2.txt
+$ stratazip --versions --jsonl site.stz reports/q1.txt | python3 -c "
+import sys, json
+for v in map(json.loads, sys.stdin):
+    print(v['from_commit'], v['to_commit'], v['size'], v['sha256'][:12])"
+0 1 14 a9f51ebd5a4c
+1 2 14 1376e3c8494b
+2 None 25 2a9299e14ede
+```
+
+To read one of them back, give its commit: `--at 1 --get site.stz reports/q1.txt q1.txt`.
+
+| Command | Columns, in order |
+|---|---|
+| `--list` | `path` `kind` `size` `mode` `mtime` `sha256` `target` `same_data` `lock` `uid` `gid` `user` `group` `device` `shard` `escaped` |
+| `--sums` | `path` `size` `sha256` `escaped` |
+| `--diff` | `path` `change` `by_time` `old_kind` `old_size` `old_mode` `old_mtime` `old_sha256` `old_target` `new_kind` `new_size` `new_mode` `new_mtime` `new_sha256` `new_target` `escaped` |
+| `--log` | `number` `name` `writer` `writer_label` `count` `time` `own_clock` `author_time` `committer_time` `added` `changed` `deleted` `members` `data_bytes` `bytes` `attic` `key_records` `sealed_unread` `signed` `closing` `replica` `index_only` |
+| `--versions` | `path` `kind` `size` `mode` `mtime` `sha256` `target` `lock` `from_commit` `from_name` `from_time` `to_commit` `to_name` `to_time` `escaped` |
+
+What they hold:
+
+- **A value that is not there** is `null` in JSON and an empty field in CSV: a folder has no size, a
+  file still held has no `to_commit`, a commit of a 1.2 archive has no name.
+- **`kind`** is `file`, `directory`, `link`, `pipe`, `socket`, `character device` or `block device`
+  (`device` is then its two numbers, `1:3`). `mode` is the permissions in octal, as text.
+- **Times** are UTC to the nanosecond, always the same length, so they sort as text:
+  `2026-12-23T12:40:44.101058934Z`.
+- **A version lives from `from_commit` until just before `to_commit`.** The rows alive at commit *n* are
+  those with `from_commit` ≤ *n* and `to_commit` above it or absent: the tree `--at n` gives.
+- **`lock`** names the open lock a file is in, absent for the plain tree. A file sealed at a commit ends
+  there in the plain tree and begins in the lock. `shard` is the shard's file, for a catalog.
+- **`change`** (`--diff`) is `added`, `removed`, `changed`, `kind`, `permissions`, or `unknown` for a path
+  that may be under a lock not open. `by_time` is true when only size and time were compared.
+- **`same_data`** is true for a file whose content is stored once for more than one path.
+- **`sealed_unread`** (`--log`) counts the commit's sealed parts of locks not open; `added`, `changed`
+  and `deleted` do not know what those did.
+- **Order**: by path, a path's versions by time; `--log` by commit.
+
+**Names.** A name is written exactly wherever the form can hold it, so two tables join on `path`. JSON
+holds any name that is UTF-8. CSV holds any that is UTF-8 without a control character (a line break
+in a name would break the row for many programs). Any other row has its names as messages print
+them (`\n`, `\x1b`, a backslash doubled), and says so: `escaped` is true.
+
+**What is omitted is never a row.** A lock not open, or a shard not found, is named on standard error
+with its code, and the status is 4, as for any reader. A pipe hides that status: in a shell script use
+`set -o pipefail`, or `--strict`, which refuses instead of leaving a lock's files out.
+
+`--json`, where a command has it (`--diff`, `--log`, `--info`, `--search`), is one document with the
+whole answer, as before.
+
+---
+
 ## Every option
 
-This is `stratazip --help` from 1.2.1, in full.
+This is `stratazip --help all` from `main` (1.3, in development), in full. `stratazip --help` alone is
+the first commands to know, and `stratazip --help <command>` one command's form with every option it takes.
+An option a command cannot keep is refused (`optcmbusg`), never ignored.
 
 ```
-StrataZip 1.2.1: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
-usage: stratazip [-l 1-10] [-e] [-F] [-b KiB] [-j threads] [-r percent] [-q] <mode>
-  -c, --compress    <in> <out>   "-" for stdin or stdout; <in> may be a directory
-      --from        <arc>        with a directory: the archive it replaces, for speed
-      --exclude <glob>, --exclude-from <file>   with a directory: leave out what matches a
-                                 name or a path (a folder and all under it), as --sync does
-      --no-owners                no owners written (also --sync, --compact)
-      --ref <archive>            an archive this one is built on (repeatable: a collection),
-                                 named in it by its content fingerprint
-      --fingerprint <archive>    the content fingerprint a --ref names an archive by
-      --resolve-refs <archive>   compact an archive built on references into one that needs none
-      --embed-refs <archive>     carry the reference files its blocks read inside it (every saving kept)
-      --shards <n>               with a directory: n shard archives (<out>.s1.stz ...) of about
-                                 equal bytes, and <out> a catalog routing each path to its shard
-      --add-shard <catalog> <archive>...   archives added to a catalog (made if missing), or
-                                 refreshed when listed; each has its own writer, newest wins
-      --shard-dir <dir>          where shards are looked for when not beside the catalog
-      --group-alike              near-copies of dense files (images, archives, noise) kept
-                                 together across the whole tree, so they are coded as one
-                                 (to be the default at levels 7 to 10; --no-group-alike: never)
-      --read-back                the new archive read back and checked before it takes its
-                                 name (also --compact, --repair, --salvage): on a failure the
-                                 old one stands and the command says why
-  -d, --decompress  <in> <out> [path...]   a directory archive into the directory <out>;
-                                 with paths, only those files and folders
-      --list        <in>         the members of a directory archive
-      --get         <in> <path> <out>   one member of a directory archive; a folder is
-                                 written as the directory <out>
-      --log         <in> [path]  every commit the archive holds: its number, time, what it
-                                 added (+), changed (~) and deleted (-), its bytes, whether a
-                                 signature reaches it, the replica that made it; with a path,
-                                 the commits that touched it or anything under it; --json.
-                                 After a compaction the history starts again (it says so)
-      --at <commit|time>         with --list, -d, --get, --sums, --diff, --info and --mount:
-                                 the archive as it stood after that commit (0 the base; now;
-                                 a time, 2026-11-18T23:15 local or with Z, or @<seconds>: the
-                                 last commit at or before it). --diff takes it twice: the old
-                                 side's, then the new side's (one: what changed since). A mount
-                                 at a commit is read-only
-      --info        <in>...      what an archive is made of, without decoding it: its
-                                 coders, properties and feature bits, its state (whole, a
-                                 torn tail, needs --repair, damaged), the journal, the locks,
-                                 how far the signatures reach, the attic, the replicas and
-                                 the search index; with --json, all of it as JSON, and a
-                                 directory's members with their sizes, times and SHA-256s
-  -v, --verify      <in>...      decode and check, writing nothing; exit 0 OK, 3 NEEDS REPAIR
-                                 (nothing lost: damage the recovery records mend is mended in
-                                 memory and read through; --repair writes it back), 1 FAIL
-      --quick                    -v without decoding: every record framed, every CRC no decoder
-                                 is needed for, the base's digest, each commit's SHA-256, each
-                                 recovery record's shards; says what it did not check. With
-                                 --pubkey <key> (after -v), the signatures too. DAMAGED where
-                                 only a decoder can say whether a file is lost (exit 1)
-  -x, --repair      <in> <out>   repair a copy from the recovery records (and commit records
-                                 from their copies)
-      --salvage     <in> <out>   a new archive of every file that can still be read from a
-                                 damaged one, and a list of what was lost
-  locks and signatures (the seal):
-      --keygen <name> [--paper] [--restore <file>]   a key set: <name>.key and <name>.pub
-      --seal <in> <path>... --lock <name>   seal files or folders (-p, --to for a new lock)
-      --unseal <in> <path>...      open them back (-p or --key)
-      --relock <in> --lock <name>  add a way in (--add-password, --to), or remove one
-                                 (--remove-password, --remove-pwfile <f>, --remove-key <id>);
-                                 removing a way in is not revocation (who had it may have kept
-                                 the key): --rotate is
-      --rotate <in> --lock <name>  a new key (its ways: --add-password, --to)
-      --locks <in>                 the locks, their ways in and sizes
-      --sign <key> <in>; --verify-sig <pub> <in> (says how far the signatures reach)
-      --sign-with <key>            a command signs once, after its last commit; the drive
-                                 at unmount, when a lock is shut, and every --sign-every s
-                                 (300; 0: every commit). Ed25519ph and ML-DSA-65; verifying
-                                 needs both, and so an hcy4pub key: --pubkey <key>
-      --sign-pwfile <f>            the signing key's password from a file of its own (--pwfile
-                                 is then the lock's or --key's; with --sign-with alone it is the key's)
-      --pad                        a new lock padded: sealed lengths say little (at most 12% more)
-    on a mounted archive (its control socket):
-      --unlock <mountpoint> <lock> (-p or --key); --lock <mountpoint> <lock>
-      --seal <path>... --lock <name>, --unseal <path>..., --seal-dir <path> --lock <name>
-      -c <dir> <out> -p | --to <pub>   a whole tree sealed
-      -p, --pwfile <f>, --key <f>, --to <pub>, --kdf <cost>, --expect-commit <n>
-  -k, --check       <in>...      round trip in memory, report ratio and speed
-      --mount       <in> <dir>   serve a directory archive as a drive (Linux), until
-                                 --umount <dir> or Ctrl-C; read-only unless --rw (a one-stream
-                                 archive does not mount: archive a folder)
-      --umount      <dir>        end a mount
-      --compact     <in>         fold the journal a writable mount appended into a new
-                                 archive at the archive's own level (or -l), unchanged
-                                 segments copied still compressed; replaces it by one
-                                 rename, so a crash leaves the old or the new
-      --sums        <in>         every file's SHA-256 as sha256sum writes it, from the
-                                 archive's index, decoding nothing: for sha256sum -c
-      --diff        <a> <b>      what changed from a to b, each an archive or a folder,
-                                 without unpacking: A added, D removed, M changed, T another
-                                 kind, P permissions only; by size and time as the quick
-                                 check, or with --hash by SHA-256; exit 0 the same, 1 not
-      --analyze     <path>       what the analysis sees in a file (or each file of a
-                                 folder) and the coder each level takes; --estimate adds
-                                 sizes at levels 4, 5 and 9 from samples; --json for tools;
-                                 "cut as" is the kind a file is given in a folder (text,
-                                 table, picture, audio, DNA, code, binary, compressed or
-                                 stored by signature); "shares blocks with" names the files
-                                 it would share a block with at the level given (-l)
-  sync:
-      --sync <dir> <arc>         the folder into the archive: one commit of what changed (the
-                                 quick check, then the hash); a missing archive is made
-        --two-way                both ways through the archive, which remembers what each
-                                 folder last agreed to (nothing is written in the folder but
-                                 its files); one change propagates, the same change
-                                 converges, texts merge (diff3), other conflicts keep both;
-                                 --replica <name> names the folder (else machine and path)
-        --confirm-deletions      allow a sync that deletes more than half of the tree's files
-        <arc> = ssh://[user@]host[:port]/path   remote: only the archive's tail crosses
-        -n (the plan only), --compact, --exclude <glob>, --prefer newer|local|archive,
-        --no-merge, --fsync, --patch-min MiB (default 1), --plain-ok, --ssh <cmd>,
-        --remote-cmd <prog>, -p/--key (open locks), --sign-with <key>
-      --watch <dir> <arc>        --sync on every change, at most every --commit-interval s
-                                 (default 30); --compact-every 7d; --two-way; --unit: a
-                                 systemd user unit for it
-      --merge <a> <b>            b's changes since their common commit fused into a
-      --serve <arc>              the far side of a remote sync (stdin and stdout)
-      --compact --replica-age <days>   a folder not synced for that long is forgotten (180)
-      --compact --forget-replicas      every folder forgotten: an archive to give away
-  search:
-      -c <dir> <out> --index     index the text files as it archives (every commit after keeps
-                                 the index current; compaction writes it again)
-      --index <arc>              index an archive, or bring its index up to date
-      --search "words" <arc>     the files that match, ranked by BM25, nothing decoded;
-                                 --top <n> (default 20), --json, --snippets (each hit's best
-                                 line, decoded), -p/--key (sealed files of open locks too)
-        --passages               passages for a language model instead of files: the best
-                                 files' text cut into paragraphs, ranked (BM25 and the embedding)
-                                 and spread (MMR: a passage like one chosen gives way); --top <n>
-                                 passages (10), --files <n> read (20), --budget <words>, --json
-                                 (each with its path, bytes, lines, scores and text)
-      --similar <path> <arc>     the files most like that one (by a hashed embedding of words)
-      --test                     self-test, quick (seconds): the golden archives, round trips,
-                                 the ciphers' known answers, damage found and mended
-      --test=medium              more (minutes): damage at every byte of small archives,
-                                 crash loops, locks and signatures
-  -t, --test=full                all of it (about an hour; what each build is checked with);
-                                 what needs a mount or more is said and skipped if unavailable
-options:
-  -l 1-10                        level (default 4): 1 to 3 fast both ways; 4 about xz -6's
-                                 size, slower to make, as fast to open; 5 and 6 smaller on
-                                 text and tables, slower to open; 7 for strength, 9 for the
-                                 smallest file at a practical pace
-  -e, --extreme                  level 10: every resource for the last bits; tables sized to
-                                 the free memory (at most 75% of it); decoding needs the same
-                                 memory per thread, and fewer threads if memory is short
-  -F, --compress-all             code everything, even data as dense as noise
-      --same-owner               with -d: owners (by name, else number) and hard links given
-                                 back, as root always
-      --format 9                 StrataZip 1.1's format (levels 1 to 3), for an archive that
-                                 must go to a 1.1: no properties, journal, locks or sync
-                                 (archives, encrypted data), which levels 1 to 9 store as it is
-  -b KiB                         block size (default 4096; 16384 at level 4; 65536 at
-                                 levels 5 and 6; 8192 at level 9; 262144 at level 10)
-  -j threads                     worker threads (default all)
-  -r percent                     recovery record, 0 to 100 (default 0): with one, --repair mends
-                                 a damaged byte to the original; without, damage is found and
-                                 said, no writer touches the archive, --salvage keeps the rest
-  -q, --quiet                    no report after compressing
-mount options:
+StrataZip 1.2.90: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
+usage: stratazip <command> <paths> [options]
+One command a line; options before or after it. An option given twice counts as given last, unless it is
+repeatable. A path that starts with - is written ./-name. An option a command cannot keep is refused.
+
+make and open:
+  -c, --compress <in> <out>      archive a file or a folder; "-" for stdin or stdout. A folder given
+                                 -p or --to is sealed whole.
+  -d, --decompress <archive> <out> [path...]
+                                 extract it: a folder's archive into the directory <out>; with
+                                 paths, only those files and folders.
+  --get <archive> <path> <out>   one member of a folder's archive; a folder is written as the
+                                 directory <out>.
+  --compact <archive>            fold the commits appended to an archive into a new one at the
+                                 archive's own level (or -l), unchanged segments copied still
+                                 compressed; it replaces the old by one rename, so a crash leaves
+                                 the old or the new. A signature it was not asked to renew
+                                 (--sign-with) is named, and the status is 4.
+  --upgrade <archive>            give an archive an older version made lasting names for its
+                                 commits; after it, StrataZip 1.2 can read the archive but no longer
+                                 write it. With --compact, as it compacts.
+
+list and look back:
+  --list <archive>               the members of a folder's archive.
+  --sums <archive>               every file's SHA-256 as sha256sum writes it, from the archive's
+                                 index, decoding nothing: for sha256sum -c.
+  --diff <a> <b>                 what changed from a to b, each an archive or a folder, without
+                                 unpacking: A added, D removed, M changed, T another kind, P
+                                 permissions only, ? perhaps under a lock not open; by size and time
+                                 as the quick check, or with --hash by SHA-256; exit 0 the same, 1
+                                 not.
+  --log <archive> [path]         every commit the archive holds: its number, time, what it added
+                                 (+), changed (~) and deleted (-), its bytes, whether a signature
+                                 reaches it, the replica that made it, whether it is the search
+                                 index's own; with a path, the commits that touched it or anything
+                                 under it. After a compaction the history starts again (it says so).
+  --versions <archive> [path]    every version of every path (or of one, or a folder's) that the
+                                 archive still holds: what it was, and from which commit until
+                                 which.
+  --info <archive>...            what an archive is made of, without decoding it: its coders,
+                                 properties and feature bits, its state (whole, a torn tail, needs
+                                 --repair, damaged), the journal, the locks, how far the signatures
+                                 reach, the attic, the replicas and the search index; with --json,
+                                 all of it as JSON, and a directory's members with their sizes,
+                                 times and SHA-256s.
+  --analyze <path>               what the analysis sees in a file (or each file of a folder) and the
+                                 coder each level takes; "cut as" is the kind a file is given in a
+                                 folder (text, table, picture, audio, DNA, code, binary, compressed
+                                 or stored by signature); "shares blocks with" names the files it
+                                 would share a block with at the level given (-l).
+  -k, --check <file>...          round trip in memory, and report ratio and speed.
+
+check and mend:
+  -v, --verify <archive>...      decode and check, writing nothing; exit 0 OK, 3 NEEDS REPAIR
+                                 (nothing lost: damage the recovery records mend is mended in memory
+                                 and read through, as -d, --get and the listings do; --repair writes
+                                 it back), 1 FAIL.
+  -x, --repair <archive> <out>   a copy repaired from the recovery records (and commit records from
+                                 their copies); damage no record reaches is named, exit 1.
+  --salvage <archive> <new archive>
+                                 a new archive of every file that can still be read from a damaged
+                                 one, and a list of what was lost.
+
+the drive:
+  --mount <archive> <dir>        serve a folder's archive as a drive (Linux), until --umount <dir>
+                                 or Ctrl-C; read-only unless --rw (a one-stream archive does not
+                                 mount: archive a folder).
+  --umount <dir>                 end a mount.
+
+sync:
+  --sync <folder> <archive>      the folder into the archive: one commit of what changed (the quick
+                                 check, then the hash); a missing archive is made. <archive> may be
+                                 ssh://[user@]host[:port]/path: only the archive's tail crosses.
+  --watch <folder> <archive>     --sync on every change, at most every --commit-interval seconds
+                                 (30).
+  --merge <a> <b>                b's changes since their common commit fused into a.
+  --serve <archive>              the far side of a remote sync (stdin and stdout).
+
+locks and signatures:
+  --keygen <name>                a key set: <name>.key (secret, locked by a password) and <name>.pub
+                                 (to share).
+  --pubkey <key>                 the public key (hcy4pub) of a secret key file.
+  --seal <archive> <path>... --lock <name>
+                                 seal files or folders under a lock (-p, --to for a new one). On a
+                                 mount: --seal <path>... --lock <name>.
+  --unseal <archive> <path>...   open them back (-p or --key). On a mount: --unseal <path>...
+  --relock <archive> --lock <name>
+                                 add a way in (--add-password, --to), or remove one
+                                 (--remove-password, --remove-pwfile, --remove-key); removing a way
+                                 in is not revocation (who had it may have kept the key): --rotate
+                                 is.
+  --rotate <archive> --lock <name>
+                                 a new key for a lock; its ways in are --add-password, --to.
+  --locks <archive>              the locks, their ways in and sizes.
+  --unlock <mountpoint> <lock>   open a lock on a mounted archive (-p or --key).
+  --lock <mountpoint> <lock>     shut a lock on a mounted archive. (Given first; anywhere else
+                                 --lock is the option.)
+  --seal-dir <path in a mount> --lock <name>
+                                 a folder of a mounted archive sealed, and what is put in it from
+                                 then on.
+  --sign <key> <archive>         sign an archive as it stands: Ed25519ph and ML-DSA-65; verifying
+                                 needs both.
+  --verify-sig <pub> <archive>   check the signatures by a public key, and say how far they reach.
+
+search:
+  --index <archive>              index an archive's text files, or bring its index up to date. With
+                                 -c or --sync, as they write.
+  --search "words" <archive>     the files that match, ranked by BM25, nothing decoded; -p or --key
+                                 reaches the sealed files of open locks too.
+  --similar <path> <archive>     the files most like that one (by a hashed embedding of words).
+
+archives built on others, and shards:
+  --fingerprint <archive>        the content fingerprint a --ref names an archive by.
+  --embed-refs <archive>         carry the reference files its blocks read inside it (every saving
+                                 kept).
+  --add-shard <catalog> <archive>...
+                                 archives added to a catalog (made if missing), or refreshed when
+                                 listed; each has its own writer, newest wins.
+
+StrataZip itself:
+  --test, --test=quick, --test=medium, --test=full, -t
+                                 the self-test: quick (seconds: the golden archives, round trips,
+                                 the ciphers' known answers, damage found and mended); =medium more
+                                 (minutes: damage at every byte of small archives, crash loops,
+                                 locks and signatures); =full, or -t, all of it (about an hour; what
+                                 each build is checked with). What needs a mount or more is said and
+                                 skipped if unavailable.
+  --kernels                      the processor paths this machine takes, each checked against the
+                                 plain one.
+  --version                      the version, and the formats it writes and reads.
+  --help, -h [<command> | all]   the first commands to know; one command's form and options; or
+                                 everything.
+
+options, making an archive:
+  -l <1-10>                      the level (default 4): 1 to 3 fast both ways; 4 about xz -6's size,
+                                 slower to make, as fast to open; 5 and 6 smaller on text and
+                                 tables, slower to open; 7 for strength, 9 for the smallest file at
+                                 a practical pace; 10 is -e. With -c, --sync, --watch, --merge,
+                                 --compact, --salvage, --seal, --unseal, --rotate, --seal-dir,
+                                 --embed-refs, --add-shard, --analyze and -k.
+  -e, --extreme                  level 10: every resource for the last bits; tables sized to the
+                                 free memory (at most 75% of it); decoding needs the same memory per
+                                 thread, and fewer threads if memory is short; a reader refuses only
+                                 when the machine's whole memory is too small, and says so when what
+                                 is free now is short. With -c, --sync, --watch, --compact,
+                                 --salvage, --analyze and -k.
+  -F, --compress-all             code everything, even data as dense as noise (archives, encrypted
+                                 data), which levels 1 to 9 store as it is. With -c, --sync,
+                                 --watch, --compact, --salvage, --analyze and -k.
+  -b <KiB>                       the block size, 64 to 1048576 (default 4096; 16384 at level 4;
+                                 65536 at levels 5 and 6; 8192 at level 9; 262144 at level 10). An
+                                 archive keeps the one it was made with. With -c, --sync, --watch,
+                                 --analyze and -k.
+  -r <percent>                   recovery records, 0 to 100 (default 0): with one, --repair mends a
+                                 damaged byte to the original; without, damage is found and said, no
+                                 writer touches the archive, --salvage keeps the rest. An archive
+                                 keeps the percentage it was made with. With -c, --sync, --watch,
+                                 --salvage, --add-shard and -k.
+  --from <archive>               the archive this one replaces, for speed: what has not changed is
+                                 copied from it. With -c of a folder.
+  --exclude <glob>               leave out what matches a name or a path (a folder and all under
+                                 it); repeatable. With -c of a folder, -c of a folder given -p or
+                                 --to, -c with --shards, --sync and --watch.
+  --exclude-from <file>          the same, one glob a line. With -c of a folder, -c of a folder
+                                 given -p or --to, -c with --shards, --sync and --watch.
+  --no-owners                    no owners in what it writes. (-c records owners, and so does a
+                                 --sync that makes the archive; what later syncs write has none.)
+                                 With -c of a folder, -c of a folder given -p or --to, -c with
+                                 --shards, --sync, --watch, --merge, --compact, --salvage, --seal,
+                                 --unseal and --rotate.
+  --one-file-system              enter no file system mounted inside the folder. With -c of a
+                                 folder, -c of a folder given -p or --to, -c with --shards, --sync
+                                 and --watch.
+  --cross-mounts                 enter network and FUSE mounts inside it too (else omitted, named).
+                                 With -c of a folder, -c of a folder given -p or --to, -c with
+                                 --shards, --sync and --watch.
+  --group-alike                  near-copies of dense files (images, archives, noise) kept together
+                                 across the whole tree, so they are coded as one. With -c of a
+                                 folder, -c with --shards, --sync, --watch, --compact, --salvage and
+                                 --analyze.
+  --no-group-alike               never (as today, unless --group-alike is given). With -c of a
+                                 folder, -c of a folder given -p or --to, -c with --shards, --sync,
+                                 --watch, --compact, --salvage and --analyze.
+  --read-back                    the new archive read back and checked before it takes its name: on
+                                 a failure the old one stands and the command says why. With -c of
+                                 one file, -c of a folder, -c of a folder given -p or --to,
+                                 --compact, -x and --salvage.
+  --format <9|11>                9: StrataZip 1.1's format (levels 1 to 3), for an archive that must
+                                 go to a 1.1: no properties, journal, locks or sync. With -c of one
+                                 file, -c of a folder, -c of a folder given -p or --to, -c with
+                                 --shards and -k.
+  --resolve-refs                 compact an archive built on references into one that needs none.
+                                 With --compact.
+  --replica-age <days>           a compaction forgets a folder not synced for that long (180; 0
+                                 keeps every one). With --compact, --sync, --watch and --mount --rw.
+  --forget-replicas              a compaction forgets every folder: an archive to give away. With
+                                 --compact, --sync, --watch and --mount --rw.
+
+options, reading one:
+  --at <commit|time>             the archive as it stood after that commit (0 the base; now; a time,
+                                 2026-11-18T23:15 local or with Z, or @<seconds>: the last commit at
+                                 or before it). A time before the archive began is refused, with
+                                 when it began. --diff takes it twice: the old side's, then the new
+                                 side's (one: what changed since). A mount at a commit is read-only.
+                                 With -d, --get, --list, --sums, --diff, --info and --mount.
+  --same-owner                   owners (by name, else number) and hard links given back, as root
+                                 always. With -d and --get.
+  --jsonl, --csv                 the listing as a table, a row a line, the same columns always
+                                 (docs/GUIDE.md names them); what is omitted is said on standard
+                                 error with its code (status 4), never as a row. With --list,
+                                 --sums, --diff, --log and --versions.
+  --json                         one JSON document. With --diff, --log, --info, --analyze, --search
+                                 and --similar.
+  --hash                         compare contents by SHA-256. With --diff.
+  --estimate                     add sizes at levels 4, 5 and 9 from samples. With --analyze.
+  --quick                        without decoding: every record framed, every CRC no decoder is
+                                 needed for, the base's digest, each commit's SHA-256, each recovery
+                                 record's shards; says what it did not check. DAMAGED where only a
+                                 decoder can say whether a file is lost (exit 1). With -v.
+  --pubkey <key>                 after -v --quick: the signatures too. With -v.
+  --expect-commit <n[:sha256]>   refuse an archive whose last commit is older than the one named, or
+                                 another: it may have been rolled back. With the commands that open
+                                 an archive, --sign and --verify-sig.
+
+options, the drive:
   --rw                           writable: changes go into a journal appended to the archive,
-                                 committed on fsync, every --commit-interval seconds and at
-                                 unmount; a crash costs only what was written since
-  --commit-interval s            default 5; 0 commits only on fsync, 256 MiB staged, unmount
-  --fast-fsync                   an fsync commits its file alone; a patch's SHA-256 is left
-                                 pending until the next whole commit (the archive gets the
-                                 must-read bit "pending hashes" until --compact)
-  --allow-other, --no-allow-other  other users may enter, their permissions checked against
-                                 the owners kept (on as root; otherwise needs user_allow_other)
-  --journal-level 1-9            the level changes are coded at (default 4)
-  --compact-on-unmount           compact the archive when the mount ends (as --compact)
-  --cache MiB                    decoded blocks kept (default a quarter of free memory, at most 1 GiB)
-  -v, --verify                   check a file's SHA-256 before serving any of it
-exit status:
-  0 done; 1 failed, or nothing found (--search, --diff, --salvage that lost a file), or a
-  --two-way sync that kept a conflict; 2 not done (an error or a refusal; the archive unchanged);
-  3 done, but the archive needs --repair: its journal is damaged (the commits after the damage
-  are out of reach, and what was read is the tree before it), or a commit, the properties or a
-  record header was read from its copy; 4 done, but not whole: something was left out and named
-  on stderr (a name that is not UTF-8, a folder it cannot open, a lock not opened)
+                                 committed on fsync, every --commit-interval seconds and at unmount;
+                                 a crash costs only what was written since. With --mount.
+  --commit-interval <seconds>    the drive's: default 5; 0 commits only on fsync, 256 MiB staged,
+                                 unmount. --watch's: default 30. With --mount --rw and --watch.
+  --fast-fsync                   an fsync commits its file alone; a patch's SHA-256 is left pending
+                                 until the next whole commit (the archive gets the must-read bit
+                                 "pending hashes" until --compact). With --mount --rw.
+  --allow-other, --no-allow-other
+                                 other users may enter, their permissions checked against the owners
+                                 kept (on as root; otherwise needs user_allow_other). With --mount.
+  --journal-level <1-9>          the level changes are coded at (default 4). With --mount --rw.
+  --compact-on-unmount           compact the archive when the mount ends (as --compact). With
+                                 --mount --rw.
+  --cache <MiB>                  decoded blocks kept, 16 or more (default a quarter of free memory,
+                                 at most 1 GiB). With --mount.
+  --no-use-record                keep no record of which files are read. With --mount --rw.
+  -v, --verify                   check a file's SHA-256 before serving any of it. With --mount.
+
+options, the sync:
+  -n, --dry-run                  the plan only: nothing written. With --sync, --watch, --merge,
+                                 --compact, --list, --log, --versions, --sums, --diff, --analyze,
+                                 --info, -k, -v, --locks, --verify-sig, --pubkey, --fingerprint,
+                                 --search and --similar.
+  --two-way                      both ways through the archive, which remembers what each folder
+                                 last agreed to (nothing is written in the folder but its files);
+                                 one change propagates, the same change converges, texts merge
+                                 (diff3), other conflicts keep both. With --sync and --watch.
+  --replica <name>               names the folder (else machine and path). With --sync and --watch.
+  --confirm-deletions            allow a sync that deletes more than half of the tree's files. With
+                                 --sync and --watch.
+  --compact                      compact after it. With --sync and --watch.
+  --prefer <newer|local|archive>
+                                 which side keeps the name in a conflict. With --sync, --watch and
+                                 --merge.
+  --no-merge                     no text merge: a file changed on both sides is a conflict. With
+                                 --sync, --watch and --merge.
+  --fsync                        sync each file it writes into the folder. With --sync and --watch.
+  --patch-min <MiB>              files this large are patched, not written whole (default 1). With
+                                 --sync and --watch.
+  --plain-ok                     sync though a file could go into the plain tree: a lock not open
+                                 may hold its path, or no lock holds its folder. With --sync and
+                                 --watch.
+  --ssh <command>                the ssh to run. With --sync with ssh://.
+  --remote-cmd <program>         stratazip's name on the far side. With --sync with ssh://.
+  --compact-every <time>         compact as it goes: 90s, 30m, 12h, 7d. With --watch.
+  --unit                         print a systemd user unit for this watch, with the options given.
+                                 With --watch.
+  --poll                         a pass every interval (always so on macOS), for a network or FUSE
+                                 mount whose changes the kernel misses. With --watch.
+
+options, locks and signatures:
+  -p, --password                 a password, asked for. With the commands that open an archive, -c
+                                 of a folder given -p or --to, --unlock and --seal-dir.
+  --pwfile <file>                a password read from a file: the lock's, --key's or --sign-with's.
+                                 With the commands that open an archive, -c of a folder given -p or
+                                 --to, -c of a folder, --unlock, --seal-dir, --keygen, --sign and
+                                 --pubkey.
+  --key <file>                   a secret key that opens a lock; repeatable. With the commands that
+                                 open an archive, --unlock and --seal-dir.
+  --to <pub>                     a public key that will open the lock; repeatable. With -c of a
+                                 folder given -p or --to, --seal, --relock, --rotate and --seal-dir.
+  --lock <name>                  the lock meant; for a reader, the one lock to open (else every lock
+                                 the key opens). With the commands that open an archive, -c of a
+                                 folder given -p or --to and --seal-dir.
+  --kdf <interactive|moderate|sensitive>
+                                 what a guess at a password costs (moderate). With -c of a folder
+                                 given -p or --to, --seal, --relock, --rotate, --seal-dir and
+                                 --keygen.
+  --pad                          a new lock padded: sealed lengths say little (at most 12% more).
+                                 With -c of a folder given -p or --to, --seal, --rotate and
+                                 --seal-dir.
+  --add-password                 a new password as a way in, asked for. With --relock and --rotate.
+  --remove-password              a password's way in removed, asked for. With --relock.
+  --remove-pwfile <file>         the same, read from a file. With --relock.
+  --remove-key <id|pub>          a key's way in removed; repeatable. With --relock.
+  --paper                        print a paper key too, which makes the whole key set again. With
+                                 --keygen.
+  --restore <file>               make the key set from a paper key. With --keygen.
+  --sign-with <key>              the command signs once, after its last commit; the drive at
+                                 unmount, when a lock is shut, and every --sign-every seconds.
+                                 Ed25519ph and ML-DSA-65; verifying needs both, and so an hcy4pub
+                                 key: --pubkey <key>. With -c of a folder, -c of a folder given -p
+                                 or --to, -c of one file, --sync, --watch, --merge, --compact,
+                                 --upgrade, --mount --rw, --seal, --unseal, --relock, --rotate,
+                                 --index and --embed-refs.
+  --sign-pwfile <file>           the signing key's password from a file of its own (--pwfile is then
+                                 the lock's or --key's; with --sign-with alone it is the key's).
+                                 With -c of a folder, -c of a folder given -p or --to, -c of one
+                                 file, --sync, --watch, --merge, --compact, --upgrade, --mount --rw,
+                                 --seal, --unseal, --relock, --rotate, --index and --embed-refs.
+  --sign-every <seconds>         how often the drive signs (300; 0: every commit). With --mount
+                                 --rw.
+
+options, search:
+  --index                        index the text files as it archives (every commit after keeps the
+                                 index current; compaction writes it again). With -c of a folder, -c
+                                 of a folder given -p or --to, -c with --shards and --sync.
+  --top <n>                      how many (20 files, 10 passages; 0: all). With --search and
+                                 --similar.
+  --snippets                     each hit's best line, decoded. With --search.
+  --brute                        from the files themselves, no index needed: slow, and what the
+                                 index is checked against. With --search and --similar.
+  --passages                     passages for a language model instead of files: the best files'
+                                 text cut into paragraphs, ranked (BM25 and the embedding) and
+                                 spread (MMR: a passage like one chosen gives way); with --json,
+                                 each with its path, bytes, lines, scores and text. With --search.
+  --files <n>                    with --passages: how many files are read (20). With --search.
+  --budget <words>               with --passages: at most this many words. With --search.
+
+options, references and shards:
+  --ref <archive>                an archive this one is built on (repeatable: a collection), named
+                                 in it by its content fingerprint; for a reader, where to find it.
+                                 With the commands that open an archive, -c of a folder, -c of a
+                                 folder given -p or --to and -c with --shards.
+  --shards <n>                   n shard archives (<out>.s1.stz ...) of about equal bytes, and <out>
+                                 a catalog routing each path to its shard. With -c with --shards.
+  --shard-dir <dir>              where shards are looked for when not beside the catalog. With -d,
+                                 --get, --list, --info, -v, --diff, --mount, --search and --similar.
+  --upgrade                      lasting names for the commits, as it compacts. With --compact.
+
+options, every command:
+  -j <threads>                   worker threads, at most (default 0: all).
+  --memory <size>                the memory budget, for making and reading alike (MiB, or with K, M,
+                                 G or T: --memory=12G); otherwise what the system says is available.
+  --strict                       refuse, writing nothing, where something would be omitted.
+  -q, --quiet                    no report. What was omitted, and every line with a code, is still
+                                 said.
+
+exit status: one table for every command; each message on stderr ends with its code, whose
+  last three letters give the status:
+  0 done (a note, a warning); 1 failed after it started, or the answer was no: nothing found
+  (--get, --search, --salvage that lost a file), damage the recovery records cannot mend, --diff
+  found a difference, a sync or a merge kept a conflict, or a remote sync's connection broke;
+  2 refused before it started: nothing written (a usage mistake, another writer holding the
+  archive, an archive not there or not an archive, one a later version wrote that this one cannot
+  read or write faithfully, an output it cannot write, a wrong key, a commit not the one
+  --expect-commit names, too little memory, a shard or a reference it needs not found, --strict);
+  3 done, but the archive needs --repair: a commit, the properties or a record header was read from
+  its copy, or damage was mended in memory from the recovery records, and nothing is lost;
+  4 done, but not whole: something omitted and named on stderr (a file it cannot read or make,
+  one that changed while read, a mount not entered, a name that is not UTF-8, a folder it cannot
+  open, a lock not open or of a later version, a member a later version must read, a shard of a
+  catalog not found or not the one listed, paths a route sends to a shard that no longer holds
+  them, files a search could not reach, a signature a compaction was not asked to renew)
 ```
+
+<!-- codes -->
+## Messages and their codes
+
+Every message StrataZip prints on stderr ends with a code in brackets: three three-letter parts, the thing the message is about, what about it, and what happened (`filbsyomt`: a file, busy, omitted). Its name is the same read the other way round (OMITTED-BUSY-FILE). The last part gives the exit status: `nte` NOTE (0), `wrn` WARNING (0), `omt` OMITTED (4), `fal` FAILED (1), `rpr` REPAIR (3), `rfs` REFUSED (2), `usg` USAGE (2). A line of `-v` ends with its code too (`NEEDS REPAIR` with `arcdmgrpr`, `FAIL` with its failure's own). A code is never renamed or reused; this table is written from the program's own list.
+
+| Code | Name | Status | Cause | What to do |
+|---|---|---|---|---|
+| `arcbsyrfs` | REFUSED-BUSY-ARCHIVE | 2 | another writer holds the archive (a writable mount, a watch, a sync or a compaction): nothing written | run it again when the other writer is done; --umount a writable mount |
+| `arcdfrrfs` | REFUSED-DIFFERENT-ARCHIVE | 2 | the two archives are not copies of one archive (their bases differ: a compaction makes a new one), so they cannot be merged | sync the folder into the one you keep instead |
+| `arcdmgfal` | FAILED-DAMAGED-ARCHIVE | 1 | a block, record or header of the archive was found damaged once reading had begun (its CRC, a length, a field out of range) | -v says how much; --repair mends it if the archive has recovery records (-r), --salvage keeps every file that still reads |
+| `arcdmgrfs` | REFUSED-DAMAGED-ARCHIVE | 2 | a writer met an archive that needs --repair (a commit, the properties or a header read from its copy): nothing was written over it | --repair <archive> <copy>, then write to the copy |
+| `arcdmgrpr` | REPAIR-DAMAGED-ARCHIVE | 3 | the archive is damaged, but nothing is lost: a commit, the properties or a header read from its copy, damage the recovery records mend, a byte no decoder reads, or the recovery records' own parity | --repair <archive> <copy> writes it back whole |
+| `arcirrfal` | FAILED-IRREPARABLE-ARCHIVE | 1 | --repair cannot mend the damage: no recovery record, or more damage in a group than its recovery records cover | --salvage <archive> <new> keeps every file that still reads; an older copy of the archive |
+| `arckndrfs` | REFUSED-KIND-ARCHIVE | 2 | the archive is the wrong kind for the command: one stream where a directory archive is needed, or the other way round, or a pipe where a file is needed | use the command for its kind (-d for both; --list, --log and the journal's commands for a directory archive in a file) |
+| `arckptwrn` | WARNING-KEPT-ARCHIVE | 0 | an option that shapes only a new archive was given with one that exists, which keeps what it was made with (its recovery records, its block size): done, without it | -c makes a new archive with it; --info says what this one keeps |
+| `arcmisrfs` | REFUSED-MISSING-ARCHIVE | 2 | the archive named is not there | check the path |
+| `arcnewrfs` | REFUSED-NEWER-ARCHIVE | 2 | the archive holds what a later version wrote, which this version cannot read, or cannot write back without losing it | update StrataZip; this version still reads what it can, and writes nothing over what it cannot keep |
+| `arcnotrfs` | REFUSED-NOT-ARCHIVE | 2 | the file named is not a StrataZip archive | check the path; a damaged header is --repair's or --salvage's |
+| `arcoldrfs` | REFUSED-OLDER-ARCHIVE | 2 | the archive is format 9 (StrataZip 1.1's), which has no journal, lock, sync, writable mount, index or merge | --compact <archive> makes it format 11 (StrataZip 1.1 then no longer opens it) |
+| `arctrnfal` | FAILED-TRUNCATED-ARCHIVE | 1 | the archive ends before its records do: a copy cut short, or a write that stopped | copy it whole again; -v says where it ends, --salvage keeps what is there |
+| `arcunrfal` | FAILED-UNREADABLE-ARCHIVE | 1 | the archive could not be read once reading had begun (an I/O error, or a seek it refused) | check the disk or the device it is on; -v reads it all |
+| `arcunrrfs` | REFUSED-UNREADABLE-ARCHIVE | 2 | the archive cannot be opened for reading | check its permissions |
+| `arcunwfal` | FAILED-UNWRITABLE-ARCHIVE | 1 | the archive could not be written once writing had begun (the disk full, an I/O error); a commit not whole is not kept | free space or fix the device, then run it again: the archive holds its last whole commit |
+| `arcunwrfs` | REFUSED-UNWRITABLE-ARCHIVE | 2 | the archive cannot be opened to write (its permissions, or a read-only file system) | check its permissions and the file system's |
+| `catkndrfs` | REFUSED-KIND-CATALOG | 2 | a shard catalog was given to a command that does not take one (yet): nothing done | give the command a shard, or use a command the catalog takes (--list, -d, --get, --search, --similar, --diff, -v, --info, --mount, --add-shard) |
+| `catnotrfs` | REFUSED-NOT-CATALOG | 2 | a shard catalog was wanted, and this is an archive that is not one: nothing done | name a catalog, or another path for a new one |
+| `cchunrfal` | FAILED-UNREADABLE-CACHE | 1 | the remote sync's local copy (its cache) could not be read | check the cache folder ($STRATAZIP_CACHE, else the user's cache folder); removing the copy makes it fetch again |
+| `cchunwfal` | FAILED-UNWRITABLE-CACHE | 1 | the remote sync's local copy (its cache) could not be written, synced, set aside or copied | free space, or check the cache folder's permissions ($STRATAZIP_CACHE, else the user's cache folder) |
+| `cflkptfal` | FAILED-KEPT-CONFLICT | 1 | a change made on both sides that could not be merged: both kept, the other beside it under a .stz-conflict- name | keep the one you want and remove the other; the next sync records it |
+| `cmdargusg` | USAGE-ARGUMENTS-COMMAND | 2 | a command was given the wrong number of paths (or none where it needs some): nothing done | the line gives the command's own form; --help <command> gives its form, --help all every command |
+| `cmdmisusg` | USAGE-MISSING-COMMAND | 2 | words were given, but no command among them: nothing done | --help gives the first commands to know, --help all every one |
+| `cmdmnyusg` | USAGE-MANY-COMMAND | 2 | two commands were given in one line: nothing done | one command at a time; --help <command> gives its form |
+| `cmpunwfal` | FAILED-UNWRITABLE-COMPACTION | 1 | the compaction failed, and the archive is as it was (what the command wrote before it stands) | --compact <archive> again; the reason says why |
+| `cmtclknte` | NOTE-CLOCK-COMMIT | 0 | the archive's last commit is dated ahead of this machine's clock: one of the clocks is wrong | check this machine's clock |
+| `cmtdfrrfs` | REFUSED-DIFFERENT-COMMIT | 2 | --expect-commit: the archive's commit of that number is not the one expected (another history, or a copy rolled back and written again) | check where the archive came from; the number and commit you expected are the last ones you trusted |
+| `cmtmisfal` | FAILED-MISSING-COMMIT | 1 | --log <archive> <path>: no commit the archive holds touched that path | --list shows what it holds; a compaction starts the history again |
+| `cmtmisrfs` | REFUSED-MISSING-COMMIT | 2 | there is no such commit in the archive: nothing done | --log lists the commits it holds |
+| `cmtoldrfs` | REFUSED-OLDER-COMMIT | 2 | --expect-commit: the archive's last commit is older than the one expected, so it may have been rolled back to an older copy | check where the archive came from; nothing was read or written |
+| `cmtunwfal` | FAILED-UNWRITABLE-COMMIT | 1 | a commit could not be written; the archive holds the one before it | check the disk; what was written since is in the mount's log |
+| `cmtwrgnte` | NOTE-WRONG-COMMIT | 0 | the archive's newest commit index does not match its tree (a writer's wrong word): opened by the whole replay instead | nothing to do; --compact writes it again |
+| `ctlcnxfal` | FAILED-CONNECTION-CONTROL | 1 | the drive's control socket did not answer the command | check the mount is still running; run it again |
+| `ctlunwwrn` | WARNING-UNWRITABLE-CONTROL | 0 | the drive is mounted, but its control socket could not be made: locks cannot be opened or shut on this mount | set XDG_RUNTIME_DIR to a short folder of yours, or open locks with -p at --mount |
+| `delmnyrfs` | REFUSED-MANY-DELETION | 2 | the sync would delete more than half of the archive's files (and at least five): a folder emptied by mistake, or a drive not mounted, must not empty the archive | if that is meant, run it again with --confirm-deletions |
+| `diroldnte` | NOTE-OLDER-DIR | 0 | a .stratazip folder an older build left inside the tree: nothing reads it now, and it is left alone | delete it when you like |
+| `dirprvomt` | OMITTED-PRIVACY-DIR | 4 | a folder in the tree that macOS's privacy settings keep from this program | allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access |
+| `dirrplnte` | NOTE-REPLACED-DIR | 0 | the folder is not the one this archive last synced at its path (deleted and made again, or another one): met as a new folder, nothing deleted | nothing to do, if that is meant |
+| `dirunromt` | OMITTED-UNREADABLE-DIR | 4 | a folder in the tree cannot be opened (its permissions) | give read and search permission, or --exclude it |
+| `drvblknte` | NOTE-BLOCK-DRIVE | 0 | the drive's archive has large blocks: a random read decodes a whole block | for an everyday drive, make the archive with -b 4096 |
+| `drvbsyrfs` | REFUSED-BUSY-DRIVE | 2 | the drive cannot be unmounted: something is using it (or it is not a mount): still mounted | close what is open in it, then --umount again |
+| `drvcnxfal` | FAILED-CONNECTION-DRIVE | 1 | the drive's connection to the kernel (FUSE) failed while serving: the mount ended | --mount it again; a writable mount's journal holds every commit made |
+| `drvdfrrfs` | REFUSED-DIFFERENT-DRIVE | 2 | the paths given are on different drives: nothing done | one command per drive |
+| `drvmisrfs` | REFUSED-MISSING-DRIVE | 2 | the path is not in a StrataZip drive of this user's (no control socket there): nothing done | --mount the archive first, or name a path inside the mount |
+| `drvpltrfs` | REFUSED-PLATFORM-DRIVE | 2 | the drive cannot be made on this system (FUSE is not there: on Linux, fuse3; elsewhere the drive is planned): nothing done | install fuse3 on Linux; every other command works everywhere |
+| `drvunwrfs` | REFUSED-UNWRITABLE-DRIVE | 2 | the drive cannot be written: the folder refused the mount, or the mount is read-only: nothing done | mount on an empty folder of yours; --rw to write on it |
+| `filbsyomt` | OMITTED-BUSY-FILE | 4 | a file changed while it was read, so no consistent copy was taken | it is taken at the next pass once it is still; stop the program writing it, or snapshot it first |
+| `filprvomt` | OMITTED-PRIVACY-FILE | 4 | a file in the tree that macOS's privacy settings keep from this program | allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access |
+| `filspcomt` | OMITTED-SPECIAL-FILE | 4 | a device node, FIFO or socket that this user cannot make here | extract as root, or with --same-owner where allowed |
+| `filunromt` | OMITTED-UNREADABLE-FILE | 4 | a file in the tree cannot be read (its permissions, or an I/O error) | give read permission, or --exclude it; --strict refuses instead |
+| `frkskpnte` | NOTE-SKIPPED-FORK | 0 | a file beside the archive looks like a conflicted copy of it, but was not merged (the reason follows): left as it is | if it is not a copy of this archive, move or rename it |
+| `jrndmgfal` | FAILED-DAMAGED-JOURNAL | 1 | the journal is damaged and -v found no way to mend it: the commits after the damage are out of reach | --salvage <archive> <new> keeps every file that still reads; readers show the tree before the damage |
+| `jrndmgrfs` | REFUSED-DAMAGED-JOURNAL | 2 | a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written | --repair <archive> <copy> with recovery records; without, --salvage <archive> <new> |
+| `jrndmgrpr` | REPAIR-DAMAGED-JOURNAL | 3 | the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it | --repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads |
+| `jrnlimrfs` | REFUSED-LIMIT-JOURNAL | 2 | a journal entry would hold more than it can (members, or its header's size): nothing written | write fewer paths at once |
+| `keykndrfs` | REFUSED-KIND-KEY | 2 | the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half | give the signer's .pub file of the hcy4pub kind |
+| `keymisrfs` | REFUSED-MISSING-KEY | 2 | a password or key the command needs was not given: a new lock's ways in, a way to add, a password file's line, or a terminal to ask on | give -p (or --pwfile), --key or --to as the message says |
+| `keymlfrfs` | REFUSED-MALFORMED-KEY | 2 | a key given is not well formed: a public key, a paper key, a secret key file or a key id that does not read as one | check the key's text or file; a paper key has 56 letters and a checksum |
+| `keynewrfs` | REFUSED-NEWER-KEY | 2 | a key file written by a later version, which this version cannot read | update StrataZip |
+| `keysamwrn` | WARNING-SAME-KEY | 0 | ways in were removed, but the lock's key is the same: whoever had them may have kept it | --rotate the lock if they must lose the data |
+| `keywrgrfs` | REFUSED-WRONG-KEY | 2 | the password or key given opens none of the locks it was meant for, or the key file's password is wrong (or the file altered): nothing done | check the password or key; --locks lists each lock's ways in |
+| `keyxstrfs` | REFUSED-EXISTS-KEY | 2 | --keygen never writes over a key: every archive sealed only to it would be lost with it | choose another name, or remove the old key by hand if it is truly no longer needed |
+| `lckaddrfs` | REFUSED-ADDED-LOCK | 2 | the second copy made a lock the first does not have: merging a new lock comes in a later version | seal again in the first copy, or sync the second's folder into it |
+| `lckclsnte` | NOTE-CLOSED-LOCK | 0 | a lock in the archive is not open, and holds nothing sealed | nothing to do; -p or --key opens it |
+| `lckclsomt` | OMITTED-CLOSED-LOCK | 4 | a lock in the archive is not open, so what it holds is not read or written | give its password with -p or its key with --key; --locks lists them |
+| `lckclsrfs` | REFUSED-CLOSED-LOCK | 2 | a lock not open here would be written past or into: nothing written | give its password (-p) or key (--key); for --sync, --plain-ok to sync anyway |
+| `lckdmgfal` | FAILED-DAMAGED-LOCK | 1 | a lock's key record is damaged or does not agree with the archive: what the lock holds is out of reach | -v says how much; --repair if the archive has recovery records |
+| `lckfrnrfs` | REFUSED-FOREIGN-LOCK | 2 | a key record of another archive met by a writer: nothing written | a lock belongs to its archive; seal again in this one |
+| `lcklimusg` | USAGE-LIMIT-LOCK | 2 | a lock's limits: a name of 1 to 64 bytes, 1 to 1024 ways in | shorten the name, or give fewer ways |
+| `lcklstrfs` | REFUSED-LAST-WAY-LOCK | 2 | removing these ways would leave the lock with none: nobody could open it again | add a way first (--relock --add-password or --to), or --rotate |
+| `lckmisrfs` | REFUSED-MISSING-LOCK | 2 | no lock by that name in the archive; or a sync was given a password or key, and no lock would hold what it writes (an archive not there yet, or new paths outside every sealed folder): nothing written | --locks lists them; -c <folder> <out> -p makes an archive sealed whole; --plain-ok lets a sync write in clear |
+| `lckmiswrn` | WARNING-MISSING-LOCK | 0 | a password or key was given to a writer, and the archive has no locks: it opened nothing, and what was written is in clear | --seal <archive> <path>... --lock <name> locks what should be, or -c <folder> <out> -p makes the archive sealed |
+| `lcknewomt` | OMITTED-NEWER-LOCK | 4 | a lock sealed with a cipher or key exchange from a later version: not opened, what it holds omitted, the rest read | update StrataZip to open it; --strict refuses instead |
+| `lcknewrfs` | REFUSED-NEWER-LOCK | 2 | a writer met a lock from a later version, which it cannot write past without losing it: nothing written | update StrataZip |
+| `lckxstrfs` | REFUSED-EXISTS-LOCK | 2 | the archive has a lock of that name already: nothing done | unlock it and seal under it, or give the new lock another name |
+| `mbrclsfal` | FAILED-CLOSED-MEMBER | 1 | no member by that path where this version could look: a lock not open may hold it | give the lock's password (-p) or key (--key); --locks lists them |
+| `mbrdmgfal` | FAILED-DAMAGED-MEMBER | 1 | a file read from the archive is not what was archived: its bytes do not give its SHA-256 (nothing wrong is written; the drive refuses the read) | -v says what else is damaged; --repair if the archive has recovery records |
+| `mbrkndrfs` | REFUSED-KIND-MEMBER | 2 | the member named is a folder or a link where a file is needed | --get a folder into a directory; a link is listed by --list |
+| `mbrmisfal` | FAILED-MISSING-MEMBER | 1 | no member by that path in the archive (at the commit read) | --list shows what it holds |
+| `mbrmisrfs` | REFUSED-MISSING-MEMBER | 2 | the member the command starts from is not in the archive: nothing done | name a path --list shows |
+| `mbrnewomt` | OMITTED-NEWER-MEMBER | 4 | a member holds a field a later version wrote that this version must read to extract it faithfully: omitted, the rest extracted | update StrataZip to extract it; --strict refuses instead |
+| `memalcfal` | FAILED-ALLOCATION-MEMORY | 1 | memory could not be had for a buffer the work needs | close something, or run it again with fewer threads (-j) |
+| `memlowrfs` | REFUSED-LOW-MEMORY | 2 | not enough memory to start: the archive's level needs more than the machine has (or --memory allows), or the system says memory is under critical pressure | close something, use a lower level, or set --memory=N; nothing was written |
+| `mntentnte` | NOTE-ENTERED-MOUNT | 0 | a file system mounted inside the tree, entered | --one-file-system stops at every mount |
+| `mntnetomt` | OMITTED-NETWORK-MOUNT | 4 | a network or FUSE file system mounted inside the tree, not entered | --cross-mounts enters it |
+| `mntstpnte` | NOTE-STOPPED-MOUNT | 0 | a file system mounted inside the tree, not entered: --one-file-system | leave out --one-file-system to enter it |
+| `namfldfal` | FAILED-FOLDED-NAME | 1 | two names in the archive that this folder's file system takes for one, met once writing had begun: stopped before the second replaced the first | write onto a file system that keeps both names (ext4, a case-sensitive APFS volume), or rename one where the archive was made |
+| `namfldnte` | NOTE-FOLDED-NAME | 0 | pairs of names in the tree that a file system ignoring case, Unicode form or trailing dots would take for one: the archive keeps both | rename one to keep both everywhere |
+| `namfldrfs` | REFUSED-FOLDED-NAME | 2 | two names in the archive that this folder's file system takes for one | extract into a folder on a file system that keeps both (ext4, a case-sensitive APFS volume) |
+| `namunsrfs` | REFUSED-UNSAFE-NAME | 2 | a name this command would write holds what it cannot keep (a line break): nothing done | rename it |
+| `namutfomt` | OMITTED-NOT-UTF8-NAME | 4 | a name that is not valid UTF-8, which this version cannot keep | rename it; paths as bytes come in a later version |
+| `optcmbusg` | USAGE-COMBINATION-OPTION | 2 | an option that does not go with this command, or with another option given: nothing done | the line says what it goes with |
+| `optmisusg` | USAGE-MISSING-OPTION | 2 | the command needs an option that was not given: nothing done | give it (the line names it) |
+| `optmnyusg` | USAGE-MANY-OPTION | 2 | an option given more times than the command takes it: nothing done | give it once (--diff takes --at twice: the old side's, then the new side's) |
+| `optunkusg` | USAGE-UNKNOWN-OPTION | 2 | a word that starts with - is no option StrataZip knows: nothing done | --help all lists the options, --help <command> one command's; a path that starts with - is written ./-name |
+| `optvalusg` | USAGE-VALUE-OPTION | 2 | an option's value is not one it takes, or the option was given none: nothing done | the line says what it takes |
+| `outflgfal` | FAILED-FLAGS-OUT | 1 | a file in the output is locked by its flags (chflags: uchg, schg or append-only) | chflags nouchg (or noschg, as root) on it, or write elsewhere |
+| `outkndrfs` | REFUSED-KIND-OUT | 2 | the output named is the wrong kind for what is written: a folder for one stream, or standard output for a folder | name a file for one stream and a directory for a folder |
+| `outprvrfs` | REFUSED-PRIVACY-OUT | 2 | the output folder is one that macOS's privacy settings keep from this program | allow the terminal in System Settings, Privacy & Security, or write elsewhere |
+| `outsamrfs` | REFUSED-SAME-OUT | 2 | the output named is the input itself, and the command writes a new file: nothing done | give the new file another name |
+| `outunwfal` | FAILED-UNWRITABLE-OUT | 1 | the output could not be written once writing had begun (the disk full, an I/O error, something in the way); what was written whole stays | free space, fix the device or move what is in the way, then run it again |
+| `outunwrfs` | REFUSED-UNWRITABLE-OUT | 2 | the output cannot be written there (its permissions, or a folder in the way) | check the folder's permissions |
+| `pthkndrfs` | REFUSED-KIND-PATH | 2 | the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done | name what is in it |
+| `pthlngomt` | OMITTED-LONG-PATH | 4 | a path longer than the system lets a program open | shorten the folders above it |
+| `pthunsfal` | FAILED-UNSAFE-PATH | 1 | a path in the archive that would climb out of the output folder (.., an absolute path); nothing is written outside it | the archive was made to mislead, or is damaged: -v and --list show it |
+| `refdmgfal` | FAILED-DAMAGED-REFERENCE | 1 | a reference's file does not read as its blocks need (the reference is damaged, or another archive) | give the reference the archive was built on; -v it |
+| `reflckrfs` | REFUSED-LOCK-REFERENCE | 2 | a reference holds locks, and a reference must be readable without a key: nothing done | build on an archive with no locks |
+| `reflimusg` | USAGE-LIMIT-REFERENCE | 2 | more references than an archive can name (255): nothing done | build on fewer, or on a collection made of them |
+| `refmisfal` | FAILED-MISSING-REFERENCE | 1 | a block needs a file of a reference that is not given, so what it holds was not read | give the reference with --ref, or put it beside the archive |
+| `refmisrfs` | REFUSED-MISSING-REFERENCE | 2 | the archive is built on a reference that is not here, and this command must read all of it: nothing written | give the reference with --ref, or put it beside the archive |
+| `refmiswrn` | WARNING-MISSING-REFERENCE | 0 | the archive is built on references that were not found: blocks that need them will not read | give them with --ref, or put them beside the archive |
+| `refunrrfs` | REFUSED-UNREADABLE-REFERENCE | 2 | a reference named cannot be opened or read: nothing done | check the path and its permissions |
+| `rmtchgfal` | FAILED-CHANGED-REMOTE | 1 | the far archive changed while this sync ran (another machine's commit or compaction): nothing was written there | run it again |
+| `rmtcnxfal` | FAILED-CONNECTION-REMOTE | 1 | the connection to the far side broke once the sync had begun: nothing past it was written there | check the network and run it again |
+| `rmtcnxrfs` | REFUSED-CONNECTION-REMOTE | 2 | the far side could not be reached, or did not answer as stratazip --serve: nothing written | check ssh to the host, and that stratazip is installed there (--remote-cmd names it) |
+| `rmtdmgfal` | FAILED-DAMAGED-REMOTE | 1 | what crossed the connection did not read whole as an archive or as commits after the far side's: nothing was written there | run it again; if it recurs, -v both archives |
+| `rmtmlfusg` | USAGE-MALFORMED-REMOTE | 2 | a remote archive is written ssh://[user@]host[:port]/path | check the address |
+| `rmtoldrfs` | REFUSED-OLDER-REMOTE | 2 | the far side, an older StrataZip, refused, and said why without a code | read its reason; updating StrataZip there gives it a code |
+| `rmtunkrfs` | REFUSED-UNKNOWN-REMOTE | 2 | the far side did not understand a request: the two sides are different versions | use the same version of StrataZip on both |
+| `rndunrfal` | FAILED-UNREADABLE-RANDOM | 1 | the system gave no random numbers, which every key and seal needs | check the system's random source (getrandom, /dev/urandom) |
+| `rtedmgfal` | FAILED-DAMAGED-ROUTE | 1 | the catalog's route is damaged (cut short, or a line that does not read) | make the catalog again with --add-shard from its shards |
+| `rtenewrfs` | REFUSED-NEWER-ROUTE | 2 | the catalog's route is of a later version than this one reads | update StrataZip |
+| `rteoldomt` | OMITTED-OLDER-ROUTE | 4 | paths the catalog routes to a shard are no longer in it (the shard changed after it was added): they were not written | --add-shard <catalog> <shard> refreshes the route |
+| `runprtomt` | OMITTED-PARTIAL-RUN | 4 | the run finished what it could; the things named above were omitted | see each line's own code |
+| `runstrrfs` | REFUSED-STRICT-RUN | 2 | --strict, and something would have been omitted | fix what is named, or drop --strict |
+| `selcpywrn` | WARNING-COPIES-SEAL | 0 | the plain (or old key's sealed) copies stay in the file until --compact, and in any older copy of it, such as a backup | --compact with the lock open; replace or destroy older copies |
+| `selkatrfs` | REFUSED-KAT-SEAL | 2 | a seal primitive failed its known-answer self-check, so nothing is sealed or signed | report it: the build or the machine computes it wrongly |
+| `sellimusg` | USAGE-LIMIT-SEAL | 2 | more paths than one seal, unseal or rotation takes at once: nothing done | do it in parts |
+| `selmisrfs` | REFUSED-MISSING-SEAL | 2 | the path named is not sealed: nothing to unseal, nothing done | --list shows the sealed paths of open locks |
+| `selxstrfs` | REFUSED-EXISTS-SEAL | 2 | the path named is sealed already (under this lock or another): nothing done | --unseal it first to seal it under another lock |
+| `sgnbadfal` | FAILED-BAD-SIGNATURE | 1 | a signature does not check: the archive is not what was signed | treat the archive as altered; an older copy, or ask its signer |
+| `sgndmgfal` | FAILED-DAMAGED-SIGNATURE | 1 | a signature record is damaged (its length, its count, a signature of the wrong size, two by one key) | -v says what else is damaged; the archive's signer can sign it again |
+| `sgnmisfal` | FAILED-MISSING-SIGNATURE | 1 | no good signature by the key given: the archive is not signed, or not by this key, or one of the two signatures is missing | check the key is the signer's; --info says how far signatures reach |
+| `sgnmisomt` | OMITTED-MISSING-SIGNATURE | 4 | a compaction folded what a signature covered, and was not asked to sign the new archive: the archive is no longer signed | --sign <key> <archive>, or give --sign-with to the command that compacts |
+| `sgnmisrfs` | REFUSED-MISSING-SIGNATURE | 2 | --sign-with was given, but the archive does not end signed by that key, and nothing was written to sign | --sign <key> <archive> signs it as it stands |
+| `sgnnewrfs` | REFUSED-NEWER-SIGNATURE | 2 | a signature record or algorithm of a later version, which this version cannot check | update StrataZip |
+| `sgnoldrfs` | REFUSED-OLDER-SIGNATURE | 2 | a signature record of the first version (development builds before 1.2), which this version does not check | --sign the archive again |
+| `sgnunwfal` | FAILED-UNWRITABLE-SIGNATURE | 1 | the work was done but its signature could not be made or written: the archive stands unsigned | --sign <key> <archive> signs it as it stands |
+| `shddfromt` | OMITTED-DIFFERENT-SHARD | 4 | another archive stands where the catalog's shard should be (its id is not the one listed): its paths were not reached, the other shards' were | put the right shard there; --add-shard refreshes the catalog if the shard was replaced on purpose |
+| `shddfrrfs` | REFUSED-DIFFERENT-SHARD | 2 | another archive stands where the shard that holds what was asked for should be: nothing done | put the right shard there; --add-shard refreshes the catalog if the shard was replaced on purpose |
+| `shdmisomt` | OMITTED-MISSING-SHARD | 4 | a shard the catalog lists was not found (beside the catalog or in --shard-dir): its paths were not reached, the other shards' were | put the shard beside the catalog, or name its folder with --shard-dir |
+| `shdmisrfs` | REFUSED-MISSING-SHARD | 2 | the shard that holds what was asked for was not found: nothing done | put the shard beside the catalog, or name its folder with --shard-dir |
+| `shdmnyrfs` | REFUSED-MANY-SHARD | 2 | what was asked for lies in more than one shard, and this command takes it from one | -d <catalog> <out> <path> writes it from each |
+| `shdunromt` | OMITTED-UNREADABLE-SHARD | 4 | a shard the catalog lists cannot be read: its paths were not reached, the other shards' were | check the shard's permissions; -v it |
+| `srckndrfs` | REFUSED-KIND-SOURCE | 2 | the input named is the wrong kind: a file where a folder is needed, or a stream where a file is needed | name a folder to --sync, and an archive file where the command reads one |
+| `srcmisrfs` | REFUSED-MISSING-SOURCE | 2 | the input named is not there | check the path |
+| `srcprvrfs` | REFUSED-PRIVACY-SOURCE | 2 | the input named is one that macOS's privacy settings keep from this program | allow the terminal in System Settings, Privacy & Security, Files and Folders or Full Disk Access |
+| `srcunrrfs` | REFUSED-UNREADABLE-SOURCE | 2 | the input named cannot be read (its permissions, or an I/O error) | give read permission, or check the path |
+| `srhdmgfal` | FAILED-DAMAGED-SEARCH | 1 | a search segment does not read (cut short, a piece of a bad size, out of order, its CRC) | --index <archive> indexes its files again |
+| `srhdmgomt` | OMITTED-DAMAGED-SEARCH | 4 | search segments that would not read: their files were not searched, the rest were | --index <archive> indexes their files again |
+| `srhmisomt` | OMITTED-MISSING-SEARCH | 4 | a shard has no search index: its files were not searched, the other shards' were | --index the shard |
+| `srhmisrfs` | REFUSED-MISSING-SEARCH | 2 | the archive has no search index: nothing searched | --index <archive> makes one |
+| `srhnewrfs` | REFUSED-NEWER-SEARCH | 2 | a search segment is of a later version than this one reads | update StrataZip; --index writes segments this version reads |
+| `srholdnte` | NOTE-OLDER-SEARCH | 0 | files changed or added since the search index was brought up to date: their new words are not in it | --index <archive> brings it up to date |
+| `srholdwrn` | WARNING-OLDER-SEARCH | 0 | the write is done, but the search index was not brought up to date with it | --index <archive> does it |
+| `srhunwfal` | FAILED-UNWRITABLE-SEARCH | 1 | the search index could not be written (what was committed before it stands) | --index <archive> again; the reason says why |
+| `wchpasfal` | FAILED-PASS-WATCH | 1 | a pass of --watch failed (named above with its own code); the watch kept going | see each pass's code; the next pass retries |
+| `wchpolnte` | NOTE-POLLING-WATCH | 0 | inotify could not be started, so --watch polls: a pass every interval | raise fs.inotify.max_user_instances, or leave it polling |
+| `wtrdmgfal` | FAILED-DAMAGED-WRITER | 1 | the writer table (.stz-wtr/) does not read, or does not hold a writer whose commits are in the archive | -v the archive; --salvage keeps every file |
+| `wtrdmgnte` | NOTE-DAMAGED-WRITER | 0 | the writer table could not be read: writers shown by number | -v the archive |
+<!-- /codes -->

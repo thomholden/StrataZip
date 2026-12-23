@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 Steven Thomas Holden
+//
+// This file is part of StrataZip. StrataZip is free software: you can redistribute it
+// and/or modify it under the terms of the GNU Affero General Public License, version 3,
+// as published by the Free Software Foundation. It is distributed WITHOUT ANY WARRANTY;
+// see the LICENSE file. A commercial licence is also offered: see COMMERCIAL.md.
+//
+// R1a-2's checks inside the program: the tables' writer (table.h) on
+// names no folder here can hold; and the seal's audit (audit.h), first shown to see every place a
+// string can be in the plain tree, then finding nothing from inside a lock without its key: in the archive as a lock
+// lives in it (its files, its history, its index, its sync records), after a compaction with the lock shut and
+// after one with it open, whose summaries are one, byte for byte; and nothing of one lock with another's key.
+// The tables against the archives they list are lab/tr1a.sh's, by lab/tabchk.py. Run alone by --test-r1a, and by
+// every tier. R1a-3's: the command line's table (options.h) against the parser. Signed.
+
+#include "stratazip.h"
+#include "audit.h"
+#include "options.h"
+#include "seal.h"
+#include "table.h"
+
+#include <QBuffer>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
+
+#include <functional>
+
+namespace r01 {
+
+using Z = stratazip::Archiver;
+using chkf = std::function<void(bool, const QString&)>;
+
+struct out { int rc = -1; QByteArray o, e; };
+
+static out
+run(const QStringList& a, const QStringList& env = {}) {
+    QProcess p;
+    QProcessEnvironment e = QProcessEnvironment::systemEnvironment();
+    for (const QString& v : env) e.insert(v.section('=', 0, 0), v.section('=', 1));
+    p.setProcessEnvironment(e);
+    p.start(QCoreApplication::applicationFilePath(), a);
+    p.waitForFinished(3600000);
+    return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.readAllStandardOutput(), p.readAllStandardError()};
+}
+
+static bool
+put(const QString& f, const QByteArray& b) { QDir().mkpath(QFileInfo(f).absolutePath()); QFile q(f); return q.open(QIODevice::WriteOnly | QIODevice::Truncate) && q.write(b) == b.size(); }
+
+static std::shared_ptr<stratazip::sel::rng>
+ring(const stratazip::sel::sbf* pw) { auto r = std::make_shared<stratazip::sel::rng>(); r->pwd_ = pw; return r; }
+
+static void
+tables(const chkf& chk) {
+    namespace T = stratazip::tab;
+    auto one = [](T::fmt f, const QByteArray& n) {
+        QBuffer b;
+        if (!b.open(QIODevice::WriteOnly)) return QByteArray("?");
+        T::wrt w(b, f, {"path", "n", "escaped"}, true);
+        w.row({T::nam(n), T::num(~quint64(0))});
+        const QByteArray d = b.data();
+        return f == T::csv ? d.mid(d.indexOf('\n') + 1) : d;
+    };
+    struct cas { QByteArray n, j, c; };                    // a name, its JSON row, its CSV row
+    const QByteArray N = "18446744073709551615";
+    auto jr = [&](const QByteArray& p, bool x) { return "{\"path\":\"" + p + "\",\"n\":" + N + ",\"escaped\":" + (x ? "true" : "false") + "}\n"; };
+    auto cr = [&](const QByteArray& p, bool x) { return p + "," + N + "," + (x ? "true" : "false") + "\n"; };
+    const std::vector<cas> t = {
+        {"plain", jr("plain", false), cr("plain", false)},
+        {"a\\b", jr("a\\\\b", false), cr("a\\b", false)},
+        {"a,\"b\"", jr("a,\\\"b\\\"", false), cr("\"a,\"\"b\"\"\"", false)},
+        {" a", jr(" a", false), cr("\" a\"", false)},
+        {"caf\xc3\xa9 \xf0\x9f\x98\x80", jr("caf\xc3\xa9 \xf0\x9f\x98\x80", false), cr("caf\xc3\xa9 \xf0\x9f\x98\x80", false)},
+        {"a\nb\\", jr("a\\nb\\\\", false), cr("a\\nb\\\\", true)},                       // a line break: JSON's own escape; CSV the printer's, the backslash doubled
+        {"a\x1b\x7f", jr("a\\u001b\\u007f", false), cr("a\\x1b\\x7f", true)},
+        {"a\xc2\x85", jr("a\\u0085", false), cr("a\\xc2\\x85", true)},
+        {"a\xe2\x80\xa8", jr("a\\u2028", false), cr("a\\xe2\\x80\\xa8", true)},
+        {"\xef\xbb\xbf" "a", jr("\\ufeffa", false), cr("\\xef\\xbb\\xbfa", true)},
+        {"a\xff\\", jr("a\\\\xff\\\\\\\\", true), cr("a\\xff\\\\", true)},              // not UTF-8: the printer's form in both, and said
+        {"a\xed\xa0\x80", jr("a\\\\xed\\\\xa0\\\\x80", true), cr("a\\xed\\xa0\\x80", true)},   // a surrogate's bytes
+        {"a\xc0\xaf", jr("a\\\\xc0\\\\xaf", true), cr("a\\xc0\\xaf", true)},             // an overlong slash
+        {"a\xe2\x82", jr("a\\\\xe2\\\\x82", true), cr("a\\xe2\\x82", true)},             // cut short
+    };
+    QStringList bad;
+    for (const cas& c : t) {
+        const QByteArray j = one(T::jsl, c.n), v = one(T::csv, c.n);
+        if (j != c.j) bad << "JSON " + QString::fromLatin1(j.toPercentEncoding());
+        if (v != c.c) bad << "CSV " + QString::fromLatin1(v.toPercentEncoding());
+        QJsonParseError e;
+        const QJsonObject o = QJsonDocument::fromJson(j, &e).object();
+        if (e.error != QJsonParseError::NoError || (!o["escaped"].toBool() && o["path"].toString().toUtf8() != c.n && !c.n.startsWith("\xef\xbb\xbf"))) bad << "Qt reads another name from " + QString::fromLatin1(j.toPercentEncoding());
+    }
+    chk(bad.isEmpty(), QString("R1a the tables: %1 names (quotes, commas, control characters, separators, bytes that are not UTF-8) in JSON Lines and CSV: exact where the form carries them, else the printer's form and escaped true; one line each; a number of 64 bits whole").arg(t.size())
+        + (bad.isEmpty() ? QString() : ": " + bad.join("; ")));
+    chk(T::tim(0) == "1970-01-01T00:00:00.000000000Z" && T::tim(-1) == "1969-12-31T23:59:59.999999999Z" && T::tim(1767335645123456789ll) == "2026-01-02T06:34:05.123456789Z"
+            && T::tim(std::numeric_limits<qint64>::max()) == "2262-04-11T23:47:16.854775807Z" && T::tim(std::numeric_limits<qint64>::min()) == "1677-09-21T00:12:43.145224192Z",
+        "R1a the tables: a time to the nanosecond in UTC, before 1970 too, to both ends of 64 bits");
+}
+
+static void
+audit(const chkf& chk) {
+    QTemporaryDir td;
+    const QString D = td.path();
+    const QByteArray noise = [] { QByteArray b; quint64 s = 88172645463325252ull; for (int i = 0; i < 6000; ++i) { s ^= s << 13; s ^= s >> 7; s ^= s << 17; b += char(s >> 24); } return b; }();
+
+    // 1. The audit sees: a string put in each place the plain tree has one is found there, by that place's name.
+    {
+        const QString w = D + "/w1", a = D + "/a1.stz";
+        put(w + "/dir/zylograph-name.txt", "first zylograph-text of the file\n");
+        put(w + "/dir/zylograph-gone.txt", "to be deleted\n");
+        QFile::link("zylograph-target", w + "/lnk");
+        put(w + "/noise.bin", noise);
+        const QStringList env = {"STRATAZIP_WRITER=zylograph-writer"};
+        const out c = run({"-c", w, a, "--index"}, env);
+        const out s0 = run({"--sync", w, a, "--two-way", "--replica", "zylograph-replica"}, env);   // the folder known, so what follows is a change and a deletion
+        QFile::remove(w + "/dir/zylograph-gone.txt");
+        put(w + "/dir/zylograph-name.txt", "second zylograph-later of the file\n");
+        const out s = run({"--sync", w, a, "--two-way", "--replica", "zylograph-replica"}, env);
+        QString why;
+        size_t n = 0;
+        const auto f = stratazip::aud::fnd(a, nullptr, {{"name", "zylograph-name.txt"}, {"gone", "zylograph-gone.txt"}, {"target", "zylograph-target"}, {"old", "zylograph-text"}, {"new", "zylograph-later"},
+            {"writer", "zylograph-writer"}, {"replica", "zylograph-replica"}, {"term", "zylograph"}, {"noise", noise.mid(3000, 40)}, {"nothing", "zylograph-nowhere"}}, why, &n);
+        auto at = [&](const char* k, const char* p) { const auto i = f.find(k); return i != f.end() && std::any_of(i->second.begin(), i->second.end(), [&](const QString& q) { return q.contains(QLatin1String(p)); }); };
+        QStringList bad;
+        for (const auto& [k, p] : std::vector<std::pair<const char*, const char*>>{{"name", "the tree's), a name"}, {"gone", "the tree's), a name"}, {"target", "a link's target"}, {"old", "the tree's), its data"},
+                 {"new", "the tree's), its data"}, {"writer", "label"}, {"writer", "cells"}, {"replica", "the attic's), its data"}, {"term", "a term"}, {"name", "a document"}, {"noise", "its data"}, {"noise", "record at"}})
+            if (!at(k, p)) bad << QString("%1 not seen as \"%2\"").arg(k, p);
+        if (f.count("nothing")) bad << "a string that is nowhere, found";
+        run({"--compact", a}, env);
+        const auto g = stratazip::aud::fnd(a, nullptr, {{"name", "zylograph-name.txt"}}, why);
+        if (!why.isEmpty() || !g.count("name") || !g.at("name").contains("the compaction summary")) bad << "the summary's paths not seen " + why;
+        if (c.rc || s0.rc || s.rc) bad << QString("-c ended %1, --sync %2: ").arg(c.rc).arg(s.rc) + QString::fromUtf8(c.e + s.e).trimmed();
+        chk(c.rc == 0 && s.rc == 0 && why.isEmpty() && bad.isEmpty(), QString("R1a the seal's audit sees: a string in a name, a deletion, a link's target, an earlier version's data and the last's, a writer's label, a replica's record in the attic, "
+            "the search index (a document, a term) and the compaction summary is found, each by its place; %1 pieces decoded").arg(n) + (bad.isEmpty() ? QString() : ": " + bad.join("; ")) + (why.isEmpty() ? QString() : " (" + why + ")"));
+        // A tail no commit reaches, and a byte changed, are never taken for an absence.
+        QFile q(a);
+        const qint64 z0 = QFileInfo(a).size();
+        bool t = q.open(QIODevice::Append) && q.write(QByteArray(200, 'x')) == 200;
+        q.close();
+        stratazip::aud::fnd(a, nullptr, {}, why);
+        t = t && !why.isEmpty();
+        QFile::resize(a, z0);
+        stratazip::aud::fnd(a, nullptr, {}, why);
+        t = t && why.isEmpty() && q.open(QIODevice::ReadWrite) && q.seek(130) && q.write("\xA5", 1) == 1;
+        q.close();
+        stratazip::aud::fnd(a, nullptr, {}, why);
+        chk(t && !why.isEmpty(), "R1a the seal's audit: an archive with a tail, or a byte changed, is said not to be read whole (never \"nothing found\")");
+    }
+
+    // 2. A lock lived in: files sealed, a history made inside it, the search index and two folders' sync records.
+    {
+        const QString w = D + "/w2", a = D + "/a2.stz", p1 = D + "/pw1", p2 = D + "/pw2";
+        put(p1, "audit one\n"); put(p2, "audit two\n");
+        const QByteArray c1 = "the quillfeather ledger, first state: marmoset 4471 owed to the vicarage\n", c2 = "the quillfeather ledger, second state: marmoset 9983 paid in thimbles\n",
+                         c3 = "a brindlewick letter that only the second lock may show\n";
+        put(w + "/open/readme.txt", "in plain view\n"); put(w + "/open/noise.bin", noise);
+        put(w + "/vault/keep.txt", "a first file, so the folder can be sealed\n"); put(w + "/other/keep.txt", "and this one's\n");
+        const QStringList k1 = {"-p", "--pwfile", p1}, kdf = {"--kdf", "interactive"};
+        bool ok = run({"-c", w, a, "--index"}).rc == 0;
+        ok = ok && run(QStringList{"--seal", a, "vault", "--lock", "one", "--pwfile", p1} + kdf).rc == 0 && run(QStringList{"--seal", a, "other", "--lock", "two", "--pwfile", p2} + kdf).rc == 0;
+        // From here on what is written under vault/ is born in the lock: no plain copy of it was ever in the file.
+        put(w + "/vault/quillfeather-ledger.txt", c1); put(w + "/vault/deep/brocade-names.txt", "nothing much\n"); QFile::link("tamarisk-target", w + "/vault/lnk");
+        ok = ok && run(QStringList{"--sync", w, a, "--two-way", "--replica", "R", "--plain-ok"} + k1).rc == 0;
+        put(w + "/vault/quillfeather-ledger.txt", c2); QFile::remove(w + "/vault/deep/brocade-names.txt"); put(w + "/open/readme.txt", "in plain view, twice\n");
+        ok = ok && run(QStringList{"--sync", w, a, "--two-way", "--replica", "R", "--plain-ok", "--index"} + k1).rc == 0;
+        const QString wb = D + "/w3";                      // the second lock's own file, by its own key
+        QDir().mkpath(wb);
+        const out x = run({"-d", a, wb, "-p", "--pwfile", p2});
+        put(wb + "/other/brindlewick-letter.txt", c3);
+        ok = ok && (x.rc == 0 || x.rc == 4) && run({"--sync", wb, a, "-p", "--pwfile", p2, "--plain-ok", "--confirm-deletions"}).rc == 0;
+
+        const stratazip::sel::sbf s1("audit one", 9), s2("audit two", 9);
+        std::vector<stratazip::aud::ndl> n1 = stratazip::aud::ins({"vault/quillfeather-ledger.txt", "vault/deep/brocade-names.txt"}, {c1, c2});
+        n1.push_back({"a sealed link's target", "tamarisk-target"});
+        n1.push_back({"a sealed file's word (the index)", "thimbles"});
+        const std::vector<stratazip::aud::ndl> n2 = stratazip::aud::ins({"other/brindlewick-letter.txt"}, {c3});
+        size_t n = 0;
+        QString e = stratazip::aud::chk(a, ring(&s1), n1, &n);
+        if (e.isEmpty()) e = stratazip::aud::chk(a, ring(&s2), n2);
+        chk(ok && e.isEmpty(), QString("R1a the seal's rule: an archive a lock lives in (files made, changed and deleted inside it, its index, its sync records): nothing from inside found without the key in %1 pieces decoded; with it, all of it").arg(n) + (e.isEmpty() ? QString() : ": " + e));
+        QString y1, y2;
+        const auto f12 = stratazip::aud::fnd(a, ring(&s1), n2, y1), f21 = stratazip::aud::fnd(a, ring(&s2), n1, y2);
+        chk(y1.isEmpty() && y2.isEmpty() && f12.empty() && f21.empty(), "R1a the seal's rule: between two locks: one's key finds nothing of the other's" + (f12.empty() && f21.empty() ? QString() : ": " + (f12.empty() ? f21 : f12).begin()->first));
+
+        // 3. Compacted with the lock shut, and with it open: one summary, and the rule kept by both.
+        const QString sh = D + "/shut.stz", op = D + "/open.stz";
+        QFile::copy(a, sh); QFile::copy(a, op);
+        const out r1 = run({"--compact", sh}), r2 = run(QStringList{"--compact", op} + k1);
+        const QByteArray m1 = stratazip::aud::sum(sh), m2 = stratazip::aud::sum(op);
+        QString e1 = stratazip::aud::chk(sh, ring(&s1), stratazip::aud::ins({"vault/quillfeather-ledger.txt"}, {c2})), e2 = stratazip::aud::chk(op, ring(&s1), stratazip::aud::ins({"vault/quillfeather-ledger.txt"}, {c2}));
+        chk(r1.rc == 0 && r2.rc == 0 && !m1.isEmpty() && m1 == m2 && e1.isEmpty() && e2.isEmpty(),
+            QString("R1a the seal's rule: the compaction summary made with the lock open is the one made with it shut (%1 bytes), and nothing from inside is in either archive").arg(m1.size())
+                + (m1 == m2 ? QString() : " NOT the same") + (e1.isEmpty() ? QString() : "; shut: " + e1) + (e2.isEmpty() ? QString() : "; open: " + e2));
+        // 4. What the guide says of a seal just made: the plain copy stays until a compaction, and the audit is what sees it.
+        const QString b = D + "/a4.stz";
+        put(D + "/w4/hr/gossamer-payroll.txt", "gossamer payroll, in clear before it was sealed\n"); put(D + "/w4/x", "x\n");
+        ok = run({"-c", D + "/w4", b}).rc == 0 && run(QStringList{"--seal", b, "hr", "--lock", "one", "--pwfile", p1} + kdf).rc == 0;
+        const auto nb = stratazip::aud::ins({"hr/gossamer-payroll.txt"}, {"gossamer payroll, in clear before it was sealed\n"});
+        const QString before = stratazip::aud::chk(b, ring(&s1), nb);
+        ok = ok && run({"--compact", b}).rc == 0;
+        const QString after = stratazip::aud::chk(b, ring(&s1), nb);
+        chk(ok && before.startsWith("found without the key") && after.isEmpty(), "R1a the seal's rule: files sealed where they stood are in clear until a compaction (found), and gone after it, with the lock shut (not found)" + (after.isEmpty() ? QString() : ": " + after));
+    }
+}
+
+// R1a-3: the table and the parser are one: every option in it is known to the parser and takes the value it says (or
+// none), every command has its one-line form and its help, and no option is listed for a command that is not there.
+static void
+words(const chkf& chk) {
+    namespace P = stratazip::opt;
+    QTemporaryDir td;
+    const QString no = td.path() + "/not-there.stz";
+    auto val = [](const char* v) -> QString {
+        const QByteArray t(v);
+        if (t == "<1-10>" || t == "<1-9>") return "3";
+        if (t == "<9|11>") return "11";
+        if (t.contains('|') && !t.startsWith("<id") && !t.startsWith("<commit")) return QString::fromLatin1(t.mid(1).split('|')[0]);
+        if (t == "<n[:sha256]>" || t == "<n>" || t == "<percent>" || t == "<seconds>" || t == "<days>" || t == "<words>" || t == "<threads>") return "7";
+        if (t == "<KiB>" || t == "<MiB>" || t == "<size>") return "128";
+        return "w";
+    };
+    QStringList bad;
+    int n = 0;
+    for (const P::opt& o : P::opts) {
+        for (const QString& w : QString::fromLatin1(o.nam_).split(' ')) {
+            if (w == "--exclude-from") continue;           // read as it is parsed: its file is not there, and it says so
+            ++n;
+            QStringList a = {"--info", no, w};
+            if (w == "--pubkey") a = QStringList{"-v", no, w};
+            if (o.val_) a << val(o.val_);
+            const out r = run(a);
+            if (r.rc != 2 || r.e.contains("optunkusg") || r.e.contains("optvalusg") || r.e.contains("cmdargusg")) bad << w + ": " + QString::fromUtf8(r.e.trimmed()).left(120);
+            if (o.val_ && w != "--pubkey") { const out q = run({"--info", no, w}); if (!q.e.contains("[optvalusg]")) bad << w + " with no value: " + QString::fromUtf8(q.e.trimmed()).left(120); }
+        }
+        for (const QString& k : QString::fromLatin1(o.who_).split(' '))
+            if (k != "*" && !P::keycmd(k.section(':', 0, 0).toLatin1().constData())) bad << QString::fromLatin1(o.nam_) + ": goes with " + k + ", which is no command";
+    }
+    int m = 0;
+    for (const P::cmd& c : P::cmds) {
+        const QString w = QString::fromLatin1(c.nam_).section(' ', 0, 0);
+        const out h = run({"--help", w});
+        ++m;
+        if (h.rc != 0 || !h.o.startsWith("usage: stratazip " + w.toUtf8()) || !h.e.isEmpty()) bad << "--help " + w;
+        bool sec = false;
+        for (const char* s : P::secs) sec = sec || !std::strcmp(s, c.sec_);
+        if (!sec) bad << w + ": its section is not one of the help's";
+    }
+    const out s = run({"--help"}), all = run({"--help", "all"}), z = run({}), u = run({"--help", "frob"}), t = run({"--sync", "--help"});
+    int wid = 0;
+    for (const QByteArray& l : s.o.split('\n')) wid = std::max(wid, int(QString::fromUtf8(l).size()));
+    for (const P::opt& o : P::opts) if (!all.o.contains(QByteArray("\n  ") + QByteArray(o.nam_).split(' ')[0])) bad << QString("--help all lacks ") + o.nam_;
+    chk(bad.isEmpty(), QString("R1a the command line's table: %1 option words known to the parser, each taking the value it says; %2 commands, each with its help").arg(n).arg(m) + (bad.isEmpty() ? QString() : ": " + bad.mid(0, 6).join(" | ")));
+    chk(s.rc == 0 && s.o.count('\n') <= 30 && wid <= 84 && s.o.contains("--help all") && z.rc == 2 && z.o == s.o && all.o.size() > 5 * s.o.size() && u.rc == 2 && u.e.contains("[optvalusg]") && t.rc == 0 && t.o.startsWith("usage: stratazip --sync"),
+        QString("R1a the help: short on one screen (%1 lines, %2 wide), the same with no words at all (2); --help all; --help <command> and <command> --help; a word it does not know refused").arg(s.o.count('\n')).arg(wid));
+}
+
+void
+run(const chkf& chk) {
+    tables(chk);
+    words(chk);
+    audit(chk);
+}
+
+}  // namespace r01

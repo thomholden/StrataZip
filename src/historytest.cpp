@@ -291,10 +291,11 @@ history(const chkf& chk, const QString& t, int ncm) {
         const out o3 = run({"--get", a, "a", g3, "--at", "1"});
         chk(o3.rc == 0 && tree(g3) == [&] { std::map<QString, QByteArray> m; const QString x = t + "/gx"; run({"-d", snaps[1], x}); for (const auto& [p, b] : tree(x)) if (p.startsWith("a/")) m[p.mid(2)] = b; return m; }(),
             "--get <folder> --at 1: the folder as it stood at commit #1");
+        // A lock not open may hold it: said so (the full tier's 60 steps make a lock at step 22; the medium's 20 none).
         const out nt = run({"--get", a, "not/here", t + "/g4"});
         const out us = run({"--get", a, "../escape", t + "/g5"});
         const out ud = run({"-d", a, t + "/g6", "a/../../escape"});
-        chk(nt.rc == 1 && nt.e.contains("not in the archive") && us.rc == 1 && us.e.contains("unsafe") && ud.rc == 1 && !QFileInfo::exists(t + "/escape"),
+        chk(nt.rc == 1 && nt.e.contains(lock ? "[mbrclsfal]" : "[mbrmisfal]") && us.rc == 1 && us.e.contains("unsafe") && us.e.contains("[pthunsfal]") && ud.rc == 1 && ud.e.contains("[pthunsfal]") && !QFileInfo::exists(t + "/escape"),
             "a path not there: said, exit 1; an unsafe path refused, nothing written outside");
     }
 }
@@ -523,8 +524,13 @@ suite(const chkf& chk, const QString& t) {
     const bool v1 = r1 == 0 && k1 == QByteArray("\x01", 1) && run({"-q", "-d", a1, t + "/s1o", "--pwfile", pw}).rc == 0 && rdall(t + "/s1o/sec/one.txt") == rdall(t + "/s1/sec/one.txt")
                     && run({"-q", "--compact", a1, "--pwfile", pw}).rc == 0 && krv(a1) == QByteArray("\x01", 1) && run({"-q", "-d", a1, t + "/s1p", "--pwfile", pw}).rc == 0 && rdall(t + "/s1p/sec/one.txt") == rdall(t + "/s1/sec/one.txt");
     const out o9 = run({"--list", a9, "--pwfile", pw});
-    const bool v9 = r9 == 0 && k9 == QByteArray("\x02\x02\x01", 3) && o9.rc != 0 && (o9.e + o9.o).contains("cipher from a newer StrataZip (suite 2");
-    chk(v2 && v1 && v9, QString("the suite byte: a new lock is version 2, suite 1, KEM 1, and opens (%1); a version 1 lock opens, and keeps version 1 through a compaction (%2); suite 2 is refused by name (%3)")
+    // R1a-1's sweep, batch 3: a lock of a later suite is kept shut and what it holds omitted (lcknewomt, 4);
+    // the rest of the archive reads; a writer refuses to write past it (lcknewrfs, 2), and a compaction keeps it.
+    const out o8 = run({"--seal", a9, "open.txt", "--lock", "k", "--pwfile", pw});
+    const bool v9 = r9 == 0 && k9 == QByteArray("\x02\x02\x01", 3) && o9.rc == 4 && (o9.e + o9.o).contains("cipher from a newer StrataZip (suite 2")
+                    && o9.e.contains("[lcknewomt]") && o9.o.contains("open.txt") && o8.rc == 2 && o8.e.contains("[lcknewrfs]")
+                    && run({"-q", "--compact", a9}).rc == 0 && krv(a9) == QByteArray("\x02\x02\x01", 3) && run({"--list", a9}).rc == 4;
+    chk(v2 && v1 && v9, QString("the suite byte: a new lock is version 2, suite 1, KEM 1, and opens (%1); a version 1 lock opens, and keeps version 1 through a compaction (%2); suite 2 is said by name, the lock kept shut and omitted, the rest read, a writer refused, a compaction keeping it (%3)")
             .arg(v2 ? "yes" : "NO").arg(v1 ? "yes" : "NO").arg(v9 ? "yes" : QString("NO: rc %1, %2").arg(o9.rc).arg(QString::fromUtf8((o9.e + o9.o).left(160)))));
 }
 

@@ -250,8 +250,8 @@ a must-read room stops its own feature in a reader while the tree reads.
 ### Refusal by scope, and must-read bit 4
 
 A reader refuses a must-read cell it does not know at the smallest unit that holds it, and names it:
-the members a list's cell names (the rest extract; those are left out and listed, and the exit code is
-1), a room or a sync record (that feature stops), or else the archive. A check of the bytes (`-v`)
+the members a list's cell names (the rest extract; those are omitted, each named, and the exit status is
+4), a room or a sync record (that feature stops), or else the archive. A check of the bytes (`-v`)
 still checks every byte of a refused member. **Must-read bit 4, "rules in cells"**, is set whenever the
 archive holds a must-read cell anywhere, so a reader older than cells (1.2) refuses the archive and
 names the bit, while 1.3 and later know the bit and refuse by scope. A keep-out feature also takes a
@@ -402,7 +402,8 @@ Its value, all varints unless said, in this order:
 1. its version, 1; the commits folded (every compaction's) and those the latest compaction folded; the
    compactions merged; the first commit folded and the last, each by name (writer, count); their times
    (8 bytes each, ns since the epoch, little-endian);
-2. the plain tree's paths added, changed and deleted; the attic's members written; the folded entries'
+2. the plain tree's paths added, changed and deleted; the plain attic's members written (never a
+   lock's; builds of `main` before 23 December 2026 counted an open lock's too); the folded entries'
    bytes as stored; the bytes written into files (raw); the folded commits that carried cells of their
    own (a name, a clock, outside times); the folded commits that held sealed data (a lock's segments or
    key records) and those bytes;
@@ -428,8 +429,8 @@ merged (otherwise a lower bound); what a list leaves out is in the other, so the
 up to the totals. Pairs add the same way, the 8 with the most commits kept.
 
 **Sealed data is one figure.** No path, name or count from inside a lock enters a summary: an open lock's
-tree is counted only as being there, and its bytes by its segments and key records, whether the lock is
-open to the compaction or not, so the same archive gives the same summary either way. A path a commit with
+tree and its attic are counted only as being there, and its bytes by its segments and key records, whether
+the lock is open to the compaction or not, so the same archive gives the same summary either way. A path a commit with
 sealed data deleted from the plain tree (where `--seal` took a plain copy) is counted in the totals and
 the other but never listed, and no listed key or pair names it or a folder holding it.
 
@@ -972,6 +973,34 @@ unmount, when a lock is shut, and once `--sign-every` seconds (300 by default; 0
 passed with commits unsigned. `--verify-sig` names the last commit each signature reaches and how many
 commits follow the last good one.
 
+### The rule: a lock is a space of its own
+
+An archive has three kinds of space: the plain tree; each lock; and the **frame** they share, which is the
+journal's order and times and the records' places and lengths. Every structure of this format, and every one
+a later version adds, keeps four rules:
+
+1. **What both sides know is the frame**, exactly what "What a reader without the key sees" lists, below, and
+   nothing more. Whatever the plain side says of a lock (the compaction summary's one figure, `--info`'s count)
+   is computed from the frame alone, so it tells no one what they could not count for themselves. It follows
+   that a writer that holds a lock's key and one that does not write the same plain structures: a summary made
+   with the lock open is, byte for byte, the one made with it shut.
+2. **What a lock holds, only its holders know**: its files' names, metadata and data, and every structure made
+   about them.
+3. **A lock may have inside itself whatever the plain tree has.** Such a structure lives with what it describes:
+   sealed under that lock, in the lock's own segments or its own attic, as its search segment and its sync
+   records do. Only a holder of the key writes it.
+4. **Nothing crosses.** No reference, copy, patch, summary, index entry or hash leads from a lock into the plain
+   tree, from the plain tree into a lock, or from one lock into another. (A lock's way in by another lock,
+   kind 4, is a line of its key record: the frame's.) A writer without the key (a
+   compaction, a repair) manages the plain tree with nothing in it depending on what it cannot see.
+
+A question asked across a lock not open has three answers: yes, no, or not known. A reader says which lock
+it could not ask, and never gives "not known" as "no".
+
+**One case the rule does not reach**: files sealed where they stood. `--seal` moves files that were already
+in the plain tree, and the journal only grows, so their plain records, and the deletions that name them, stay
+in the file until a compaction leaves them out.
+
 ### What a reader without the key sees
 
 That the archive has a lock, its id and name (unless the name is hidden), how many ways in it has
@@ -995,7 +1024,7 @@ metadata, the raw lengths, the inner modes or the data. Commits count only the p
 | any other unknown mode | refuses, naming the mode |
 | both copies of the properties damaged | warns, and reads on |
 | a key record with an unknown flag, or of an unknown version | refuses the archive, naming why (a later version that adds a flag also sets a feature bit) |
-| a key record naming a suite or a KEM it does not know | refuses the lock by name ("a later version's": a newer StrataZip opens it), never as damage. A stronger cipher is a new number here, not a new format |
+| a key record naming a suite or a KEM it does not know | keeps the lock shut and names it ("a later version's": a newer StrataZip opens it), never as damage: a reader omits what the lock holds and reads the rest (exit 4, `lcknewomt`); a writer refuses to write into it (`lcknewrfs`), and a compaction copies its records as they are. A stronger cipher is a new number here, not a new format |
 | a key record with the hidden-name bit | reads it, and shows the lock's name as hidden |
 | a sealed record whose raw length is not 0 (the first version) | refuses |
 

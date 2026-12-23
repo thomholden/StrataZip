@@ -41,6 +41,7 @@
 // sets it (deletions of a segment before its documents). Signed.
 
 #include "search.h"
+#include "codes.h"                 // R1a: the codes (cod::put)
 
 #include <QChar>
 #include <QDir>
@@ -180,13 +181,13 @@ QString
 pcsdec(const Z& z, const std::vector<quint8>& pay, size_t& at, int n, std::vector<quint8>& raw) {
     raw.clear();
     for (int k = 0; k < n; ++k) {
-        if (pay.size() - at < 12) return QStringLiteral("a search segment is cut short");
+        if (pay.size() - at < 12) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment is cut short"));
         const quint32 rl = rd32(&pay[at]), cr = rd32(&pay[at + 4]), el = rd32(&pay[at + 8]);
         at += 12;
-        if (el < 1 || el > pay.size() - at || rl > pcemax) return QStringLiteral("a search segment's piece is of a bad size");
+        if (el < 1 || el > pay.size() - at || rl > pcemax) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's piece is of a bad size"));
         QString er;
         const std::vector<quint8> p = S::pcedec(z, pay[at], pay.data() + at + 1, el - 1, rl, er);
-        if (!er.isEmpty() || p.size() != rl || Z::crcclc(p.data(), p.size()) != cr) return QStringLiteral("a search segment's piece is damaged");
+        if (!er.isEmpty() || p.size() != rl || Z::crcclc(p.data(), p.size()) != cr) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's piece is damaged"));
         raw.insert(raw.end(), p.begin(), p.end());
         at += el;
     }
@@ -195,30 +196,30 @@ pcsdec(const Z& z, const std::vector<quint8>& pay, size_t& at, int n, std::vecto
 
 QString
 docget(const std::vector<quint8>& r, std::vector<S::sdc>& doc, std::vector<QByteArray>& del) {
-    if (r.size() < 8) return QStringLiteral("a search segment's document table is cut short");
+    if (r.size() < 8) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is cut short"));
     const quint32 nd = rd32(&r[0]), nx = rd32(&r[4]);
     size_t at = 8;
-    if (nd > r.size() || nx > r.size()) return QStringLiteral("a search segment's document table is damaged");
+    if (nd > r.size() || nx > r.size()) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is damaged"));
     doc.assign(nd, S::sdc());
     for (S::sdc& d : doc) {
         quint64 pl = 0, ln = 0;
-        if (!vget(r.data(), r.size(), at, pl) || pl == 0 || pl > r.size() - at || r.size() - at - pl < 33) return QStringLiteral("a search segment's document table is damaged");
+        if (!vget(r.data(), r.size(), at, pl) || pl == 0 || pl > r.size() - at || r.size() - at - pl < 33) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is damaged"));
         d.pth_ = QByteArray(reinterpret_cast<const char*>(&r[at]), int(pl));
         at += pl;
         std::memcpy(d.sha_.data(), &r[at], 32);
         d.flg_ = r[at + 32];
         at += 33;
-        if (d.flg_ > 1 || !vget(r.data(), r.size(), at, ln) || ln > 0xFFFFFFFFull) return QStringLiteral("a search segment's document table is damaged");
+        if (d.flg_ > 1 || !vget(r.data(), r.size(), at, ln) || ln > 0xFFFFFFFFull) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is damaged"));
         d.len_ = quint32(ln);
     }
     del.assign(nx, QByteArray());
     for (QByteArray& p : del) {
         quint64 pl = 0;
-        if (!vget(r.data(), r.size(), at, pl) || pl == 0 || pl > r.size() - at) return QStringLiteral("a search segment's document table is damaged");
+        if (!vget(r.data(), r.size(), at, pl) || pl == 0 || pl > r.size() - at) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is damaged"));
         p = QByteArray(reinterpret_cast<const char*>(&r[at]), int(pl));
         at += pl;
     }
-    return at == r.size() ? QString() : QStringLiteral("a search segment's document table is damaged");
+    return at == r.size() ? QString() : stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's document table is damaged"));
 }
 
 QString
@@ -227,35 +228,35 @@ trmget(std::vector<quint8>&& r, quint32 ndoc, tix& t) {
     t.b = std::move(r);
     const std::vector<quint8>& b = t.b;
     if (b.empty()) return {};
-    if (b.size() < 4) return QStringLiteral("a search segment's dictionary is cut short");
+    if (b.size() < 4) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is cut short"));
     const quint32 nt = rd32(&b[0]);
-    if (nt > b.size()) return QStringLiteral("a search segment's dictionary is damaged");
+    if (nt > b.size()) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is damaged"));
     size_t at = 4;
     std::string prv;
     t.t.reserve(nt); t.at.reserve(nt); t.df.reserve(nt);
     for (quint32 k = 0; k < nt; ++k) {
         quint64 sh = 0, sl = 0, df = 0;
         if (!vget(b.data(), b.size(), at, sh) || sh > prv.size() || !vget(b.data(), b.size(), at, sl) || sl > b.size() - at || sh + sl == 0)
-            return QStringLiteral("a search segment's dictionary is damaged");
+            return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is damaged"));
         std::string cur = prv.substr(0, sh);
         cur.append(reinterpret_cast<const char*>(&b[at]), sl);
         at += sl;
-        if (k && !(prv < cur)) return QStringLiteral("a search segment's dictionary is out of order");
-        if (!vget(b.data(), b.size(), at, df) || df == 0 || df > ndoc) return QStringLiteral("a search segment's dictionary is damaged");
+        if (k && !(prv < cur)) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is out of order"));
+        if (!vget(b.data(), b.size(), at, df) || df == 0 || df > ndoc) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is damaged"));
         t.at.push_back(at);
         quint64 d = 0, prd = 0;
         for (quint64 j = 0; j < df; ++j) {
             quint64 g = 0, c = 0;
-            if (!vget(b.data(), b.size(), at, g) || !vget(b.data(), b.size(), at, c) || c == 0) return QStringLiteral("a search segment's postings are damaged");
+            if (!vget(b.data(), b.size(), at, g) || !vget(b.data(), b.size(), at, c) || c == 0) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's postings are damaged"));
             d = j ? prd + g : g;
-            if ((j && g == 0) || d >= ndoc) return QStringLiteral("a search segment's postings are damaged");
+            if ((j && g == 0) || d >= ndoc) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's postings are damaged"));
             prd = d;
         }
         t.t.push_back(cur);
         t.df.push_back(quint32(df));
         prv = std::move(cur);
     }
-    return at == b.size() ? QString() : QStringLiteral("a search segment's dictionary is damaged");
+    return at == b.size() ? QString() : stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary is damaged"));
 }
 
 // Each posting of term k: f(document, count).
@@ -277,21 +278,21 @@ pstfor(const tix& t, size_t k, F f) {
 QString
 shdred(QIODevice& in, const Z::idx& x, const Z::isg& g, std::vector<quint8>& pay) {
     std::array<quint8, rechd> h;
-    if (!in.seek(g.hat_) || in.read(reinterpret_cast<char*>(h.data()), rechd) != rechd) return QStringLiteral("cannot read a search segment");
+    if (!in.seek(g.hat_) || in.read(reinterpret_cast<char*>(h.data()), rechd) != rechd) return stratazip::cod::cer("arcunrfal", QStringLiteral("cannot read a search segment"));
     const quint32 raw = rd32(&h[0]), enc = rd32(&h[4]), crc = rd32(&h[9]);
-    if (qint64(enc) + rechd != g.hln_) return QStringLiteral("a search segment is not where the index says");
+    if (qint64(enc) + rechd != g.hln_) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment is not where the index says"));
     std::vector<quint8> c(enc);
-    if (in.read(reinterpret_cast<char*>(c.data()), enc) != qint64(enc)) return QStringLiteral("cannot read a search segment");
+    if (in.read(reinterpret_cast<char*>(c.data()), enc) != qint64(enc)) return stratazip::cod::cer("arcunrfal", QStringLiteral("cannot read a search segment"));
     if (g.lck_ < 0) {
-        if (h[8] != S::modsrh || Z::crcclc(c.data(), c.size()) != crc) return QStringLiteral("a search segment is damaged");
+        if (h[8] != S::modsrh || Z::crcclc(c.data(), c.size()) != crc) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment is damaged"));
         pay = std::move(c);
         return {};
     }
     const auto& L = x.lks_[size_t(g.lck_)];
-    if (!L.opn_) return QStringLiteral("its lock is not open");
+    if (!L.opn_) return stratazip::cod::cer("lckclsomt", QStringLiteral("its lock is not open"));
     stratazip::sel::shd sh;
     if (h[8] != stratazip::sel::modssh || raw != 0 || !stratazip::sel::selget(*L.opn_, x.aid_, g.sid_, 0, stratazip::sel::modssh, c.data(), c.size(), sh, pay) || sh.imod_ != S::modsrh || sh.raw_ != 0 || Z::crcclc(pay.data(), pay.size()) != sh.icrc_)
-        return QStringLiteral("a sealed search segment does not open: damaged, or not what was sealed");
+        return stratazip::cod::cer("arcdmgfal", QStringLiteral("a sealed search segment does not open: damaged, or not what was sealed"));
     return {};
 }
 
@@ -302,33 +303,33 @@ struct shh { int ver = 0, nd = 0, nt = 0; std::vector<std::string> dir; size_t a
 QString
 shdhdr(const std::vector<quint8>& pay, shh& h) {
     h = shh();
-    if (pay.size() < 7 || std::memcmp(pay.data(), shdmag, 4)) return QStringLiteral("not a search segment");
+    if (pay.size() < 7 || std::memcmp(pay.data(), shdmag, 4)) return stratazip::cod::cer("srhdmgfal", QStringLiteral("not a search segment"));
     h.ver = pay[4];
     h.nd = pay[5];
     if (h.ver == 1) { h.nt = pay[6]; h.at = 7; }
     else if (h.ver == 2) {
-        if (pay.size() < 8) return QStringLiteral("a search segment is cut short");
+        if (pay.size() < 8) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment is cut short"));
         h.nt = int(pay[6]) | int(pay[7]) << 8;
         size_t at = 8;
         for (int k = 0; k < h.nt; ++k) {
             quint64 n = 0;
-            if (!vget(pay.data(), pay.size(), at, n) || n == 0 || n > pay.size() - at) return QStringLiteral("a search segment's directory is damaged");
+            if (!vget(pay.data(), pay.size(), at, n) || n == 0 || n > pay.size() - at) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's directory is damaged"));
             h.dir.emplace_back(reinterpret_cast<const char*>(&pay[at]), size_t(n));
             at += n;
-            if (k && !(h.dir[size_t(k) - 1] < h.dir[size_t(k)])) return QStringLiteral("a search segment's directory is out of order");
+            if (k && !(h.dir[size_t(k) - 1] < h.dir[size_t(k)])) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's directory is out of order"));
         }
         h.at = at;
-    } else return QString("a search segment of version %1, newer than this program reads").arg(h.ver);
-    return h.nd ? QString() : QStringLiteral("a search segment without its document table");
+    } else return stratazip::cod::cer("srhnewrfs", QString("a search segment of version %1, newer than this program reads").arg(h.ver));
+    return h.nd ? QString() : stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment without its document table"));
 }
 
 // The places of n pieces from at, checked for size only; at moves past them.
 QString
 pcsskp(const std::vector<quint8>& pay, size_t& at, int n, std::vector<size_t>* pos) {
     for (int k = 0; k < n; ++k) {
-        if (pay.size() - at < 12) return QStringLiteral("a search segment is cut short");
+        if (pay.size() - at < 12) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment is cut short"));
         const quint32 rl = rd32(&pay[at]), el = rd32(&pay[at + 8]);
-        if (el < 1 || el > pay.size() - at - 12 || rl > pcemax) return QStringLiteral("a search segment's piece is of a bad size");
+        if (el < 1 || el > pay.size() - at - 12 || rl > pcemax) return stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's piece is of a bad size"));
         if (pos) pos->push_back(at);
         at += 12 + el;
     }
@@ -352,8 +353,8 @@ trmpce(const Z& z, lsh& l, size_t k) {
     std::vector<quint8> r;
     QString e = pcsdec(z, l.pay, at, l.ver == 1 ? l.nt1 : 1, r);
     if (e.isEmpty()) e = trmget(std::move(r), quint32(l.doc.size()), l.tp[k]);
-    if (e.isEmpty() && l.ver == 2 && (l.tp[k].t.empty() || l.tp[k].t.front() != l.dir[k])) e = QStringLiteral("a search segment's dictionary piece is not where its directory says");
-    if (e.isEmpty() && l.ver == 2 && k + 1 < l.dir.size() && !(l.tp[k].t.back() < l.dir[k + 1])) e = QStringLiteral("a search segment's dictionary pieces overlap");
+    if (e.isEmpty() && l.ver == 2 && (l.tp[k].t.empty() || l.tp[k].t.front() != l.dir[k])) e = stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary piece is not where its directory says"));
+    if (e.isEmpty() && l.ver == 2 && k + 1 < l.dir.size() && !(l.tp[k].t.back() < l.dir[k + 1])) e = stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment's dictionary pieces overlap"));
     if (!e.isEmpty()) return e;
     l.tpl[k] = 1;
     return {};
@@ -405,7 +406,7 @@ ldxmak(const Z& z, QIODevice& in, const Z::idx& x, const std::vector<int>& tl, l
             l.ver = h.ver;
             if (h.ver == 1) { if (h.nt) { l.nt1 = h.nt; l.dir = {std::string()}; l.tpo = {at}; } e = pcsskp(l.pay, at, h.nt, nullptr); }
             else { l.dir = h.dir; e = pcsskp(l.pay, at, h.nt, &l.tpo); }
-            if (e.isEmpty() && at != l.pay.size()) e = QStringLiteral("a search segment has bytes past its pieces");
+            if (e.isEmpty() && at != l.pay.size()) e = stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment has bytes past its pieces"));
             l.tp.assign(l.tpo.size(), tix());
             l.tpl.assign(l.tpo.size(), 0);
         }
@@ -481,7 +482,7 @@ dirred(const Z& z, QIODevice& in, const Z::idx& x, const Z::ient& e, quint64 n, 
     std::vector<quint8> v;
     while (out.size() < n) {
         const Z::rsl r = z.dirread(in, x, e, out.size(), std::min<quint64>(n - out.size(), quint64(4) << 20), v, cch);
-        if (!r.oky_) return r.msg_;
+        if (!r.oky_) return stratazip::cod::txt(r);
         if (v.empty()) break;
         out.insert(out.end(), v.begin(), v.end());
     }
@@ -740,7 +741,7 @@ S::shdget(
     l.ver = h.ver;
     if (h.ver == 1) { if (h.nt) { l.nt1 = h.nt; l.dir = {std::string()}; l.tpo = {at}; } e = pcsskp(pay, at, h.nt, nullptr); }
     else { l.dir = h.dir; e = pcsskp(pay, at, h.nt, &l.tpo); }
-    if (e.isEmpty() && at != pay.size()) e = QStringLiteral("a search segment has bytes past its pieces");
+    if (e.isEmpty() && at != pay.size()) e = stratazip::cod::cer("srhdmgfal", QStringLiteral("a search segment has bytes past its pieces"));
     if (!e.isEmpty()) return e;
     l.tp.assign(l.tpo.size(), tix());
     l.tpl.assign(l.tpo.size(), 0);
@@ -768,11 +769,11 @@ S::upd(
 ) {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
-    if (!Z::jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
+    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + f.errorString()); return res; }
+    if (!Z::jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     Z::idx x;
     res = z.idxopn(f, x);
-    if (!res.oky_) { res.msg_ = arc + ": " + res.msg_; return res; }
+    if (!res.oky_) { stratazip::cod::put(res, arc + ": " + res.msg_); return res; }
     return upd(z, f, x, o, s);
 }
 
@@ -843,7 +844,7 @@ S::upd(
         std::map<std::pair<int, int>, dcw> inv;
         {
             const QString e = invert(z, L, want, inv);
-            if (!e.isEmpty()) { res.msg_ = "the search index: " + e + " (--index rebuilds it)"; return res; }
+            if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e + " (--index rebuilds it)"); return res; }
         }
         // The segments, cut as they fill.
         std::vector<std::vector<quint8>>& po = out[tre];
@@ -909,7 +910,7 @@ S::upd(
                 }
                 if (!got) {
                     const QString e = dirred(z, in, xi, xi.ent_[n.i], want2, v, cch);
-                    if (!e.isEmpty()) { res.msg_ = QFile::decodeName(n.p) + ": " + e; return res; }
+                    if (!e.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(n.p) + ": " + e); return res; }
                     st.byt_ += v.size();
                 }
                 ++st.red_;
@@ -1039,7 +1040,7 @@ S::qry(
     out.clear();
     st.idx_ = has(x);
     for (const auto& L2 : x.lks_) if (!L2.opn_) ++st.lkn_;
-    if (!st.idx_) { res.msg_ = "this archive has no search index: --index <archive> makes one"; return res; }
+    if (!st.idx_) { res.cod_ = "srhmisrfs"; res.msg_ = "this archive has no search index: --index <archive> makes one"; return res; }
     ldx L;
     ldxmak(z, in, x, trees(x), L);
     st.dmg_ = L.dmg;
@@ -1067,7 +1068,7 @@ S::qry(
             size_t pk = 0, ti = 0;
             QString e;
             const bool fnd = trmfnd(z, l, t, pk, ti, e);
-            if (!e.isEmpty()) { res.msg_ = "the search index: " + e + " (--index <archive> rebuilds it)"; return res; }
+            if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e + " (--index <archive> rebuilds it)"); return res; }
             if (!fnd) continue;
             pstfor(l.tp[pk], ti, [&](quint32 d, quint32 c) { if (v.on[si][d]) ps.push_back({{int(si), int(d)}, c}); });
         }
@@ -1116,7 +1117,7 @@ S::sim(
     st = qrys();
     out.clear();
     st.idx_ = has(x);
-    if (!st.idx_) { res.msg_ = "this archive has no search index: --index <archive> makes one"; return res; }
+    if (!st.idx_) { res.cod_ = "srhmisrfs"; res.msg_ = "this archive has no search index: --index <archive> makes one"; return res; }
     ldx L;
     ldxmak(z, in, x, trees(x), L);
     st.dmg_ = L.dmg;
@@ -1130,7 +1131,7 @@ S::sim(
         const auto c = cur.find(pth);
         if (c != cur.end() && v.on[size_t(c->second.first)][size_t(c->second.second)]) { ts = c->second.first; td = c->second.second; }
     }
-    if (ts < 0 && !tgt) { res.msg_ = x.find(pth) ? "that file is not in the search index as text (--index <archive> brings the index up to date)" : "no such file in the archive"; return res; }
+    if (ts < 0 && !tgt) { res.cod_ = x.find(pth) ? "mbrkndrfs" : "mbrmisrfs"; stratazip::cod::put(res, x.find(pth) ? "that file is not in the search index as text (--index <archive> brings the index up to date)" : "no such file in the archive"); return res; }
     // Every live text document's embedding, a segment at a time, in flat arrays: each term's buckets
     // found once, its postings added in; per document the sums run in term order, as embdcw's do.
     const size_t ed = size_t(embdim);
@@ -1174,7 +1175,7 @@ S::sim(
         std::vector<double> m;
         QString e;
         emb(size_t(ts), slot, m, e);
-        if (!e.isEmpty()) { res.msg_ = "the search index: " + e; return res; }
+        if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e); return res; }
         tv.assign(m.begin() + std::ptrdiff_t(size_t(slot[size_t(td)]) * ed), m.begin() + std::ptrdiff_t(size_t(slot[size_t(td)] + 1) * ed));
     }
     if (tvo) *tvo = tv;
@@ -1183,7 +1184,7 @@ S::sim(
         std::vector<double> m;
         QString e;
         emb(si, slot, m, e);
-        if (!e.isEmpty()) { res.msg_ = "the search index: " + e; return res; }
+        if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e); return res; }
         for (size_t d = 0; d < slot.size(); ++d) {
             if (slot[d] < 0) continue;
             const double* r = &m[size_t(slot[d]) * ed];
@@ -1229,7 +1230,7 @@ S::brumak(
     for (const auto& [p, i] : x.byp_) {
         if (!isfil(x, i)) continue;
         const QString e = dirred(z, in, x, x.ent_[i], std::min<quint64>(x.ent_[i].m_.siz_, txtmax), v, cch);
-        if (!e.isEmpty()) { res.msg_ = QFile::decodeName(p) + ": " + e; return res; }
+        if (!e.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(p) + ": " + e); return res; }
         bru::bdc d;
         d.pth_ = p; d.tre_ = treof(x, p, i); d.siz_ = x.ent_[i].m_.siz_; d.sha_ = x.ent_[i].m_.sha_;
         d.w_ = dcwmak(v.data(), v.size());
@@ -1317,7 +1318,7 @@ S::dmp(
     } else {
         ldx L;
         ldxmak(z, in, x, trees(x), L);
-        if (L.dmg) { res.msg_ = QString("%1 search segment(s) would not read").arg(L.dmg); return res; }
+        if (L.dmg) { res.cod_ = "srhdmgfal"; stratazip::cod::put(res, QString("%1 search segment(s) would not read").arg(L.dmg)); return res; }
         std::map<int, std::set<int>> want;
         std::map<QByteArray, std::pair<int, std::pair<int, int>>> byp;
         for (const auto& [tre, cur] : L.cur)
@@ -1329,8 +1330,32 @@ S::dmp(
             }
         std::map<std::pair<int, int>, dcw> inv;
         const QString e = invert(z, L, want, inv);
-        if (!e.isEmpty()) { res.msg_ = e; return res; }
+        if (!e.isEmpty()) { stratazip::cod::put(res, e); return res; }
         for (const auto& [p, ts] : byp) out << line(ts.first, p, L.s[size_t(ts.second.first)].doc[size_t(ts.second.second)].sha_, inv[ts.second]);
+    }
+    res.oky_ = true;
+    return res;
+}
+
+S::rsl
+S::all(
+     const Z&                                                   z
+    ,QIODevice&                                                 in
+    ,const Z::idx&                                              x
+    ,const std::function<void(const QString&, const QByteArray&)>& f
+) {
+    rsl res;
+    ldx L;
+    ldxmak(z, in, x, trees(x), L);
+    if (L.dmg) { res.cod_ = "srhdmgfal"; stratazip::cod::put(res, QString("%1 search segment(s) would not read").arg(L.dmg)); return res; }
+    for (lsh& l : L.s) {
+        const QString w = QString("search segment %1").arg(l.sg);
+        f(w + ", its bytes", QByteArray(reinterpret_cast<const char*>(l.pay.data()), qsizetype(l.pay.size())));
+        for (const sdc& d : l.doc) { f(w + ", a document", d.pth_); f(w + ", a document's hash", QByteArray(reinterpret_cast<const char*>(d.sha_.data()), 32)); }
+        for (const QByteArray& p : l.del) f(w + ", a deletion", p);
+        const QString e = trmall(z, l);
+        if (!e.isEmpty()) { stratazip::cod::put(res, e); return res; }
+        for (const tix& t : l.tp) for (const std::string& s : t.t) f(w + ", a term", QByteArray(s.data(), qsizetype(s.size())));
     }
     res.oky_ = true;
     return res;
@@ -1558,7 +1583,7 @@ S::psgqry(
         const Z::ient* e = x.find(hs[k].pth_);
         if (!e) continue;
         const QString er = dirred(z, in, x, *e, std::min<quint64>(e->m_.siz_, txtmax), v, cch);
-        if (!er.isEmpty()) { res.msg_ = QFile::decodeName(hs[k].pth_) + ": " + er; return res; }
+        if (!er.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(hs[k].pth_) + ": " + er); return res; }
         ++pt.fil_;
         pt.byt_ += v.size();
         for (const cut& c : psgcut(v.data(), v.size())) {

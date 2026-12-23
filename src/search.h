@@ -305,6 +305,15 @@ public:
         ,bool                                                       fresh
         ,QStringList&                                               out
     );
+    // R1a-2, the seal's audit (Archiver::arcall): every search segment that can be read here, superseded ones
+    // too, handed to f: its payload, its documents' paths and hashes, its deletions, every term of its dictionary.
+    static
+    rsl                                             all(
+         const Z&                                                   z
+        ,QIODevice&                                                 in
+        ,const Z::idx&                                              x
+        ,const std::function<void(const QString&, const QByteArray&)>& f
+    );
     // What the index holds, for --info and --index: segments, documents, terms, bytes.
     struct                                          infs {
         int                                                        shd_        = 0;

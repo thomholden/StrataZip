@@ -14,6 +14,7 @@
 
 #include "seal.h"
 #include "testswitch.h"
+#include "codes.h"
 #include "sealprim.h"
 #include "sha256.h"
 #include "mldsa.h"
@@ -245,7 +246,7 @@ stratazip::sel::kysfrm(const quint8* msd, kys& out) {
     out.msd_ = sbf(reinterpret_cast<const char*>(msd), 32);
     out.sec_ = sbf(seclen);
     sbf dz(64);
-    if (!out.msd_.dat() || !out.sec_.dat() || !dz.dat()) return QStringLiteral("cannot allocate secure memory");
+    if (!out.msd_.dat() || !out.sec_.dat() || !dz.dat()) return stratazip::cod::cer("memalcfal", QStringLiteral("cannot allocate secure memory"));
     quint8* xs = out.sec_.dat(); quint8* es = xs + 32; quint8* dk = es + 32;
     b2bhsh(xs, 32, lb(lblx), sizeof lblx - 1, msd, 32);
     b2bhsh(es, 32, lb(lbled), sizeof lbled - 1, msd, 32);
@@ -258,7 +259,7 @@ stratazip::sel::kysfrm(const quint8* msd, kys& out) {
     // the ML-DSA-65 key pair, from the seed by the cryptography library's label (FIPS 204's 32-byte xi).
     sbf xi(32);
     out.dsk_ = sbf(stratazip::crydsa::sklen);
-    if (!xi.dat() || !out.dsk_.dat()) return QStringLiteral("cannot allocate secure memory");
+    if (!xi.dat() || !out.dsk_.dat()) return stratazip::cod::cer("memalcfal", QStringLiteral("cannot allocate secure memory"));
     b2bhsh(xi.dat(), 32, lb(lbldsa), sizeof lbldsa - 1, msd, 32);
     std::array<quint8, stratazip::crydsa::pklen> dp;
     stratazip::crydsa::key(dp.data(), out.dsk_.dat(), xi.dat());
@@ -287,9 +288,10 @@ stratazip::sel::katmsg(const QString& prm) {
 
 QString
 stratazip::sel::kysgen(kys& out) {
-    if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
+    if (const QString k = katonce(); !k.isEmpty()) return stratazip::cod::cer("selkatrfs", katmsg(k));   // M1a-2
     sbf m(32);
-    if (!m.dat() || !rnd(m.dat(), 32)) return QStringLiteral("no random numbers or secure memory");
+    if (!m.dat()) return stratazip::cod::cer("memalcfal", QStringLiteral("cannot allocate secure memory"));   // R1a-1's sweep, batch 3: the two causes apart
+    if (!rnd(m.dat(), 32)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
     return kysfrm(m.dat(), out);
 }
 
@@ -302,11 +304,11 @@ QString
 stratazip::sel::pubred(const QString& txt, QByteArray& pub) {
     const QString t = txt.trimmed();
     const bool v4 = t.startsWith(QLatin1String(pub4pfx));
-    if (!v4 && !t.startsWith(QLatin1String(pubpfx))) return QStringLiteral("not a public key (hcy4pub:... or hcy2pub:...)");
+    if (!v4 && !t.startsWith(QLatin1String(pubpfx))) return stratazip::cod::cer("keymlfrfs", QStringLiteral("not a public key (hcy4pub:... or hcy2pub:...)"));
     const auto d = QByteArray::fromBase64Encoding(t.mid(int(std::strlen(pubpfx))).toLatin1(),
                                                   QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals | QByteArray::AbortOnBase64DecodingErrors);
-    if (!d || size_t(d.decoded.size()) != (v4 ? hyblen : publen)) return QStringLiteral("malformed public key");
-    if (!mlkeck(u8(d.decoded) + 64)) return QStringLiteral("invalid public key (its ML-KEM part fails the FIPS 203 check)");
+    if (!d || size_t(d.decoded.size()) != (v4 ? hyblen : publen)) return stratazip::cod::cer("keymlfrfs", QStringLiteral("malformed public key"));
+    if (!mlkeck(u8(d.decoded) + 64)) return stratazip::cod::cer("keymlfrfs", QStringLiteral("invalid public key (its ML-KEM part fails the FIPS 203 check)"));
     pub = d.decoded;
     return {};
 }
@@ -349,40 +351,40 @@ stratazip::sel::ppr(const kys& ks) {
 QString
 stratazip::sel::pprred(const QString& txt, kys& out) {
     QString t = txt.trimmed().toLower();
-    if (!t.startsWith(QLatin1String(pprpfx))) return QStringLiteral("not a paper key (hcy2sec-...)");
+    if (!t.startsWith(QLatin1String(pprpfx))) return stratazip::cod::cer("keymlfrfs", QStringLiteral("not a paper key (hcy2sec-...)"));
     t = t.mid(int(std::strlen(pprpfx)));
     t.remove('-'); t.remove(' ');
-    if (t.size() != 56) return QStringLiteral("a paper key has 56 letters");
+    if (t.size() != 56) return stratazip::cod::cer("keymlfrfs", QStringLiteral("a paper key has 56 letters"));
     sbf m(32);
-    if (!m.dat()) return QStringLiteral("cannot allocate secure memory");
+    if (!m.dat()) return stratazip::cod::cer("memalcfal", QStringLiteral("cannot allocate secure memory"));
     quint8 c[3] = {};
     std::memset(m.dat(), 0, 32);
     for (int l = 0; l < 56; ++l) {
         const char* f = std::strchr(b32, t[l].toLatin1());
-        if (!f || !*f) return QString("letter %1 is not one a paper key uses").arg(l + 1);
+        if (!f || !*f) return stratazip::cod::cer("keymlfrfs", QString("letter %1 is not one a paper key uses").arg(l + 1));
         const int v = int(f - b32);
         for (int k = 0; k < 5; ++k) {
             const int i = 5 * l + k, bv = v >> (4 - k) & 1;
             if (i < 256) m.dat()[i / 8] |= quint8(bv << (7 - i % 8));
-            else if (i < 260) { if (bv) return QStringLiteral("the paper key's checksum does not match: a letter is wrong"); }
+            else if (i < 260) { if (bv) return stratazip::cod::cer("keymlfrfs", QStringLiteral("the paper key's checksum does not match: a letter is wrong")); }
             else { const int j = i - 260; c[j / 8] |= quint8(bv << (7 - j % 8)); }
         }
     }
     quint8 e[3]; pprsum(m.dat(), e);
-    if (!ctq(c, e, 3)) return QStringLiteral("the paper key's checksum does not match: a letter is wrong");
+    if (!ctq(c, e, 3)) return stratazip::cod::cer("keymlfrfs", QStringLiteral("the paper key's checksum does not match: a letter is wrong"));
     return kysfrm(m.dat(), out);
 }
 
 QString
 stratazip::sel::secfil(const kys& ks, const sbf& pwd, QByteArray& out, int cst) {
     if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
-    if (!pwd.len()) return QStringLiteral("empty password");
-    if (size_t(ks.pub_.size()) != publen || ks.msd_.len() != 32) return QStringLiteral("incomplete key set");
+    if (!pwd.len()) return stratazip::cod::cer("keymisrfs", QStringLiteral("empty password"));
+    if (size_t(ks.pub_.size()) != publen || ks.msd_.len() != 32) return stratazip::cod::cer("keymlfrfs", QStringLiteral("incomplete key set"));
     quint32 t, m;
     kdfprm(cst, t, m);
     std::array<quint8, 16> salt;
     std::array<quint8, 24> non;
-    if (!rnd(salt.data(), 16) || !rnd(non.data(), 24)) return QStringLiteral("no random numbers");
+    if (!rnd(salt.data(), 16) || !rnd(non.data(), 24)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
     sbf kek, nf;
     QString msg;
     if (!kdfrun(pwnfc(pwd, nf) ? nf : pwd, salt.data(), t, m, 1, kek, msg)) return msg;   // M1a-2: the composed form
@@ -399,9 +401,9 @@ stratazip::sel::secfil(const kys& ks, const sbf& pwd, QByteArray& out, int cst) 
 
 QString
 stratazip::sel::secred(const QByteArray& fil, const sbf& pwd, kys& out) {
-    if (size_t(fil.size()) != kfhdr + 48 || std::memcmp(fil.constData(), kfmag, 4)) return QStringLiteral("not a secret key file (HCK2)");
+    if (size_t(fil.size()) != kfhdr + 48 || std::memcmp(fil.constData(), kfmag, 4)) return stratazip::cod::cer("keymlfrfs", QStringLiteral("not a secret key file (HCK2)"));
     const quint8* p = u8(fil);
-    if (p[4] != kfver || p[5] != 1) return QStringLiteral("unsupported key file version");
+    if (p[4] != kfver || p[5] != 1) return stratazip::cod::cer("keynewrfs", QStringLiteral("unsupported key file version"));
     sbf kek, m(32), nf;
     QString msg;
     if (!kdfrun(pwd, p + 15, rd32(p + 6), rd32(p + 10), p[14], kek, msg)) return msg;
@@ -410,9 +412,9 @@ stratazip::sel::secred(const QByteArray& fil, const sbf& pwd, kys& out) {
         if (!kdfrun(nf, p + 15, rd32(p + 6), rd32(p + 10), p[14], kek, msg)) return msg;
         opn = aeddec(kek.dat(), p + 31, p, kfhdr, p + kfhdr, 48, m.dat());
     }
-    if (!opn) return QStringLiteral("wrong password, or the key file is altered");
+    if (!opn) return stratazip::cod::cer("keywrgrfs", QStringLiteral("wrong password, or the key file is altered"));
     msg = kysfrm(m.dat(), out);
-    if (msg.isEmpty() && kidof(out.pub_) != fil.mid(55, kidlen)) { out = kys(); msg = QStringLiteral("the key file's seed does not make its key id"); }
+    if (msg.isEmpty() && kidof(out.pub_) != fil.mid(55, kidlen)) { out = kys(); msg = stratazip::cod::cer("keymlfrfs", QStringLiteral("the key file's seed does not make its key id")); }
     return msg;
 }
 
@@ -422,17 +424,17 @@ bool
 stratazip::sel::pwdget(const QString& pwfile, const char* prompt, bool twice, sbf& out, QString& err) {
     if (!pwfile.isEmpty()) {
         QFile f(pwfile);
-        if (!f.open(QIODevice::ReadOnly)) { err = "cannot read " + pwfile; return false; }
+        if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + pwfile); return false; }
         sbf b(4096);
         const qint64 n = f.readLine(reinterpret_cast<char*>(b.dat()), 4096);
         size_t l = n > 0 ? size_t(n) : 0;
         while (l && (b.dat()[l - 1] == '\n' || b.dat()[l - 1] == '\r')) --l;
         out = sbf(reinterpret_cast<const char*>(b.dat()), l);
-        if (!l) err = "the password file's first line is empty";
+        if (!l) err = stratazip::cod::cer("keymisrfs", "the password file's first line is empty");
         return l > 0;
     }
     FILE* tty = std::fopen("/dev/tty", "r+");
-    if (!tty) { err = "no terminal to ask for a password on; use --pwfile"; return false; }
+    if (!tty) { err = stratazip::cod::cer("keymisrfs", "no terminal to ask for a password on; use --pwfile"); return false; }
     auto ask = [&](const char* p, sbf& o) {
         std::fputs(p, tty); std::fflush(tty);
         termios old{}, raw{};
@@ -451,7 +453,7 @@ stratazip::sel::pwdget(const QString& pwfile, const char* prompt, bool twice, sb
     bool ok = ask(prompt, a);
     if (ok && twice) ok = ask("Again: ", b) && a.len() == b.len() && std::memcmp(a.dat(), b.dat(), a.len()) == 0;
     std::fclose(tty);
-    if (!ok) { err = twice ? "the passwords are empty or differ" : "empty password"; return false; }
+    if (!ok) { err = stratazip::cod::cer("keymisrfs", twice ? "the passwords are empty or differ" : "empty password"); return false; }
     out = std::move(a);
     return true;
 }
@@ -461,7 +463,7 @@ stratazip::sel::pubget(const QString& arg, QByteArray& pub, QString& err) {
     QString t = arg;
     if (!arg.startsWith(QLatin1String(pubpfx)) && !arg.startsWith(QLatin1String(pub4pfx))) {
         QFile f(arg);
-        if (!f.open(QIODevice::ReadOnly)) { err = "cannot read " + arg; return false; }
+        if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + arg); return false; }
         t = QString::fromLatin1(f.readAll());
     }
     err = pubred(t, pub);
@@ -472,7 +474,7 @@ stratazip::sel::pubget(const QString& arg, QByteArray& pub, QString& err) {
 bool
 stratazip::sel::secget(const QString& path, const QString& pwfile, kys& ks, QString& err) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) { err = "cannot read " + path; return false; }
+    if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + path); return false; }
     const QByteArray fil = f.readAll();
     sbf pw;
     if (!pwdget(pwfile, "Password for the secret key: ", false, pw, err)) return false;
@@ -491,12 +493,12 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
                  int cst, std::vector<quint8>& out, quint8 flg) {
     if (const QString k = katonce(); !k.isEmpty()) return katmsg(k);   // M1a-2
     const size_t nw = pwds.size() + pubs.size();
-    if (flg & ~krfpad) return QStringLiteral("a key record's flags: only padding is written (a hidden name is reserved)");
+    if (flg & ~krfpad) return stratazip::cod::cer("lcklimusg", QStringLiteral("a key record's flags: only padding is written (a hidden name is reserved)"));
     // A test hook, as STRATAZIP_FUTURE: the hidden-name bit written as a later version would, so the
     // self-test proves 1.2 reads such a lock. Unset, nothing.
     if (stratazip::tst::set("STRATAZIP_HIDLCK")) flg |= krfhid;
-    if (nw < 1 || nw > size_t(waymax)) return QStringLiteral("a lock has 1 to 1024 ways in");
-    if (nam.size() > 64) return QStringLiteral("a lock's name is at most 64 bytes");
+    if (nw < 1 || nw > size_t(waymax)) return stratazip::cod::cer("lcklimusg", QStringLiteral("a lock has 1 to 1024 ways in"));
+    if (nam.size() > 64) return stratazip::cod::cer("lcklimusg", QStringLiteral("a lock's name is at most 64 bytes"));
     // 's test hooks, as STRATAZIP_HIDLCK: STRATAZIP_KRCV1 writes version 1 (no suite or KEM byte), as before 19
     // November; STRATAZIP_KRCSTE=<n> names suite n, as a later version would (and lets the writer read it back). Unset, version 2 with suite 1, KEM 1.
     const bool v1 = stratazip::tst::set("STRATAZIP_KRCV1");
@@ -517,13 +519,13 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
     out = pre;
     le16put(out, quint32(nw));
     for (const sbf* pw : pwds) {
-        if (!pw || !pw->len()) return QStringLiteral("empty password");
+        if (!pw || !pw->len()) return stratazip::cod::cer("keymisrfs", QStringLiteral("empty password"));
         quint32 t, m;
         kdfprm(cst, t, m);
         std::vector<quint8> w;
         w.push_back(1); w.push_back(1); le32put(w, t); le32put(w, m); w.push_back(1);
         std::array<quint8, 40> sn;                               // salt (16), nonce (24)
-        if (!rnd(sn.data(), 40)) return QStringLiteral("no random numbers");
+        if (!rnd(sn.data(), 40)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
         put(w, sn.data(), 40);
         sbf kek, nf;
         QString msg;
@@ -536,20 +538,20 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
         put(out, w.data(), w.size());
     }
     sbf eph(32 * 5);                                             // esk, ssx, m, ssm, kek
-    if (!eph.dat()) return QStringLiteral("cannot allocate secure memory");
+    if (!eph.dat()) return stratazip::cod::cer("memalcfal", QStringLiteral("cannot allocate secure memory"));
     quint8* esk = eph.dat(); quint8* ssx = esk + 32; quint8* mm = ssx + 32; quint8* ssm = mm + 32; quint8* kek = ssm + 32;
     for (const QByteArray& pp : pubs) {
         const QByteArray p = size_t(pp.size()) == hyblen ? pp.left(qsizetype(publen)) : pp;     // an hcy4pub key encrypts as its v02 half
-        if (size_t(p.size()) != publen) return QStringLiteral("a recipient's public key is malformed");
+        if (size_t(p.size()) != publen) return stratazip::cod::cer("keymlfrfs", QStringLiteral("a recipient's public key is malformed"));
         const quint8* rx = u8(p); const quint8* rek = rx + 64;
         std::vector<quint8> w;
         w.push_back(2);
         const QByteArray kid = kidof(p);
         put(w, u8(kid), kidlen);
         std::array<quint8, 32 + mlkct> ec;
-        if (!rnd(esk, 32) || !rnd(mm, 32)) return QStringLiteral("no random numbers");
+        if (!rnd(esk, 32) || !rnd(mm, 32)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
         x255b(ec.data(), esk);
-        if (!x255(ssx, esk, rx) || !mlkenc(ec.data() + 32, ssm, rek, mm)) return QStringLiteral("a recipient's public key is invalid");
+        if (!x255(ssx, esk, rx) || !mlkenc(ec.data() + 32, ssm, rek, mm)) return stratazip::cod::cer("keymlfrfs", QStringLiteral("a recipient's public key is invalid"));
         hybkek(kek, ssm, ssx, ec.data(), rx);
         put(w, ec.data(), ec.size());
         std::vector<quint8> ad = pre;
@@ -566,38 +568,43 @@ stratazip::sel::krcmak(const lid& arc, const lid& lck, const QByteArray& nam, co
 QString
 stratazip::sel::krcget(const quint8* p, size_t n, krc& out) {
     out = krc();
-    if (n < 4 + 1 + 32 + 2 + 32 + 2 || std::memcmp(p, krcmag, 4)) return QStringLiteral("not a key record");
-    if (p[4] != 1 && p[4] != 2) return QStringLiteral("a lock made by a newer StrataZip (its key record's layout, %1, is unknown here): update StrataZip to open it").arg(p[4]);
+    QString unk;
+    if (n < 4 + 1 + 32 + 2 + 32 + 2 || std::memcmp(p, krcmag, 4)) return stratazip::cod::cer("lckdmgfal", QStringLiteral("not a key record"));
+    if (p[4] != 1 && p[4] != 2) return stratazip::cod::cer("arcnewrfs", QStringLiteral("a lock made by a newer StrataZip (its key record's layout, %1, is unknown here): update StrataZip to open it")).arg(p[4]);
     out.ver_ = p[4];
     std::memcpy(out.arc_.data(), p + 5, 16);
     std::memcpy(out.lck_.data(), p + 21, 16);
-    if (p[37] & ~(krfhid | krfpad)) return QStringLiteral("a key record with unknown flags");     // bits 0 and 1 are known
+    if (p[37] & ~(krfhid | krfpad)) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record with unknown flags"));     // bits 0 and 1 are known
     out.flg_ = p[37];
     size_t h = 38;
     if (out.ver_ >= 2) {                                         // the suite and the KEM, refused by name if unknown
-        if (n < 40 + 32 + 2) return QStringLiteral("a key record cut short");
+        if (n < 40 + 32 + 2) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record cut short"));
         out.ste_ = p[38]; out.kem_ = p[39]; h = 40;
-        if (out.ste_ != krsx20 && !stratazip::tst::set("STRATAZIP_KRCSTE")) return QStringLiteral("a lock sealed with a cipher from a newer StrataZip (suite %1, unknown here): update StrataZip to open it").arg(out.ste_);
-        if (out.kem_ != krkxw7) return QStringLiteral("a lock whose public-key ways use a key exchange from a newer StrataZip (KEM %1, unknown here): update StrataZip to open it").arg(out.kem_);
+        // R1a-1's sweep, batch 3: a suite or KEM this version does not know. Layout 2 is known, so the name
+        // and the commitment are still read: the reader keeps the lock shut and omits what it holds
+        // (unk_; the archive's other parts read), and a writer leaves it as it is, never dropping it.
+        if (out.ste_ != krsx20 && !stratazip::tst::set("STRATAZIP_KRCSTE")) unk = stratazip::cod::cer("lcknewomt", QStringLiteral("a lock sealed with a cipher from a newer StrataZip (suite %1, unknown here): update StrataZip to open it")).arg(out.ste_);
+        else if (out.kem_ != krkxw7) unk = stratazip::cod::cer("lcknewomt", QStringLiteral("a lock whose public-key ways use a key exchange from a newer StrataZip (KEM %1, unknown here): update StrataZip to open it")).arg(out.kem_);
     }
     const size_t nl = p[h];
-    if (nl > 64 || n < h + 1 + nl + 32 + 2) return QStringLiteral("a key record cut short");
+    if (nl > 64 || n < h + 1 + nl + 32 + 2) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record cut short"));
     out.nam_ = QByteArray(reinterpret_cast<const char*>(p + h + 1), qsizetype(nl));
     std::memcpy(out.cmt_.data(), p + h + 1 + nl, 32);
+    if (!unk.isEmpty()) { out.unk_ = true; return unk; }
     size_t at = h + 1 + nl + 32;
     out.pfx_.assign(p, p + at);
     const size_t nw = rd16(p + at);
     at += 2;
-    if (nw < 1 || nw > size_t(waymax)) return QStringLiteral("a key record with no ways in");
+    if (nw < 1 || nw > size_t(waymax)) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record with no ways in"));
     for (size_t i = 0; i < nw; ++i) {
-        if (at >= n) return QStringLiteral("a key record cut short");
+        if (at >= n) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record cut short"));
         krc::way w;
         w.knd_ = p[at];
         const size_t wl = w.knd_ == 1 ? pwdway : w.knd_ == 2 ? pubway : w.knd_ == 3 ? rvkway : w.knd_ == 4 ? viaway : 0;
-        if (!wl) return QStringLiteral("a key record with a way in of an unknown kind");
-        if (n - at < wl) return QStringLiteral("a key record cut short");
+        if (!wl) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record with a way in of an unknown kind"));
+        if (n - at < wl) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record cut short"));
         if (w.knd_ == 1) {
-            if (p[at + 1] != 1) return QStringLiteral("a key record with an unknown key derivation");
+            if (p[at + 1] != 1) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record with an unknown key derivation"));
             w.kdt_ = rd32(p + at + 2); w.kdm_ = rd32(p + at + 6); w.kdl_ = p[at + 10];
         } else if (w.knd_ == 2) w.kid_ = QByteArray(reinterpret_cast<const char*>(p + at + 1), kidlen);
         else w.kid_ = QByteArray(reinterpret_cast<const char*>(p + at + 1), 16);     // 3: the id of the way removed; 4: the lock whose key opens it
@@ -605,7 +612,7 @@ stratazip::sel::krcget(const quint8* p, size_t n, krc& out) {
         out.way_.push_back(std::move(w));
         at += wl;
     }
-    if (at != n) return QStringLiteral("a key record with bytes after its ways");
+    if (at != n) return stratazip::cod::cer("lckdmgfal", QStringLiteral("a key record with bytes after its ways"));
     return {};
 }
 
@@ -615,7 +622,7 @@ stratazip::sel::krcopn(const krc& r, const sbf* pwd, const std::vector<const kys
                  const std::vector<std::shared_ptr<opn>>* via) {
     lk = sbf(32);
     sbf eph(64);                                                 // ssx, ssm, then kek below
-    if (!lk.dat() || !eph.dat()) { why = "cannot allocate secure memory"; return false; }
+    if (!lk.dat() || !eph.dat()) { why = stratazip::cod::cer("memalcfal", "cannot allocate secure memory"); return false; }
     const std::vector<quint8> pre(r.pfx_.begin(), r.pfx_.end() - 32);   // the bytes the commitment covers
     auto good = [&]() {
         quint8 c[32];
@@ -731,8 +738,8 @@ rvkmac(const quint8* lk, const std::vector<quint8>& pfx, const quint8* kid16, qu
 
 QString
 stratazip::sel::rvkmak(const krc& r, const quint8* lk, const std::vector<QByteArray>& ids, std::vector<quint8>& out, const std::vector<quint8>* xtr) {
-    if (ids.empty() || ids.size() > size_t(waymax) - 1) return QStringLiteral("a removal names 1 to 1023 ways");
-    if (!krcchk(r, lk)) return QStringLiteral("not this lock's key");
+    if (ids.empty() || ids.size() > size_t(waymax) - 1) return stratazip::cod::cer("lcklimusg", QStringLiteral("a removal names 1 to 1023 ways"));
+    if (!krcchk(r, lk)) return stratazip::cod::cer("keywrgrfs", QStringLiteral("not this lock's key"));
     out = r.pfx_;
     le16put(out, quint32(ids.size() + (xtr ? 1 : 0)));
     if (xtr) put(out, xtr->data(), xtr->size());
@@ -759,12 +766,12 @@ stratazip::sel::rvkchk(const krc& r, const krc::way& w, const quint8* lk) {
 
 QString
 stratazip::sel::viamak(const krc& r, const quint8* lk, const opn& by, std::vector<quint8>& out) {
-    if (!krcchk(r, lk)) return QStringLiteral("not this lock's key");
+    if (!krcchk(r, lk)) return stratazip::cod::cer("keywrgrfs", QStringLiteral("not this lock's key"));
     std::vector<quint8> w;
     w.push_back(4);
     put(w, by.lck_.data(), 16);
     std::array<quint8, 24> non;
-    if (!rnd(non.data(), 24)) return QStringLiteral("no random numbers");
+    if (!rnd(non.data(), 24)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
     put(w, non.data(), 24);
     quint8 kek[32];
     b2bhsh(kek, 32, lb(lblvia), sizeof lblvia - 1, by.key_.dat(), 32);
@@ -780,11 +787,11 @@ stratazip::sel::viamak(const krc& r, const quint8* lk, const opn& by, std::vecto
 
 QString
 stratazip::sel::krcbld(const krc& r, const std::vector<const krc::way*>& keep, std::vector<quint8>& out) {
-    if (keep.empty() || keep.size() > size_t(waymax)) return QStringLiteral("a lock has 1 to 1024 ways in");
+    if (keep.empty() || keep.size() > size_t(waymax)) return stratazip::cod::cer("lcklimusg", QStringLiteral("a lock has 1 to 1024 ways in"));
     out = r.pfx_;
     le16put(out, quint32(keep.size()));
     for (const krc::way* w : keep) {
-        if (!w || (w->knd_ != 1 && w->knd_ != 2)) return QStringLiteral("only ways in are kept");
+        if (!w || (w->knd_ != 1 && w->knd_ != 2)) return stratazip::cod::cer("lcklimusg", QStringLiteral("only ways in are kept"));
         put(out, w->raw_.data(), w->raw_.size());
     }
     return {};
@@ -944,8 +951,8 @@ stratazip::sel::selget(const opn& o, const lid& arc, const lid& sid, quint32 idx
 
 QString
 stratazip::sel::sgrmak(const kys& ks, quint64 cov, const h256& sha, std::vector<quint8>& out, const quint8* rn) {
-    if (size_t(ks.pub_.size()) != publen || ks.sec_.len() != seclen) return QStringLiteral("incomplete key set");
-    if (size_t(ks.dpk_.size()) != dpklen || ks.dsk_.len() != stratazip::crydsa::sklen) return QStringLiteral("incomplete key set (no ML-DSA-65 key)");
+    if (size_t(ks.pub_.size()) != publen || ks.sec_.len() != seclen) return stratazip::cod::cer("keymlfrfs", QStringLiteral("incomplete key set"));
+    if (size_t(ks.dpk_.size()) != dpklen || ks.dsk_.len() != stratazip::crydsa::sklen) return stratazip::cod::cer("keymlfrfs", QStringLiteral("incomplete key set (no ML-DSA-65 key)"));
     quint8 ph[64], s[64];
     sghsh(cov, sha, ph);
     e255sig(s, ph, 64, ks.sec_.dat() + 32, true);
@@ -953,9 +960,9 @@ stratazip::sel::sgrmak(const kys& ks, quint64 cov, const h256& sha, std::vector<
     const std::vector<quint8> m = sgmsg(cov, sha);
     std::array<quint8, 32> r{};
     if (rn) std::memcpy(r.data(), rn, 32);
-    else if (!stratazip::crydsa::rnd(r.data(), 32)) return QStringLiteral("no random numbers");
+    else if (!stratazip::crydsa::rnd(r.data(), 32)) return stratazip::cod::cer("rndunrfal", QStringLiteral("no random numbers"));
     std::vector<quint8> ms(stratazip::crydsa::siglen);
-    if (!stratazip::crydsa::sgn(ms.data(), ks.dsk_.dat(), m.data(), m.size(), lb(ctxsgr), sizeof ctxsgr - 1, r.data())) return QStringLiteral("ML-DSA-65 could not sign");
+    if (!stratazip::crydsa::sgn(ms.data(), ks.dsk_.dat(), m.data(), m.size(), lb(ctxsgr), sizeof ctxsgr - 1, r.data())) return stratazip::cod::cer("sgnunwfal", QStringLiteral("ML-DSA-65 could not sign"));
     wip(r.data(), r.size());
     out.assign(sgrmag, sgrmag + 4);
     out.push_back(sgrvr2);                                       // version 2, cov the first copy's place
@@ -987,58 +994,58 @@ stratazip::sel::sgrdig(quint64 plc, const h256& sha) {
 QString
 stratazip::sel::sgrget(const quint8* p, size_t n, sgr& out) {
     out = sgr();
-    if (n < 4 + 1 + 8 + 32 + 1 || std::memcmp(p, sgrmag, 4)) return QStringLiteral("not a signature record");
-    if (p[4] == 1) return QStringLiteral("a signature record of the first version, made before: not checked");
-    if (p[4] != sgrvr2) return QStringLiteral("a signature record of an unknown version");
+    if (n < 4 + 1 + 8 + 32 + 1 || std::memcmp(p, sgrmag, 4)) return stratazip::cod::cer("sgndmgfal", QStringLiteral("not a signature record"));
+    if (p[4] == 1) return stratazip::cod::cer("sgnoldrfs", QStringLiteral("a signature record of the first version (development builds before 1.2), which this version does not check"));
+    if (p[4] != sgrvr2) return stratazip::cod::cer("sgnnewrfs", QStringLiteral("a signature record of an unknown version"));
     out.cov_ = rd64(p + 5);
     std::memcpy(out.sha_.data(), p + 13, 32);
     const size_t ns = p[45];
     size_t at = 46;
-    if (ns < 1) return QStringLiteral("a signature record with no signatures");
+    if (ns < 1) return stratazip::cod::cer("sgndmgfal", QStringLiteral("a signature record with no signatures"));
     for (size_t i = 0; i < ns; ++i) {
-        if (n - at < 1 + kidlen + 2) return QStringLiteral("a signature record cut short");
+        if (n - at < 1 + kidlen + 2) return stratazip::cod::cer("sgndmgfal", QStringLiteral("a signature record cut short"));
         sgr::one o;
         o.alg_ = p[at];
         o.kid_ = QByteArray(reinterpret_cast<const char*>(p + at + 1), kidlen);
         const size_t sl = rd16(p + at + 1 + kidlen);
         at += 1 + kidlen + 2;
-        if (n - at < sl) return QStringLiteral("a signature record cut short");
+        if (n - at < sl) return stratazip::cod::cer("sgndmgfal", QStringLiteral("a signature record cut short"));
         o.sig_ = QByteArray(reinterpret_cast<const char*>(p + at), qsizetype(sl));
         at += sl;
         out.sig_.push_back(std::move(o));
     }
-    if (at != n) return QStringLiteral("a signature record with bytes after its signatures");
+    if (at != n) return stratazip::cod::cer("sgndmgfal", QStringLiteral("a signature record with bytes after its signatures"));
     return {};
 }
 
 bool
 stratazip::sel::sgrver(const sgr& s, const QByteArray& pub, QString& why) {
-    if (size_t(pub.size()) != publen && size_t(pub.size()) != hyblen) { why = "malformed public key"; return false; }
+    if (size_t(pub.size()) != publen && size_t(pub.size()) != hyblen) { why = stratazip::cod::cer("keymlfrfs", "malformed public key"); return false; }
     const QByteArray kid = kidof(pub);
     const bool hyb = size_t(pub.size()) == hyblen;
     int ed = 0, ml = 0;
     for (const sgr::one& o : s.sig_) {
         if (o.kid_ != kid) continue;
         if (o.alg_ == 1) {
-            if (o.sig_.size() != 64) { why = "an Ed25519ph signature of the wrong length"; return false; }
-            if (++ed > 1) { why = "two Ed25519ph signatures by one key"; return false; }
+            if (o.sig_.size() != 64) { why = stratazip::cod::cer("sgndmgfal", "an Ed25519ph signature of the wrong length"); return false; }
+            if (++ed > 1) { why = stratazip::cod::cer("sgndmgfal", "two Ed25519ph signatures by one key"); return false; }
             quint8 ph[64];
             sghsh(s.cov_, s.sha_, ph);
-            if (!e255ver(u8(o.sig_), ph, 64, u8(pub) + 32, true)) { why = "BAD signature (Ed25519ph): the archive is not what was signed"; return false; }
+            if (!e255ver(u8(o.sig_), ph, 64, u8(pub) + 32, true)) { why = stratazip::cod::cer("sgnbadfal", "BAD signature (Ed25519ph): the archive is not what was signed"); return false; }
         } else if (o.alg_ == 2) {
-            if (size_t(o.sig_.size()) != stratazip::crydsa::siglen) { why = "an ML-DSA-65 signature of the wrong length"; return false; }
-            if (++ml > 1) { why = "two ML-DSA-65 signatures by one key"; return false; }
-            if (!hyb) { why = "signed with ML-DSA-65 too: verifying needs the signer's hcy4pub key, which carries the ML-DSA-65 half"; return false; }
+            if (size_t(o.sig_.size()) != stratazip::crydsa::siglen) { why = stratazip::cod::cer("sgndmgfal", "an ML-DSA-65 signature of the wrong length"); return false; }
+            if (++ml > 1) { why = stratazip::cod::cer("sgndmgfal", "two ML-DSA-65 signatures by one key"); return false; }
+            if (!hyb) { why = stratazip::cod::cer("keykndrfs", "signed with ML-DSA-65 too: verifying needs the signer's hcy4pub key, which carries the ML-DSA-65 half"); return false; }
             const std::vector<quint8> m = sgmsg(s.cov_, s.sha_);
             if (!stratazip::crydsa::vrf(u8(o.sig_), size_t(o.sig_.size()), u8(pub) + publen, m.data(), m.size(), lb(ctxsgr), sizeof ctxsgr - 1)) {
-                why = "BAD signature (ML-DSA-65): the archive is not what was signed"; return false;
+                why = stratazip::cod::cer("sgnbadfal", "BAD signature (ML-DSA-65): the archive is not what was signed"); return false;
             }
-        } else { why = "a signature of an unknown algorithm"; return false; }
+        } else { why = stratazip::cod::cer("sgnnewrfs", "a signature of an unknown algorithm"); return false; }
     }
-    if (!ed && !ml) { why = "no signature by this key"; return false; }
-    if (!hyb) { why = "verifying needs the signer's hcy4pub key: both signatures, Ed25519ph and ML-DSA-65"; return false; }
-    if (!ed) { why = "no Ed25519ph signature by this key: both are needed"; return false; }
-    if (!ml) { why = "no ML-DSA-65 signature by this key: both are needed"; return false; }
+    if (!ed && !ml) { why = stratazip::cod::cer("sgnmisfal", "no signature by this key"); return false; }
+    if (!hyb) { why = stratazip::cod::cer("keykndrfs", "verifying needs the signer's hcy4pub key: both signatures, Ed25519ph and ML-DSA-65"); return false; }
+    if (!ed) { why = stratazip::cod::cer("sgnmisfal", "no Ed25519ph signature by this key: both are needed"); return false; }
+    if (!ml) { why = stratazip::cod::cer("sgnmisfal", "no ML-DSA-65 signature by this key: both are needed"); return false; }
     why.clear();
     return true;
 }

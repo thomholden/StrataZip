@@ -197,6 +197,7 @@ struct                                              krc {                       
     quint8                                                     ver_        = 2;       // 1 or 2
     quint8                                                     ste_        = 1;       // the AEAD: 1 XChaCha20-Poly1305
     quint8                                                     kem_        = 1;       // a public-key way's KEM: 1 X25519 with ML-KEM-768
+    bool                                                       unk_        = false;   // R1a-1's sweep, batch 3: a suite or KEM of a later version (id, name and commitment read; never opened)
     QByteArray                                                 nam_;
     h256                                                       cmt_{};
     std::vector<quint8>                                        pfx_;                  // the bytes up to the ways (the wraps' additional data)

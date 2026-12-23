@@ -23,6 +23,8 @@ If you read it, please tell us what you find, and tell us too if you find nothin
 - **A signature** is Ed25519ph and ML-DSA-65 together, and both must verify. It is written twice, so
   that one damaged sector cannot take it.
 - **Lengths can be padded** (Padmé, `--pad`).
+- **A lock is a space of its own** (FORMAT.md, "The rule"): nothing from inside a lock is written to the
+  plain side or into another lock, whichever structure it would be in (a summary, an index, a reference).
 - **Every primitive is written from its standard, with no library:** X25519, Ed25519, ML-KEM-768,
   ML-DSA-65, ChaCha20, Poly1305, BLAKE2b, Argon2id, SHA-2 and SHA-3.
 
@@ -50,6 +52,10 @@ If you read it, please tell us what you find, and tell us too if you find nothin
 
 ## What is tested today
 
+- **The rule, by decoding everything:** an archive with files made, changed and deleted inside a lock, its
+  search index and its sync records is decoded whole without the key, and none of the lock's names,
+  contents or hashes may be found; with the key every one must be, so the check is known to look. The
+  compaction summary made with the lock open must equal the one made with it shut, byte for byte.
 - **Every primitive against its standard's published vectors:** NIST's ACVP vectors for ML-KEM-768,
   and all 205 for ML-DSA-65. Golden values were checked, when made, against independent
   implementations.

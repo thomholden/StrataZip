@@ -66,7 +66,15 @@ more. **Not hidden**: the archive's plain files, which are as plain as in any ar
 that a file was sealed or unsealed in a given commit; copies of an archive made before a
 file was sealed (sealing does not reach backups; `--compact` removes the plain copies from
 the archive itself). **Removing a way in does not revoke it**: whoever had it may have kept
-the key; `--rotate` makes a new key.
+the key; `--rotate` makes a new key and seals the lock's files again under it. The records under the
+old key stay in the archive until `--compact` with the lock open (`-p` or `--key`), and in every
+older copy of the file for good: whoever has the old key and an old copy can still read what that
+copy held.
+**The rule behind this list**: a lock is a space of its own. Nothing from inside it (a name, a count, a
+hash, a summary, an index entry) is written to the plain side or into another lock, and a compaction made
+with the lock open writes the same summary as one made with it shut. The self-test checks it by decoding
+every structure of an archive without the key and looking for what the lock holds, then with the key, to
+be sure it would have found it. FORMAT.md writes the rule out.
 
 **Sealing files that were already in the archive**: an archive is written by appending, so
 when `--seal` seals files that were stored plain, their plain bytes stay in the file, out of

@@ -271,7 +271,8 @@ below.
 ### Locks and signatures
 
 - `-c <dir> <out> -p` seals a whole tree; `--seal <archive> <path>... --lock <name>` seals
-  part of one, and `--unseal` opens it back. A lock opens by password or by key
+  part of one, and `--unseal` opens it back. A lock is for what it was given: what is put there later,
+  by `--sync` or on the drive, is sealed too (everything, where the whole tree is). A lock opens by password or by key
   (`--keygen`, `--to <pub>`), and on a mounted archive with `--unlock` and `--lock`.
 - `--pad`, when a lock is made, pads every sealed length (at most 12% more; about 1.2% on
   Silesia and on Bike&Safe), so the sizes say little about the files. It belongs to the

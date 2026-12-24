@@ -111,12 +111,24 @@ that uses a feature it does not know, and says so; one whose history is coded af
   and the self-test looks for it by decoding every structure of an archive. It found one count that
   crossed, in builds of `main` only: a compaction with a lock open counted that lock's own sync records
   in the plain summary (`--log --json`'s `attic`).
+- **A lock says what it is for, and new files go under it.** In an archive sealed whole, a new file at the top went
+  in clear, by `--sync` and on the drive, and nothing said so (1.2.3, below, mends the 1.2 line). A lock now keeps a sealed
+  record of what it is for: everything (`-c -p`, or `--seal <archive> .`), or the paths `--seal` was given. What is made at those
+  paths later is sealed, also a file saved by a rename over it on the drive, and a folder deleted and made
+  again, until `--unseal`. It costs 661 bytes a lock; 1.2 keeps the record without knowing it. Where no lock is for a new path:
+  `--lock <name>` says which takes it, for `--sync`, `--watch` and `--mount --rw`; without it, in an archive with nothing in clear, the one
+  lock there is; with several, or one not open, it is refused (`lckmnyrfs`, `lckclsrfs`). `--plain-ok` allows it
+  in clear, now on a mount and in a merge too. An archive a 1.2 made, partly in clear, has no such record: a sync names the new
+  paths it writes in clear (`pthplnwrn`), and `--seal` settles it.
+- **`--locks` says what each lock is for** (with its key), and how many paths are in clear (without).
+- **A compaction after `--seal`** takes the sealed path out of the sync's own records, which could keep its name and up
+  to 1 MiB of its text in clear (1.2.3, below).
+- **`--unseal` of a path on a mount** works again: builds of `main` of 23 December refused it.
 - **No option is dropped without a word.** An option is taken where its command can keep it, and refused
   (status 2, nothing written) where it cannot, naming the commands it goes with. Before, most were
   ignored, and some of that did harm:
   - `--sync` given a password or a key, where the archive was not there yet, made it **in clear**; `-c
-    --shards` with a password made plain shards. Both are refused. So is a sync that would put a new
-    path in clear into an archive sealed whole (`--plain-ok` allows it); and a sync given a password for
+    --shards` with a password made plain shards. Both are refused. And a sync given a password for
     an archive with no locks says that what it writes is in clear.
   - `--expect-commit`, the check for a rollback, passed when mistyped, and `--sync`, `--log`, `--info`,
     `--compact` and others ignored it. A mistyped one is refused, and every command on one archive keeps it.
@@ -160,6 +172,36 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **On a Mac**, a refusal the privacy settings could have made names them as the likely
   cause (a file locked by its flags is named as that), and what comes out of a downloaded
   archive carries its quarantine, as with Archive Utility.
+
+## 1.2.3 (2026-12-24)
+
+One fault, in every 1.2 release: **in an archive sealed whole, some new files were written in clear.** The
+format is unchanged. If you use `-p`, `--to` or `--seal` with `--sync`, `--watch` or `--mount --rw`, please
+update, and look at your archives as below.
+
+- **A new path in an archive sealed whole** (`-c <folder> <archive> -p` or `--to`, or `--seal` of all there is)
+  that was in no sealed folder, so a new file or folder at the top, went in clear, exit 0, and nothing said so:
+  by `--sync` (one way, two ways, `--watch`, remote) with the lock open, and through `--mount --rw` with the
+  lock open or not. On the drive so did a sealed file at the top saved the way most editors save (a new file renamed over the
+  old), or removed and made again. Now, when nothing in the archive is in clear and one open lock holds
+  everything, such a path is sealed under it, and the sync and the mount say so. When which lock is
+  meant cannot be told (several, or one not open), it is refused. `--plain-ok` still has it in clear, and now
+  works with `--mount --rw` too.
+- **What goes in clear beside a lock is named.** A sync with the key into an archive partly sealed names the
+  new paths it writes in clear; a writable mount of one says so once.
+- **`--compact` after `--seal` left a trace.** In an archive a folder was synced with `--two-way`, the sync's
+  records could keep a sealed file's name and up to 1 MiB of its text in clear after the compaction that drops
+  the plain copy. A compaction with the lock open now takes them out, from archives compacted before too.
+- `--unseal` on a mount works for a file at the top of an archive sealed whole.
+
+**To see whether an archive was affected**, list it without the key: `--list <archive>`. All it shows is in
+clear. To seal it: `--seal <archive> <path>... --lock <name> -p` (the lock `-c -p` makes is named `archive`;
+`--locks <archive>` shows the names), then `--compact <archive> -p`, both with 1.2.3. Until the compaction the clear bytes
+are still in the file, and they stay in every copy made before it, a backup for one.
+
+**Not changed:** where only some paths are sealed, a new name outside the sealed folders is in clear, as it was:
+also a sealed file outside them that is saved by a rename over it on the drive, and a sealed folder deleted and
+made again, or renamed. Keep what must stay sealed inside a sealed folder (`--seal-dir`).
 
 ## 1.2.2 (2026-12-23)
 

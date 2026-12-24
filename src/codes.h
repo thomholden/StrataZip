@@ -59,6 +59,7 @@ inline constexpr tla dtl[] = {
     {"pol", "POLLING"},  {"chg", "CHANGED"},
     {"lck", "LOCK"},     {"plt", "PLATFORM"}, {"clk", "CLOCK"},                         // batch 5
     {"arg", "ARGUMENTS"}, {"val", "VALUE"},   {"cmb", "COMBINATION"}, {"blk", "BLOCK"},     // batch 6
+    {"pln", "PLAIN"},                                                                 // R1e-1
 };
 // What happened, and the exit status it gives.
 struct otc { const char* t_; const char* w_; int sts_; const char* mng_; };
@@ -141,13 +142,14 @@ inline constexpr ent all[] = {
     {"lckaddrfs", "the second copy made a lock the first does not have: merging a new lock comes in a later version", "seal again in the first copy, or sync the second's folder into it"},
     {"lckclsnte", "a lock in the archive is not open, and holds nothing sealed", "nothing to do; -p or --key opens it"},
     {"lckclsomt", "a lock in the archive is not open, so what it holds is not read or written", "give its password with -p or its key with --key; --locks lists them"},
-    {"lckclsrfs", "a lock not open here would be written past or into: nothing written", "give its password (-p) or key (--key); for --sync, --plain-ok to sync anyway"},
+    {"lckclsrfs", "a lock not open here would be written past or into: nothing written (on a drive: a new file at the top, everything else being under a lock not open)", "give its password (-p) or key (--key), on a mount with --unlock; for --sync and --mount --rw, --plain-ok to write anyway"},
     {"lckdmgfal", "a lock's key record is damaged or does not agree with the archive: what the lock holds is out of reach", "-v says how much; --repair if the archive has recovery records"},
     {"lckfrnrfs", "a key record of another archive met by a writer: nothing written", "a lock belongs to its archive; seal again in this one"},
     {"lcklimusg", "a lock's limits: a name of 1 to 64 bytes, 1 to 1024 ways in", "shorten the name, or give fewer ways"},
     {"lcklstrfs", "removing these ways would leave the lock with none: nobody could open it again", "add a way first (--relock --add-password or --to), or --rotate"},
-    {"lckmisrfs", "no lock by that name in the archive; or a sync was given a password or key, and no lock would hold what it writes (an archive not there yet, or new paths outside every sealed folder): nothing written", "--locks lists them; -c <folder> <out> -p makes an archive sealed whole; --plain-ok lets a sync write in clear"},
+    {"lckmisrfs", "no lock by that name in the archive; or a sync was given a password or key, and there is no lock to hold what it writes (an archive not there yet): nothing written", "--locks lists them; -c <folder> <out> -p makes an archive sealed whole"},
     {"lckmiswrn", "a password or key was given to a writer, and the archive has no locks: it opened nothing, and what was written is in clear", "--seal <archive> <path>... --lock <name> locks what should be, or -c <folder> <out> -p makes the archive sealed"},
+    {"lckmnyrfs", "everything in the archive is under a lock, several hold something, and none is for the new path: which is meant is not known, so nothing was written", "--lock <name> says it, once; --seal <archive> . --lock <name> says it in the archive, for good; --plain-ok has it in clear"},
     {"lcknewomt", "a lock sealed with a cipher or key exchange from a later version: not opened, what it holds omitted, the rest read", "update StrataZip to open it; --strict refuses instead"},
     {"lcknewrfs", "a writer met a lock from a later version, which it cannot write past without losing it: nothing written", "update StrataZip"},
     {"lckxstrfs", "the archive has a lock of that name already: nothing done", "unlock it and seal under it, or give the new lock another name"},
@@ -181,6 +183,7 @@ inline constexpr ent all[] = {
     {"pthkndrfs", "the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done", "name what is in it"},
     {"pthlngomt", "a path longer than the system lets a program open", "shorten the folders above it"},
     {"pthunsfal", "a path in the archive that would climb out of the output folder (.., an absolute path); nothing is written outside it", "the archive was made to mislead, or is damaged: -v and --list show it"},
+    {"pthplnwrn", "new paths were written in clear in an archive with locks, and no lock says whether that was meant (or part of the archive on a drive is in clear)", "--list with no key shows all that is in clear; --seal <archive> <path>... --lock <name> puts it under a lock, then --compact drops the plain copies"},
     {"refdmgfal", "a reference's file does not read as its blocks need (the reference is damaged, or another archive)", "give the reference the archive was built on; -v it"},
     {"reflckrfs", "a reference holds locks, and a reference must be readable without a key: nothing done", "build on an archive with no locks"},
     {"reflimusg", "more references than an archive can name (255): nothing done", "build on fewer, or on a collection made of them"},

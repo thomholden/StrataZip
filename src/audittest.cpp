@@ -260,11 +260,53 @@ words(const chkf& chk) {
         QString("R1a the help: short on one screen (%1 lines, %2 wide), the same with no words at all (2); --help all; --help <command> and <command> --help; a word it does not know refused").arg(s.o.count('\n')).arg(wid));
 }
 
+// R1e-1 (22.140): what a lock says it is for: its record's bytes, and where they may be read.
+void
+claims(const chkf& chk) {
+    using Z = stratazip::Archiver;
+    const std::set<QByteArray> all{QByteArray()};
+    const std::set<QByteArray> c{"a", "hr/pay", QByteArray("n\xffx/\xe2\x82\xac"), QByteArray(300, 'q')};
+    const QByteArray d = Z::clmput(c);
+    int less = 0, n = 0;
+    for (int i = 0; i < d.size(); ++i) {                   // cut short, and each byte changed: read as written, or as everything; never as nothing
+        ++n;
+        if (Z::clmget(d.left(i)) != all) ++less;
+        for (const int b : {0x01, 0x80, 0xff}) { QByteArray e = d; e[i] = char(quint8(e[i]) ^ b); ++n; if (Z::clmget(e).empty()) ++less; }
+    }
+    QByteArray v2 = d; v2[0] = 2;
+    chk(Z::clmget(d) == c && Z::clmget(Z::clmput({})).empty() && Z::clmget(Z::clmput(all)) == all && Z::clmget(v2) == all && Z::clmget(d + "x") == all && less == 0
+        && Z::clmget(Z::clmput({"../up"})) == all && Z::clmget(QByteArray("\x01\xff\xff\xff\xff\xff\xff\xff\xff\x7f", 10)) == all,
+        QString("R1e a lock's record of what it is for: kept to the byte; cut or changed in %1 ways, of a later version, or with an unsafe path, it is read as everything or as other paths, never as nothing (%2)").arg(n).arg(less));
+
+    QTemporaryDir td;
+    const QString D = td.path(), a = D + "/a.stz", pw = D + "/pw";
+    stratazip::sel::sbf s1(6);
+    std::memcpy(s1.dat(), "claims", 6);
+    bool ok = put(pw, "claims\n") && put(D + "/t/pub/open.txt", "open\n") && put(D + "/t/cindermoor-vault/x.txt", "sealed\n");
+    const QStringList k{"--pwfile", pw};
+    ok = ok && run({"-c", D + "/t", a, "-q"}).rc == 0 && run(QStringList{"--seal", a, "cindermoor-vault", "--lock", "L", "--kdf", "interactive"} + k).rc == 0;
+    ok = ok && QDir(D + "/t/cindermoor-vault").removeRecursively() && run(QStringList{"--sync", D + "/t", a, "-q", "--confirm-deletions"} + k).rc == 0 && run(QStringList{"--compact", a, "-q"} + k).rc == 0;
+    const auto nd = stratazip::aud::ins({"cindermoor-vault"}, {});
+    const QString e = stratazip::aud::chk(a, ring(&s1), nd);     // its files gone, its history folded: the name is only in the lock's record now
+    ok = ok && put(D + "/t/cindermoor-vault/again.txt", "again\n") && run(QStringList{"--sync", D + "/t", a, "-q"} + k).rc == 0;
+    const QString g = stratazip::aud::chk(a, ring(&s1), stratazip::aud::ins({"cindermoor-vault/again.txt"}, {}));
+    chk(ok && e.isEmpty() && g.isEmpty(), QString("R1e the seal's rule: a sealed folder deleted and compacted away: its name is in its lock's record alone, and nowhere without the key; made again, it is sealed") + (e.isEmpty() ? QString() : "; " + e) + (g.isEmpty() ? QString() : "; made again: " + g));
+
+    // A sealed path leaves the sync's records too, with the text a merge would have needed of it.
+    const QString b = D + "/b.stz", u = D + "/u";
+    const QByteArray t1("tallowmere first text, a line of it\n"), t2("tallowmere second text, a line of it\n");
+    bool o2 = put(u + "/pub.txt", "open\n") && put(u + "/marrowgate.txt", t1) && run({"--sync", u, b, "--two-way", "-q"}).rc == 0 && put(u + "/marrowgate.txt", t2) && run({"--sync", u, b, "--two-way", "-q"}).rc == 0
+        && run(QStringList{"--seal", b, "marrowgate.txt", "--lock", "L", "--kdf", "interactive"} + k).rc == 0 && run(QStringList{"--compact", b, "-q"} + k).rc == 0;
+    const QString h = stratazip::aud::chk(b, ring(&s1), stratazip::aud::ins({"marrowgate.txt"}, {t2}));
+    chk(o2 && h.isEmpty(), QString("R1e a file sealed in an archive a folder is synced with both ways: after a compaction its name and text are nowhere without the key, the sync's records among them") + (h.isEmpty() ? QString() : ": " + h));
+}
+
 void
 run(const chkf& chk) {
     tables(chk);
     words(chk);
     audit(chk);
+    claims(chk);
 }
 
 }  // namespace r01

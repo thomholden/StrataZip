@@ -651,6 +651,7 @@ of its own, a room:
 | `.stz-ref/` | `--embed-refs` | the files of a reference that the archive's blocks read (mode 28), each as `.stz-ref/<its SHA-256 in lower-case hex>`, mode 0600. A reader decoding a mode 28 block finds such a file here, by its content, when no reference archive is given |
 | `.stz-shard/` | a shard catalog | `.stz-shard/route` (the feature bits, above) |
 | `.stz-wtr/` | the writer table (1.3) | `.stz-wtr/<index>`: a writer's id, the highest count it had reached and its label, written by a compaction into the base (Names and time, above) |
+| `.stz-clm/` | a lock (1.3) | `.stz-clm/<lock id in hex>`, in that lock's own attic, sealed under it: what the lock is for (What a lock is for, below) |
 | `.stz-tst/` | StrataZip's self-test only | a room "from the future", registered under each rule in turn; never in an archive a user makes |
 
 A later version adds rooms of its own, each named `.stz-` and three letters, lists it here, and
@@ -701,7 +702,9 @@ or is absent. A record whose generation is not the archive's, whose commit is no
 whose SHA-256 does not match, says nothing, and the folder is met as new. A compaction rebases
 every record onto the new base: its commit becomes 1 (the entry after the base that carries the
 attic), and its overlay the paths where its agreement differs from the new tree, with the texts
-of up to 1 MiB that a three-way merge would need, if the new tree does not hold them, as bases.
+of up to 1 MiB that a three-way merge would need, if the new tree does not hold them, as bases. A path a lock has taken from the plain tree since (it is in that
+lock's tree, or its deletion from the plain tree is in a commit with sealed data) is left out of the plain records, with
+its base: else its name and text would stay in clear.
 
 ## The journal
 
@@ -1000,6 +1003,26 @@ it could not ask, and never gives "not known" as "no".
 **One case the rule does not reach**: files sealed where they stood. `--seal` moves files that were already
 in the plain tree, and the journal only grows, so their plain records, and the deletions that name them, stay
 in the file until a compaction leaves them out.
+
+### What a lock is for
+
+A lock says which paths it is for, so a name it held stays its own when the file is gone. The record is a
+member of the lock's own attic, `.stz-clm/<lock id in hex>` (lower case), a file of mode 0600: a version (a
+varint, 1), a count (a varint), then each path as its length (a varint) and its bytes, in byte order, each once.
+**An empty path is everything.** Its room is not in the room register: it is carry, as every room not named
+there is, so 1.2 keeps it, and a register is in no place a reader without the key could learn of it from.
+
+- `-c <folder> <archive> -p` (or `--to`) writes "everything", and so does `--seal <archive> .`; `--seal` of paths adds
+  them; `--unseal` takes out the paths it is given and what is under them, and leaves a lock that holds nothing for
+  nothing. A rotation gives the new lock the old one's record, and deletes the old one's. A merge leaves a lock for what
+  either copy says.
+- **A path not in the archive goes** where the nearest of these says, from the path itself up through its folders: a
+  lock that is for that very path; the tree (a lock's, or the plain one) that holds something at that folder or under
+  it. Past the folders: the lock that is for everything; else, if nothing in the archive is in clear and one lock alone
+  holds anything, that lock; else the plain tree. When nothing is in clear and that lock is not open, or several hold
+  something, a writer does not guess: it refuses, unless the user names the lock or allows the plain tree.
+- A lock without the record was made by 1.2: it is known by the paths it holds. A record a reader cannot
+  read (another version, a length past its end, an unsafe path) counts as "everything": never less than was meant.
 
 ### What a reader without the key sees
 

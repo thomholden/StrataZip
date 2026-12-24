@@ -14742,6 +14742,172 @@ pthsel(const std::map<QByteArray, size_t>& t, const QByteArray& q) {
 
 } // namespace
 
+// ---- R1e-1: what a lock is for ----
+
+QByteArray
+stratazip::Archiver::clmnam(const sel::lid& l) { return ".stz-clm/" + QByteArray(reinterpret_cast<const char*>(l.data()), qsizetype(l.size())).toHex(); }
+
+// Version 1 (a varint), the count, then each path as its length and its bytes, in order.
+QByteArray
+stratazip::Archiver::clmput(const std::set<QByteArray>& c) {
+    std::vector<quint8> o;
+    pvput(o, 1);
+    pvput(o, quint64(c.size()));
+    for (const QByteArray& p : c) { pvput(o, quint64(p.size())); o.insert(o.end(), p.begin(), p.end()); }
+    return QByteArray(reinterpret_cast<const char*>(o.data()), qsizetype(o.size()));
+}
+
+std::set<QByteArray>
+stratazip::Archiver::clmget(const QByteArray& d) {
+    const std::set<QByteArray> all{QByteArray()};
+    const std::vector<quint8> b(d.begin(), d.end());
+    size_t i = 0;
+    quint64 v = 0, n = 0;
+    if (!pvget(b.data(), b.size(), i, v) || v != 1 || !pvget(b.data(), b.size(), i, n) || n > b.size()) return all;
+    std::set<QByteArray> c;
+    for (quint64 k = 0; k < n; ++k) {
+        quint64 l = 0;
+        if (!pvget(b.data(), b.size(), i, l) || l > b.size() - i) return all;
+        const QByteArray p(reinterpret_cast<const char*>(b.data()) + i, qsizetype(l));
+        if (!p.isEmpty() && !pthsaf(p)) return all;
+        c.insert(p);
+        i += size_t(l);
+    }
+    return i == b.size() ? c : all;
+}
+
+void
+stratazip::Archiver::clmrd(
+     QIODevice&                                                 in
+    ,idx&                                                       x
+) const {
+    const qint64 sv = in.pos();
+    for (size_t li = 0; li < x.lks_.size(); ++li) {
+        idx::ilk& L = x.lks_[li];
+        L.hcl_ = false;
+        L.clm_.clear();
+        if (!L.opn_) continue;
+        const auto i = x.atl_.byp_.find(clmnam(L.id_));
+        if (i == x.atl_.byp_.end() || x.ent_[i->second].alk_ != int(li)) continue;
+        const ient& e = x.ent_[i->second];
+        std::vector<quint8> v;
+        bcache c(quint64(4) << 20);
+        L.hcl_ = true;
+        if (e.m_.siz_ > (quint64(64) << 20) || !dirread(in, x, e, 0, e.m_.siz_, v, c).oky_ || v.size() != e.m_.siz_ || cryprm::sha256(v.data(), v.size()) != e.m_.sha_) L.clm_ = {QByteArray()};
+        else L.clm_ = clmget(QByteArray(reinterpret_cast<const char*>(v.data()), qsizetype(v.size())));
+    }
+    in.seek(sv);
+}
+
+namespace {
+
+// Is q p, or under it?
+bool pthin(const QByteArray& q, const QByteArray& p) { return p.isEmpty() || q == p || (q.size() > p.size() && q[p.size()] == '/' && q.startsWith(p)); }
+
+// What a lock is for, by its record; without one, what it holds now: everything, if nothing is in clear and it alone
+// holds anything, else the top of each part of its tree.
+std::set<QByteArray>
+clmnow(const stratazip::Archiver::idx& x, int li) {
+    if (li < 0) return {};
+    const auto& L = x.lks_[size_t(li)];
+    if (L.hcl_) return L.clm_;
+    if (stratazip::Archiver::lckfor(x, QByteArrayLiteral("\x01")) == li && plnbyp(x).empty()) return {QByteArray()};
+    std::set<QByteArray> c;
+    const auto it = x.lyr_.find(li);
+    if (it == x.lyr_.end()) return c;
+    QByteArray last;
+    for (const auto& [p, i] : it->second.byp_) {
+        bool in = false;                                  // under one already there
+        for (int k = p.indexOf('/'); k > 0 && !in; k = p.indexOf('/', k + 1)) in = c.count(p.left(k)) > 0;
+        if (!in) c.insert(p);
+    }
+    return c;
+}
+
+} // namespace
+
+std::set<QByteArray>
+stratazip::Archiver::clmadd(
+     const idx&                                                 x
+    ,int                                                        li
+    ,const std::vector<QByteArray>&                             p
+) {
+    std::set<QByteArray> c = clmnow(x, li);
+    for (const QByteArray& q : p) {
+        if (std::any_of(c.begin(), c.end(), [&](const QByteArray& a) { return !a.isEmpty() && pthin(q, a); })) continue;
+        for (auto i = c.begin(); i != c.end();) { if (!q.isEmpty() && !i->isEmpty() && pthin(*i, q)) i = c.erase(i); else ++i; }   // one it takes in
+        if (q.isEmpty() || !c.count(QByteArray())) c.insert(q);
+    }
+    if (c.count(QByteArray())) c = {QByteArray()};
+    return c;
+}
+
+std::set<QByteArray>
+stratazip::Archiver::clmrem(
+     const idx&                                                 x
+    ,int                                                        li
+    ,const std::vector<QByteArray>&                             p
+) {
+    std::set<QByteArray> c = clmnow(x, li);
+    for (const QByteArray& q : p) for (auto i = c.begin(); i != c.end();) { if (!i->isEmpty() && pthin(*i, q)) i = c.erase(i); else ++i; }
+    return c;
+}
+
+stratazip::Archiver::jmbr
+stratazip::Archiver::clmmbr(
+     const sel::lid&                                            l
+    ,const QByteArray&                                          d
+) {
+    jmbr j;
+    j.jk_ = jwrt;
+    j.m_.pth_ = clmnam(l);
+    j.m_.knd_ = mfil;
+    j.m_.mod_ = 0600;
+    j.m_.siz_ = quint64(d.size());
+    j.m_.sha_ = cryprm::sha256(reinterpret_cast<const quint8*>(d.constData()), size_t(d.size()));
+    return j;
+}
+
+int
+stratazip::Archiver::lckfor(
+     const idx&                                                 x
+    ,const QByteArray&                                          p
+    ,bool                                                       pok
+    ,int                                                        nam
+) {
+    if (x.lks_.empty()) return -1;
+    auto clm = [&](const QByteArray& a) -> int {
+        int t = -1;
+        for (size_t li = 0; li < x.lks_.size(); ++li) if (x.lks_[li].opn_ && x.lks_[li].clm_.count(a)) { if (t >= 0) return int(li) == nam || t == nam ? nam : -5; t = int(li); }
+        return t;
+    };
+    auto hld = [](const std::map<QByteArray, size_t>& t, const QByteArray& a) {
+        if (t.count(a)) return true;
+        const auto i = t.lower_bound(a + '/');
+        return i != t.end() && i->first.startsWith(a + '/');
+    };
+    for (QByteArray a = p; !a.isEmpty(); a = a.left(std::max<qsizetype>(0, a.lastIndexOf('/')))) {
+        if (const int t = clm(a); t != -1) return t;
+        if (a == p) continue;
+        for (const auto& [li, L] : x.lyr_) if (x.lks_[size_t(li)].opn_ && hld(L.byp_, a)) return li;
+        if (hld(plnbyp(x), a)) return -1;
+    }
+    if (pok) return -1;
+    if (const int t = clm(QByteArray()); t != -1) return t;
+    if (nam >= 0) return nam;
+    // Nothing in clear: everything was meant to be under a lock. Which: the only one that holds anything.
+    if (!plnbyp(x).empty()) return -1;
+    int n = 0, t = -1, sh = 0;
+    for (size_t li = 0; li < x.lks_.size(); ++li) {
+        if (!x.lks_[li].opn_) { if (x.lks_[li].sgn_ || x.lks_.size() == 1) ++sh; continue; }
+        const auto i = x.lyr_.find(int(li));
+        if (i != x.lyr_.end() && !i->second.byp_.empty()) { ++n; t = int(li); }
+    }
+    if (sh) return -4;
+    if (n == 1) return t;
+    return n == 0 && x.lks_.size() == 1 ? 0 : -5;           // everything deleted since: still the one lock's
+}
+
 stratazip::Archiver::rsl
 stratazip::Archiver::arcsel(
      const QString&                                             arc
@@ -14766,6 +14932,7 @@ stratazip::Archiver::arcsel(
     res = idxopn(f, x);
     if (!res.oky_) return res;
     res.oky_ = false;
+    clmrd(f, x);                                          // R1e-1
     // The lock: the archive's of this name, open; or a new one.
     jent e;
     jsel js;
@@ -14799,8 +14966,15 @@ stratazip::Archiver::arcsel(
     const auto& pb = plnbyp(x);
     std::vector<size_t> sl;
     std::set<size_t> seen;
+    std::vector<QByteArray> cq;                           // R1e-1: what the lock is to say it is for
     for (const QByteArray& p : pth) {
         const QByteArray q = pthnrm(p);
+        if (p == ".") {                                   // R1e-1: everything: all that is in clear, and what comes later
+            cq.push_back(QByteArray());
+            for (const auto& [pp, i] : pb) if (seen.insert(i).second) sl.push_back(i);
+            continue;
+        }
+        cq.push_back(q);
         if (q.isEmpty() || !pthsaf(q)) { stratazip::cod::put(res, stratazip::cod::cer("mbrmisrfs", "not a path in the archive: " + QFile::decodeName(p))); return res; }
         const std::vector<size_t> v = pthsel(pb, q);
         if (v.empty()) {
@@ -14832,12 +15006,17 @@ stratazip::Archiver::arcsel(
         js.ent_.push_back(w);
         if (m.knd_ == mfil) { ++st.fil_; st.byt_ += m.siz_; } else if (m.knd_ == mdir) ++st.dir_; else ++st.lnk_;
     }
+    const QByteArray cd = clmput(st.new_ ? clmadd(x, -1, cq) : clmadd(x, li, cq));
+    if (st.new_ || !x.lks_[size_t(li)].hcl_ || clmput(x.lks_[size_t(li)].clm_) != cd) js.atc_.push_back(clmmbr(js.lck_, cd));
+    if (js.ent_.empty() && js.atc_.empty()) { stratazip::cod::put(res, stratazip::cod::cer("selxstrfs", "everything is sealed under " + QString::fromUtf8(lck) + " already, and what comes later is to be")); return res; }
     e.sel_.push_back(std::move(js));
     // The data: each plain file read through the index, from a handle of its own.
     bcache cch(quint64(64) << 20);
     size_t ci = size_t(-1);
     quint64 co = 0;
+    qint64 cc = 0;
     const jsrc src = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+        if (part == -3) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
         if (part != 0 || i >= sl.size()) return -1;
         if (i != ci) { ci = i; co = 0; }
         std::vector<quint8> v;
@@ -14876,6 +15055,10 @@ stratazip::Archiver::arcuns(
     res = idxopn(f, x);
     if (!res.oky_) return res;
     res.oky_ = false;
+    clmrd(f, x);                                          // R1e-1
+    std::vector<QByteArray> cq;
+    for (const QByteArray& p : pth) cq.push_back(pthnrm(p));
+    std::map<int, QByteArray> cd;                         // the k-th sealed part -> its lock's record
     // Each path in an open lock's tree: its tombstone there, its copy in the plain tree.
     std::map<int, std::vector<size_t>> by;               // lock -> its entries to open
     std::set<size_t> seen;
@@ -14908,6 +15091,12 @@ stratazip::Archiver::arcuns(
             pl.push_back(i);
         }
         if (js.ent_.size() > sghmbr) { stratazip::cod::put(res, stratazip::cod::cer("sellimusg", QString("unseal at most %1 paths at once").arg(sghmbr))); return res; }
+        // R1e-1: the lock no longer claims them; one left with nothing claims nothing
+        if (x.lks_[size_t(l)].hcl_) {
+            const auto y = x.lyr_.find(l);
+            const std::set<QByteArray> c = y == x.lyr_.end() || y->second.byp_.size() == v.size() ? std::set<QByteArray>() : clmrem(x, l, cq);
+            if (c != x.lks_[size_t(l)].clm_) { const QByteArray d = clmput(c); js.atc_.push_back(clmmbr(js.lck_, d)); cd[int(e.sel_.size())] = d; }
+        }
         e.sel_.push_back(std::move(js));
     }
     std::sort(pl.begin(), pl.end(), [&](size_t a, size_t b) { return x.ent_[a].m_.pth_ < x.ent_[b].m_.pth_; });
@@ -14925,7 +15114,9 @@ stratazip::Archiver::arcuns(
     bcache cch(quint64(64) << 20);
     size_t ci = size_t(-1);
     quint64 co = 0;
+    std::map<int, qint64> ccu;
     const jsrc src = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+        if (part <= -3 && cd.count(-3 - part)) { const QByteArray& d = cd[-3 - part]; qint64& cc = ccu[part]; const qint64 k = std::min<qint64>(n, d.size() - cc); if (k > 0) std::memcpy(p, d.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
         if (part != -1 || i >= pl.size()) return -1;
         if (i != ci) { ci = i; co = 0; }
         std::vector<quint8> v;
@@ -15044,6 +15235,8 @@ stratazip::Archiver::dirsel(
     // data as the earlier, as direnc does).
     std::set<QByteArray> seen;
     QFile cf;
+    const QByteArray cd = clmput({QByteArray()});         // R1e-1: the lock is for everything
+    qint64 cc = 0;
     for (size_t a = 0; a < m.size() || a == 0; a += sghmbr) {
         const size_t b = std::min(m.size(), a + sghmbr);
         jent je;
@@ -15061,11 +15254,13 @@ stratazip::Archiver::dirsel(
             js.ent_.push_back(j);
             fi2.push_back(i);
         }
-        if (js.ent_.empty()) { je.sel_.clear(); }
+        if (a == 0) js.atc_.push_back(clmmbr(lid, cd));
+        if (js.ent_.empty() && js.atc_.empty()) { je.sel_.clear(); }
         else je.sel_.push_back(std::move(js));
         if (je.sel_.empty() && je.krc_.empty()) break;
         size_t ci = size_t(-1);
-        const jsrc rd = [&](int, size_t i, quint8* p, qint64 n) -> qint64 {
+        const jsrc rd = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+            if (part == -3) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
             if (i != ci) {
                 cf.close();
                 ci = i;
@@ -15075,7 +15270,8 @@ stratazip::Archiver::dirsel(
             return cf.read(reinterpret_cast<char*>(p), n);
         };
         // each file's start read apart, so the lock is cut where the kind changes, as a plain tree is.
-        je.pek_ = [&](int, size_t i, quint8* p, qint64 n) -> qint64 {
+        je.pek_ = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+            if (part != 0) return -1;
             QFile q(src[fi2[i]]);
             return q.open(QIODevice::ReadOnly) ? rdful(q, p, n) : -1;
         };
@@ -15363,6 +15559,7 @@ stratazip::Archiver::arcrot(
     res = idxopn(f, x);
     if (!res.oky_) return res;
     res.oky_ = false;
+    clmrd(f, x);                                          // R1e-1
     const int li = lkbynm(x, lck);
     if (li < 0) { stratazip::cod::put(res, stratazip::cod::cer("lckmisrfs", "no lock named " + QString::fromUtf8(lck))); return res; }
     const idx::ilk& L = x.lks_[size_t(li)];
@@ -15401,8 +15598,15 @@ stratazip::Archiver::arcrot(
         else if (!(ke = sel::rvkmak(rs.front(), L.opn_->key_.dat(), ids, e.krc_.back(), &vw)).isEmpty()) { stratazip::cod::put(res, ke); return res; }
     }
     const h256 emp = cryprm::sha256(nullptr, 0);
-    if (!pl.empty()) {
+    const QByteArray cd = clmput(L.clm_);                 // R1e-1: what the old lock is for, the new one is; the old one for nothing
+    if (!pl.empty() || L.hcl_) {
         jsel od, nw;
+        if (L.hcl_) {
+            jmbr t;
+            t.jk_ = jdel; t.m_.pth_ = clmnam(L.id_); t.m_.knd_ = mfil;
+            od.atc_.push_back(t);
+            nw.atc_.push_back(clmmbr(nid, cd));
+        }
         od.lck_ = L.id_;
         nw.opn_ = o;
         nw.lck_ = nid;
@@ -15426,7 +15630,9 @@ stratazip::Archiver::arcrot(
     bcache cch(quint64(64) << 20);
     size_t ci = size_t(-1);
     quint64 co = 0;
+    qint64 cc = 0;
     const jsrc src = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
+        if (part == -4) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
         if (part != 1 || i >= pl.size()) return -1;
         if (i != ci) { ci = i; co = 0; }
         std::vector<quint8> v;

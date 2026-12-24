@@ -171,7 +171,7 @@ $ stratazip --seal office.stz hr --lock hr --pwfile pw.txt
 sealed 2 file(s), 1 folder(s), 0 link(s), 884 bytes; commit #2, a new lock
 warning: the plain copies stay in the file until --compact (and in any older copy of it, such as a backup) [selcpywrn]
 $ stratazip --compact office.stz
-office.stz: compacted at level 4 (recorded in the archive): 2 commit(s) folded in; 18713 -> 17574 bytes (93.9%); 5 member(s), 42094 bytes of data; 0 segment(s) copied still compressed, 1 coded again; 0.03 s; locks: 1 sealed segment(s) copied shut, 0 lock(s) written afresh, 0 dropped (no ways in, no paths)
+office.stz: compacted at level 4 (recorded in the archive): 2 commit(s) folded in; 19374 -> 18235 bytes (94.1%); 5 member(s), 42094 bytes of data; 0 segment(s) copied still compressed, 1 coded again; 0.03 s; locks: 1 sealed segment(s) copied shut, 0 lock(s) written afresh, 0 dropped (no ways in, no paths)
 $ stratazip --list office.stz
 d 0755            0 handbook
 - 0644         1828 handbook/CONTRIBUTING.md
@@ -180,7 +180,8 @@ d 0755            0 handbook
 - 0644           33 handbook/fridays.txt
 4 files, 1 directories, 0 links, 42094 bytes; 0 stored once for more than one path
 $ stratazip --locks office.stz
-hr: 1 way(s) in (a password), 1 sealed segment(s), 631 bytes sealed; closed (no password or key given for it); id abd1cc39753c34e5e33b3c29f0f1b02d
+hr: 1 way(s) in (a password), 2 sealed segment(s), 980 bytes sealed; closed (no password or key given for it); id abd1cc39753c34e5e33b3c29f0f1b02d
+in clear: 5 path(s)
 $ stratazip --get office.stz hr/salaries.csv salaries.csv --pwfile pw.txt && head -2 salaries.csv
 name,role,salary
 Avery,engineer,100000
@@ -193,6 +194,14 @@ commit was made; not the files' names, how many there are, or anything in them. 
 key; then `--compact office.stz -p`, with the new one, drops the records under the old key. A copy of the
 archive made before that still opens with the old password, so replace your backups too. On a mounted archive, `--unlock ~/office-drive
 hr` opens it and `--lock ~/office-drive hr` shuts it again, with the drive still mounted.
+
+The lock is for `hr` from then on, and `--locks office.stz -p` says so: a file put there later, by `--sync` or on the
+drive, is sealed, and so is one deleted and made again, until `--unseal`. To seal everything, and what comes later,
+`-c <folder> <archive> -p` from the start, or `--seal office.stz . --lock hr -p`. A new file that no lock is for goes in
+clear; in an archive with nothing in clear it goes under the one lock there is, or, if there are several, is
+refused until `--lock <name>` says which. One limit, on the drive: an editor that saves by writing a new file and
+renaming it over the old one may have that new file committed in clear, under its own name, before the rename. In a sealed
+folder it is sealed from its first byte, so keep what must stay sealed in one.
 [SECURITY.md](../SECURITY.md) says what a lock protects and what it does not.
 
 ---
@@ -520,8 +529,9 @@ locks and signatures:
                                  (to share).
   --pubkey <key>                 the public key (hcy4pub) of a secret key file.
   --seal <archive> <path>... --lock <name>
-                                 seal files or folders under a lock (-p, --to for a new one). On a
-                                 mount: --seal <path>... --lock <name>.
+                                 seal files or folders under a lock (-p, --to for a new one), and
+                                 what is at those paths from then on; . is everything. On a mount:
+                                 --seal <path>... --lock <name>.
   --unseal <archive> <path>...   open them back (-p or --key). On a mount: --unseal <path>...
   --relock <archive> --lock <name>
                                  add a way in (--add-password, --to), or remove one
@@ -530,7 +540,8 @@ locks and signatures:
                                  is.
   --rotate <archive> --lock <name>
                                  a new key for a lock; its ways in are --add-password, --to.
-  --locks <archive>              the locks, their ways in and sizes.
+  --locks <archive>              the locks, their ways in and sizes, and (with a key) what each is
+                                 for.
   --unlock <mountpoint> <lock>   open a lock on a mounted archive (-p or --key).
   --lock <mountpoint> <lock>     shut a lock on a mounted archive. (Given first; anywhere else
                                  --lock is the option.)
@@ -702,9 +713,9 @@ options, the sync:
   --fsync                        sync each file it writes into the folder. With --sync and --watch.
   --patch-min <MiB>              files this large are patched, not written whole (default 1). With
                                  --sync and --watch.
-  --plain-ok                     sync though a file could go into the plain tree: a lock not open
-                                 may hold its path, or no lock holds its folder. With --sync and
-                                 --watch.
+  --plain-ok                     a new path may go in clear: a lock not open may hold it, or
+                                 everything else is under a lock (it is sealed under that one, or
+                                 refused). With --sync, --watch, --merge and --mount --rw.
   --ssh <command>                the ssh to run. With --sync with ssh://.
   --remote-cmd <program>         stratazip's name on the far side. With --sync with ssh://.
   --compact-every <time>         compact as it goes: 90s, 30m, 12h, 7d. With --watch.
@@ -725,7 +736,8 @@ options, locks and signatures:
   --to <pub>                     a public key that will open the lock; repeatable. With -c of a
                                  folder given -p or --to, --seal, --relock, --rotate and --seal-dir.
   --lock <name>                  the lock meant; for a reader, the one lock to open (else every lock
-                                 the key opens). With the commands that open an archive, -c of a
+                                 the key opens); for a writer, the lock a new path goes under when
+                                 none is for it. With the commands that open an archive, -c of a
                                  folder given -p or --to and --seal-dir.
   --kdf <interactive|moderate|sensitive>
                                  what a guess at a password costs (moderate). With -c of a folder
@@ -882,13 +894,14 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `lckaddrfs` | REFUSED-ADDED-LOCK | 2 | the second copy made a lock the first does not have: merging a new lock comes in a later version | seal again in the first copy, or sync the second's folder into it |
 | `lckclsnte` | NOTE-CLOSED-LOCK | 0 | a lock in the archive is not open, and holds nothing sealed | nothing to do; -p or --key opens it |
 | `lckclsomt` | OMITTED-CLOSED-LOCK | 4 | a lock in the archive is not open, so what it holds is not read or written | give its password with -p or its key with --key; --locks lists them |
-| `lckclsrfs` | REFUSED-CLOSED-LOCK | 2 | a lock not open here would be written past or into: nothing written | give its password (-p) or key (--key); for --sync, --plain-ok to sync anyway |
+| `lckclsrfs` | REFUSED-CLOSED-LOCK | 2 | a lock not open here would be written past or into: nothing written (on a drive: a new file at the top, everything else being under a lock not open) | give its password (-p) or key (--key), on a mount with --unlock; for --sync and --mount --rw, --plain-ok to write anyway |
 | `lckdmgfal` | FAILED-DAMAGED-LOCK | 1 | a lock's key record is damaged or does not agree with the archive: what the lock holds is out of reach | -v says how much; --repair if the archive has recovery records |
 | `lckfrnrfs` | REFUSED-FOREIGN-LOCK | 2 | a key record of another archive met by a writer: nothing written | a lock belongs to its archive; seal again in this one |
 | `lcklimusg` | USAGE-LIMIT-LOCK | 2 | a lock's limits: a name of 1 to 64 bytes, 1 to 1024 ways in | shorten the name, or give fewer ways |
 | `lcklstrfs` | REFUSED-LAST-WAY-LOCK | 2 | removing these ways would leave the lock with none: nobody could open it again | add a way first (--relock --add-password or --to), or --rotate |
-| `lckmisrfs` | REFUSED-MISSING-LOCK | 2 | no lock by that name in the archive; or a sync was given a password or key, and no lock would hold what it writes (an archive not there yet, or new paths outside every sealed folder): nothing written | --locks lists them; -c <folder> <out> -p makes an archive sealed whole; --plain-ok lets a sync write in clear |
+| `lckmisrfs` | REFUSED-MISSING-LOCK | 2 | no lock by that name in the archive; or a sync was given a password or key, and there is no lock to hold what it writes (an archive not there yet): nothing written | --locks lists them; -c <folder> <out> -p makes an archive sealed whole |
 | `lckmiswrn` | WARNING-MISSING-LOCK | 0 | a password or key was given to a writer, and the archive has no locks: it opened nothing, and what was written is in clear | --seal <archive> <path>... --lock <name> locks what should be, or -c <folder> <out> -p makes the archive sealed |
+| `lckmnyrfs` | REFUSED-MANY-LOCK | 2 | everything in the archive is under a lock, several hold something, and none is for the new path: which is meant is not known, so nothing was written | --lock <name> says it, once; --seal <archive> . --lock <name> says it in the archive, for good; --plain-ok has it in clear |
 | `lcknewomt` | OMITTED-NEWER-LOCK | 4 | a lock sealed with a cipher or key exchange from a later version: not opened, what it holds omitted, the rest read | update StrataZip to open it; --strict refuses instead |
 | `lcknewrfs` | REFUSED-NEWER-LOCK | 2 | a writer met a lock from a later version, which it cannot write past without losing it: nothing written | update StrataZip |
 | `lckxstrfs` | REFUSED-EXISTS-LOCK | 2 | the archive has a lock of that name already: nothing done | unlock it and seal under it, or give the new lock another name |
@@ -921,6 +934,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `outunwrfs` | REFUSED-UNWRITABLE-OUT | 2 | the output cannot be written there (its permissions, or a folder in the way) | check the folder's permissions |
 | `pthkndrfs` | REFUSED-KIND-PATH | 2 | the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done | name what is in it |
 | `pthlngomt` | OMITTED-LONG-PATH | 4 | a path longer than the system lets a program open | shorten the folders above it |
+| `pthplnwrn` | WARNING-PLAIN-PATH | 0 | new paths were written in clear in an archive with locks, and no lock says whether that was meant (or part of the archive on a drive is in clear) | --list with no key shows all that is in clear; --seal <archive> <path>... --lock <name> puts it under a lock, then --compact drops the plain copies |
 | `pthunsfal` | FAILED-UNSAFE-PATH | 1 | a path in the archive that would climb out of the output folder (.., an absolute path); nothing is written outside it | the archive was made to mislead, or is damaged: -v and --list show it |
 | `refdmgfal` | FAILED-DAMAGED-REFERENCE | 1 | a reference's file does not read as its blocks need (the reference is damaged, or another archive) | give the reference the archive was built on; -v it |
 | `reflckrfs` | REFUSED-LOCK-REFERENCE | 2 | a reference holds locks, and a reference must be readable without a key: nothing done | build on an archive with no locks |

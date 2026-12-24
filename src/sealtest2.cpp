@@ -432,7 +432,7 @@ big(const chkf& chk, const QString& t, int n) {
 
 // 6. A lock cut as a plain tree is (plan in a sealed segment): a tree of text,
 // noise and text, sealed whole, sealed in place by --seal, and compacted with its lock open, each
-// within a few hundred bytes of the plain tree; without the cut (STRATAZIP_NOKCUT) the sealed tree is larger.
+// within 2,700 bytes of the plain tree (its key record, its seals, what it is for); without the cut (STRATAZIP_NOKCUT) the sealed tree is larger.
 void
 cut(const chkf& chk, const QString& t) {
     QRandomGenerator g(1514);
@@ -454,7 +454,7 @@ cut(const chkf& chk, const QString& t) {
     std::map<QByteArray, QByteArray> a, b;
     QString why;
     const bool rd = readall(wh, ring(&pw), a, why) && readall(sp, ring(&pw), b, why) && a.size() == 3 && a == b;
-    chk(ok && rd && w - p < 2000 && c - p < 2000 && n > w,
+    chk(ok && rd && w - p < 2700 && c - p < 2700 && n > w,   // R1e-1: 661 bytes more, what the lock is for
         QString("a lock cut where the kind changes, as a plain tree is: text, noise and text plain %1 bytes; sealed whole %2 (+%3), sealed by --seal and compacted "
                 "with the lock open %4 (+%5); without the cut %6; both read back whole").arg(p).arg(w).arg(w - p).arg(c).arg(c - p).arg(n));
 }

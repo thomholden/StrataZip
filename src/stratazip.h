@@ -679,6 +679,8 @@ public:
             int                                                    sgn_        = 0;       // sealed segments
             quint64                                                byt_        = 0;       // their records' bytes
             quint64                                                raw_        = 0;       // their data's raw length (the records' clear raw lengths)
+            bool                                                   hcl_        = false;   // R1e-1: open, and its record of what it is for was read (clmrd): clm_
+            std::set<QByteArray>                                   clm_;                  //   the paths it claims; an empty one: everything
         };
         std::vector<ilk>                                           lks_;
         sel::lid                                                   aid_{};
@@ -1188,6 +1190,28 @@ public:
         QString                                                    fld_;                  // what it folded, and where its summary is ("" none folded)
         QString                                                    sgx_;                  // R1a-3 (the eleventh pass): the last signature it dropped: whose, and how far it reached ("" none)
     };
+    // ---- R1e-1: what a lock is for ----
+    // A lock says which paths it is for in a member of its own sealed attic, .stz-clm/<its id in hex>: everything
+    // (-c -p, or --seal .), or the paths --seal was given. So a name once sealed stays sealed when its file is
+    // gone and made again, until --unseal. A lock made before this has no such record: it is known by the paths it
+    // holds, and everything is meant when nothing in the archive is in clear.
+    static QByteArray                               clmnam(const sel::lid& l);
+    static QByteArray                               clmput(const std::set<QByteArray>& c);
+    static std::set<QByteArray>                     clmget(const QByteArray& d);                // one it cannot read: everything (never less than was meant)
+    // Each open lock's record read into x.lks_ (hcl_, clm_). A writer calls it after idxopn.
+    void                                            clmrd(QIODevice& in, idx& x) const;
+    // The claims of lock li with these paths added (an empty one: everything), or taken out; from what it holds
+    // now, when it has no record yet.
+    static std::set<QByteArray>                     clmadd(const idx& x, int li, const std::vector<QByteArray>& p);
+    static std::set<QByteArray>                     clmrem(const idx& x, int li, const std::vector<QByteArray>& p);
+    // The member that writes them, for an entry's jsel::atc_ (its bytes: clmput).
+    static jmbr                                     clmmbr(const sel::lid& l, const QByteArray& d);
+    // Where a path not in the archive goes. 0 and up: under that lock (by its place in lks_); -1: the plain tree;
+    // -4, -5: nothing is in clear, and which lock is meant cannot be told (a lock not open; several). In order: the
+    // nearest of the path and its folders that a lock claims, or that a tree holds; then the lock that claims
+    // everything; then the lock named (nam, -1 none: --lock); then the only lock, when nothing is in clear. pok
+    // (--plain-ok): past the folders, the plain tree.
+    static int                                      lckfor(const idx& x, const QByteArray& p, bool pok = false, int nam = -1);
     // what a compaction writes into the attic afresh. The keeper
     // the sync registers (setatk) is asked, with the old archive open and indexed, what to change:
     // a member written with new bytes (dat_), or left out (del_), in the plain attic (lk_ -1) or an

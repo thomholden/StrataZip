@@ -96,8 +96,9 @@ locks and signatures:
                                  (to share).
   \-\-pubkey <key>                 the public key (hcy4pub) of a secret key file.
   \-\-seal <archive> <path>... \-\-lock <name>
-                                 seal files or folders under a lock (\-p, \-\-to for a new one). On a
-                                 mount: \-\-seal <path>... \-\-lock <name>.
+                                 seal files or folders under a lock (\-p, \-\-to for a new one), and
+                                 what is at those paths from then on; . is everything. On a mount:
+                                 \-\-seal <path>... \-\-lock <name>.
   \-\-unseal <archive> <path>...   open them back (\-p or \-\-key). On a mount: \-\-unseal <path>...
   \-\-relock <archive> \-\-lock <name>
                                  add a way in (\-\-add\-password, \-\-to), or remove one
@@ -106,7 +107,8 @@ locks and signatures:
                                  is.
   \-\-rotate <archive> \-\-lock <name>
                                  a new key for a lock; its ways in are \-\-add\-password, \-\-to.
-  \-\-locks <archive>              the locks, their ways in and sizes.
+  \-\-locks <archive>              the locks, their ways in and sizes, and (with a key) what each is
+                                 for.
   \-\-unlock <mountpoint> <lock>   open a lock on a mounted archive (\-p or \-\-key).
   \-\-lock <mountpoint> <lock>     shut a lock on a mounted archive. (Given first; anywhere else
                                  \-\-lock is the option.)
@@ -278,9 +280,9 @@ options, the sync:
   \-\-fsync                        sync each file it writes into the folder. With \-\-sync and \-\-watch.
   \-\-patch\-min <MiB>              files this large are patched, not written whole (default 1). With
                                  \-\-sync and \-\-watch.
-  \-\-plain\-ok                     sync though a file could go into the plain tree: a lock not open
-                                 may hold its path, or no lock holds its folder. With \-\-sync and
-                                 \-\-watch.
+  \-\-plain\-ok                     a new path may go in clear: a lock not open may hold it, or
+                                 everything else is under a lock (it is sealed under that one, or
+                                 refused). With \-\-sync, \-\-watch, \-\-merge and \-\-mount \-\-rw.
   \-\-ssh <command>                the ssh to run. With \-\-sync with ssh://.
   \-\-remote\-cmd <program>         stratazip's name on the far side. With \-\-sync with ssh://.
   \-\-compact\-every <time>         compact as it goes: 90s, 30m, 12h, 7d. With \-\-watch.
@@ -301,7 +303,8 @@ options, locks and signatures:
   \-\-to <pub>                     a public key that will open the lock; repeatable. With \-c of a
                                  folder given \-p or \-\-to, \-\-seal, \-\-relock, \-\-rotate and \-\-seal\-dir.
   \-\-lock <name>                  the lock meant; for a reader, the one lock to open (else every lock
-                                 the key opens). With the commands that open an archive, \-c of a
+                                 the key opens); for a writer, the lock a new path goes under when
+                                 none is for it. With the commands that open an archive, \-c of a
                                  folder given \-p or \-\-to and \-\-seal\-dir.
   \-\-kdf <interactive|moderate|sensitive>
                                  what a guess at a password costs (moderate). With \-c of a folder

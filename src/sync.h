@@ -91,9 +91,10 @@ public:
         bool                                                       str_        = false;   // R1a: --strict: what would be left out refuses the pass, before its commit
         int                                                        mnw_        = 0;       // R1a: mounts inside the folder: 0 network and FUSE left out, 1 every one entered, 2 none
         bool                                                       pol_        = false;   // M1a: --poll, --watch by a pass every interval (a Mac always; Linux on a network or FUSE mount)
-        bool                                                       pok_        = false;   // --plain-ok: sync though locks the archive has are not open
+        bool                                                       pok_        = false;   // --plain-ok: sync though a new path could go in clear (a lock not open, or none that is for it); was: though locks the archive has are not open
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
         QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
+        QByteArray                                                 tlk_;                  // R1e-1: --lock: the lock new paths go under that no lock is for
         quint64                                                    pmn_        = quint64(1) << 20;   // --patch-min: a changed file this large is tried as a patch
         quint64                                                    gmn_        = 1024;    // 1.2.1: a file that only grew, from this size on, gets the shortcut (its new bytes one run) whatever --patch-min says: below 1 KiB a new run can cost more than coding the file again (measured on 1.2, and on 1.3's line, where a file coded whole is coded after its earlier version: there the shortcut chiefly saves the time of reading that version)
         int                                                        lvl_        = 0;       // the journal's level; 0 the archive's own (arclvl)
@@ -129,6 +130,11 @@ public:
         bool                                                       idc_        = false;   // the folder's identity changed (deleted and made again?): met as new
         bool                                                       ost_        = false;   // an old .stratazip folder found (reported once a replica)
         bool                                                       rpw_        = false;   // the replica's record written
+        // R1e-1: an archive with locks: new paths outside every sealed folder
+        int                                                        tsl_        = 0;       // at the top, sealed: under the lock that is for everything (or the one named)
+        QString                                                    tsn_;                  //   that lock's name
+        int                                                        npl_        = 0;       // in clear, where no lock says whether it was meant
+        QStringList                                                npn_;                  //   the first of them, by name
         int                                                        rpo_        = 0;       //   paths in its overlay (where it knowingly differs from the tree)
         // the cost
         int                                                        qck_        = 0;       // files the quick check spared from reading
@@ -164,6 +170,12 @@ public:
         ,const opt&                                                 o
         ,sts*                                                       s           = nullptr
         ,QStringList*                                               pln         = nullptr
+    );
+
+    // R1e-1: the lines about a pass's new paths in an archive with locks: sealed at the top, or in clear.
+    static
+    QStringList                                     newsay(
+         const sts&                                                 s
     );
 
     // ---- Watching ----

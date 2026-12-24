@@ -4,6 +4,36 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.3 (2026-12-24)
+
+One fault, in every 1.2 release: **in an archive sealed whole, some new files were written in clear.** The
+format is unchanged. If you use `-p`, `--to` or `--seal` with `--sync`, `--watch` or `--mount --rw`, please
+update, and look at your archives as below.
+
+- **A new path in an archive sealed whole** (`-c <folder> <archive> -p` or `--to`, or `--seal` of all there is)
+  that was in no sealed folder, so a new file or folder at the top, went in clear, exit 0, and nothing said so:
+  by `--sync` (one way, two ways, `--watch`, remote) with the lock open, and through `--mount --rw` with the
+  lock open or not. On the drive so did a sealed file at the top saved the way most editors save (a new file renamed over the
+  old), or removed and made again. Now, when nothing in the archive is in clear and one open lock holds
+  everything, such a path is sealed under it, and the sync and the mount say so. When which lock is
+  meant cannot be told (several, or one not open), it is refused. `--plain-ok` still has it in clear, and now
+  works with `--mount --rw` too.
+- **What goes in clear beside a lock is named.** A sync with the key into an archive partly sealed names the
+  new paths it writes in clear; a writable mount of one says so once.
+- **`--compact` after `--seal` left a trace.** In an archive a folder was synced with `--two-way`, the sync's
+  records could keep a sealed file's name and up to 1 MiB of its text in clear after the compaction that drops
+  the plain copy. A compaction with the lock open now takes them out, from archives compacted before too.
+- `--unseal` on a mount works for a file at the top of an archive sealed whole.
+
+**To see whether an archive was affected**, list it without the key: `--list <archive>`. All it shows is in
+clear. To seal it: `--seal <archive> <path>... --lock <name> -p` (the lock `-c -p` makes is named `archive`;
+`--locks <archive>` shows the names), then `--compact <archive> -p`, both with 1.2.3. Until the compaction the clear bytes
+are still in the file, and they stay in every copy made before it, a backup for one.
+
+**Not changed:** where only some paths are sealed, a new name outside the sealed folders is in clear, as it was:
+also a sealed file outside them that is saved by a rename over it on the drive, and a sealed folder deleted and
+made again, or renamed. Keep what must stay sealed inside a sealed folder (`--seal-dir`).
+
 ## 1.2.2 (2026-12-23)
 
 Three fixes on 1.2.1. The format is unchanged. Two of them refuse, with status 2 and nothing written, what

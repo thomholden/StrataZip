@@ -1,5 +1,5 @@
 .\" The StrataZip manual page, written by packaging/man.py from the program's --help.
-.TH STRATAZIP 1 "" "StrataZip 1.2.2" "User Commands"
+.TH STRATAZIP 1 "" "StrataZip 1.2.3" "User Commands"
 .SH NAME
 stratazip \- measured compression, living archives, traceable data
 .SH SYNOPSIS
@@ -179,6 +179,8 @@ mount options:
   \-\-rw                           writable: changes go into a journal appended to the archive,
                                  committed on fsync, every \-\-commit\-interval seconds and at
                                  unmount; a crash costs only what was written since
+  \-\-plain\-ok                     a new file at the top in clear, where everything else is
+                                 under a lock (it is sealed under it, or refused)
   \-\-commit\-interval s            default 5; 0 commits only on fsync, 256 MiB staged, unmount
   \-\-fast\-fsync                   an fsync commits its file alone; a patch's SHA\-256 is left
                                  pending until the next whole commit (the archive gets the

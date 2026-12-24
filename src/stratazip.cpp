@@ -8275,6 +8275,22 @@ stratazip::Archiver::jrnlck(
 #endif
 }
 
+int
+stratazip::Archiver::toplck(
+     const idx&                                                 x
+) {
+    if (x.lks_.empty() || !(x.lyo_ ? x.pln_.byp_ : x.byp_).empty()) return -1;
+    int n = 0, t = -1, sh = 0;
+    for (size_t li = 0; li < x.lks_.size(); ++li) {
+        if (!x.lks_[li].opn_) { if (x.lks_[li].sgn_ || x.lks_.size() == 1) ++sh; continue; }
+        const auto i = x.lyr_.find(int(li));
+        if (i != x.lyr_.end() && !i->second.byp_.empty()) { ++n; t = int(li); }
+    }
+    if (sh) return -4;
+    if (n == 1) return t;
+    return n == 0 && x.lks_.size() == 1 ? 0 : -5;           // everything deleted since: still the one lock's
+}
+
 QString
 stratazip::Archiver::jrnbad(
      const idx&                                                 x
@@ -9315,7 +9331,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.2");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.3");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -13492,7 +13508,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.2: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.3: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================

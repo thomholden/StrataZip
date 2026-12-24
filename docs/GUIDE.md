@@ -348,10 +348,10 @@ bad sector from lost files into a repair.
 
 ## Every option
 
-This is `stratazip --help` from 1.2.2, in full.
+This is `stratazip --help` from 1.2.3, in full.
 
 ```
-StrataZip 1.2.2: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
+StrataZip 1.2.3: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
 usage: stratazip [-l 1-10] [-e] [-F] [-b KiB] [-j threads] [-r percent] [-q] <mode>
   -c, --compress    <in> <out>   "-" for stdin or stdout; <in> may be a directory
       --from        <arc>        with a directory: the archive it replaces, for speed
@@ -517,6 +517,8 @@ mount options:
   --rw                           writable: changes go into a journal appended to the archive,
                                  committed on fsync, every --commit-interval seconds and at
                                  unmount; a crash costs only what was written since
+  --plain-ok                     a new file at the top in clear, where everything else is
+                                 under a lock (it is sealed under it, or refused)
   --commit-interval s            default 5; 0 commits only on fsync, 256 MiB staged, unmount
   --fast-fsync                   an fsync commits its file alone; a patch's SHA-256 is left
                                  pending until the next whole commit (the archive gets the

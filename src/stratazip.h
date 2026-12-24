@@ -799,6 +799,14 @@ public:
     bool                                            jrnlck(
          QFile&                                                     io
     );
+    // 1.2.3: where a new path goes that is in no folder a lock holds (a path at the top, above all). -1: the
+    // plain tree. 0 and up: a lock (by its place in lks_): nothing in the archive is in clear, and that lock,
+    // open, is the only one that holds anything, so everything was meant to be under it. -4, -5: nothing is in
+    // clear, and which lock is meant cannot be told (-4: one is not open; -5: several hold something).
+    static
+    int                                             toplck(
+         const idx&                                                 x
+    );
     // a writer's refusal of a damaged journal (x.dmg_), naming what mends it; empty if the
     // journal may be written. Every writer asks before it changes anything.
     static

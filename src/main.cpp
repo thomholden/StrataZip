@@ -399,6 +399,8 @@ hlp() {
         << "  --rw                           writable: changes go into a journal appended to the archive,\n"
         << "                                 committed on fsync, every --commit-interval seconds and at\n"
         << "                                 unmount; a crash costs only what was written since\n"
+        << "  --plain-ok                     a new file at the top in clear, where everything else is\n"
+        << "                                 under a lock (it is sealed under it, or refused)\n"
         << "  --commit-interval s            default 5; 0 commits only on fsync, 256 MiB staged, unmount\n"
         << "  --fast-fsync                   an fsync commits its file alone; a patch's SHA-256 is left\n"
         << "                                 pending until the next whole commit (the archive gets the\n"
@@ -1386,6 +1388,7 @@ struct opt {
     qint64                  lim     = -1;               // --at: the tree as it stood (the archive's first lim bytes), read-only
     int                     aot     = -1;               // --allow-other (1), --no-allow-other (0); -1: on as root, off otherwise
     bool                    ffs     = false;            // --fast-fsync, an fsync commits its file alone, a patch's hash left pending
+    bool                    pok     = false;            // 1.2.3: --plain-ok: a new path at the top in clear, though everything else is under a lock
 };
 
 // stage 2: the drive's control socket, the mounting user's only: in
@@ -2150,11 +2153,31 @@ private:
             s = e + 1;
         }
     }
-    int fresh(std::uint64_t par, const std::string& nam) const {
+    int fresh(std::uint64_t par, const std::string& nam) {
         if (!dir(par)) return ENOENT;
         if (nam.size() > 255) return ENAMETOOLONG;
         if (nds_[par].kid.count(nam)) return EEXIST;
+        if (par == 1 && top_ < -1) {                        // 1.2.3: sealed whole, and the lock meant cannot be told: not in clear
+            if (!tsd_) log << QString("refused: ") + topwhy() + ", and a new file at the top would be in clear (said once a mount)";
+            tsd_ = true;
+            return top_ == -4 ? ENOKEY : EACCES;
+        }
         return 0;
+    }
+    // 1.2.3: where a new path at the top goes (Archiver::toplck): the top folder stands for the lock when
+    // everything in the archive is under it, so what is made there is sealed as it is in a sealed folder.
+    int                                         top_    = -1;
+    bool                                        tsd_    = false;    // a refusal at the top said already
+    void settop() {
+        top_ = o_.pok ? -1 : Z::toplck(x_);
+        nds_[1].trk = nds_[1].ctr = std::max(top_, -1);
+        if (top_ >= -1) tsd_ = false;
+    }
+    QString topwhy() const {
+        QStringList l;
+        for (const auto& L : x_.lks_) if (top_ == -5 || !L.opn_) l << QString::fromUtf8(L.nam_);
+        return top_ == -4 ? "everything in the archive is under a lock, and one is not open on the mount (" + l.join(", ") + "; --unlock opens it)"
+                          : "everything in the archive is under a lock, and which of its locks is meant cannot be told (" + l.join(", ") + ")";
     }
     std::uint64_t add(std::uint64_t par, const std::string& nam, quint8 knd, quint32 mod) {
         nod n; n.nam = nam; n.par = par; n.knd = knd; n.mod = mod; n.mtm = n.atm = n.ctm = now(); n.dty = true;
@@ -2407,6 +2430,7 @@ private:
         for (nod& n : nds_) n.nln = 0;
         for (const nod& d : nds_) if (d.liv && d.knd == Z::mdir) for (const auto& [k, c] : d.kid) ++nds_[c].nln;
         nds_[1].nln = 1;
+        settop();
         dty_ = false;
     }
     std::map<QByteArray, std::uint64_t>         gst_;           // paths a shut lock took, and their nodes
@@ -2510,6 +2534,12 @@ private:
 
 public:
     std::shared_ptr<stratazip::sel::rng> ring() const { return rng_; }
+    // 1.2.3: at mounting, where a new file at the top goes
+    QStringList topsay() const {
+        if (top_ >= 0) return {"note: everything in the archive is under " + QString::fromUtf8(x_.lks_[size_t(top_)].nam_) + ": a new file at the top is sealed under it too"};
+        if (top_ < -1) return {"note: " + topwhy() + ": a new file at the top is refused (--plain-ok has it in clear)"};
+        return {QStringLiteral("warning: part of the archive is in clear: a new file outside its sealed folders is written in clear, and so is a sealed file saved by a rename over it outside them (as most editors save)")};
+    }
     int ctl() override { return lfd_; }
     bool dio(std::uint64_t fh) override { const auto i = hds_.find(fh); return i != hds_.end() && nds_[i->second.ino].trk >= 0; }
     bool chg() override { return !x_.lks_.empty() || lfd_ >= 0; }
@@ -2679,12 +2709,13 @@ public:
                 const std::uint64_t id = node(a[i]);
                 if (!id || id == 1) return bad("not a path on the mount: " + QString::fromUtf8(a[i]));
                 if (nds_[id].trk < 0) return bad("not sealed: " + QString::fromUtf8(a[i]));
-                if (nds_[nds_[id].par].trk >= 0) return bad("its folder is sealed: unseal the folder: " + QString::fromUtf8(a[i]));
+                if (nds_[id].par != 1 && nds_[nds_[id].par].trk >= 0) return bad("its folder is sealed: unseal the folder: " + QString::fromUtf8(a[i]));
                 ns.push_back(id);
             }
             int fil = 0, dr = 0;
             for (std::uint64_t id : ns) mark(id, -1, fil, dr);
             if (!cmt("unseal")) return bad("the commit failed: " + log.join("; "));
+            settop();                                       // 1.2.3: something is in clear now, at the user's word
             return {"ok", QString("unsealed: %1 file(s), %2 folder(s)").arg(fil).arg(dr).toUtf8()};
         }
         return bad("an unknown request");
@@ -2720,6 +2751,7 @@ mount(const QString& arc, const QString& dir, const opt& o) {
     err << QString("mounted at %1, %2; unmount with --umount %1 or Ctrl-C\n").arg(dir).arg(o.rw ? "writable" : "read-only");
     if (ctl) err << QString("locks: --unlock %1 <lock>, --lock %1 <lock>%2\n").arg(dir).arg(o.rw ? QString("; --seal, --unseal, --seal-dir <path in %1> --lock <lock>").arg(dir) : QString());
     else if (o.ctl) err << "note: no control socket (" << cw << "): locks cannot be opened or shut on this mount\n";
+    if (o.rw && !x.lks_.empty() && !o.pok) for (const QString& l : f.topsay()) err << l << "\n";   // 1.2.3
     if (o.sgk) err << "commits signed by key " << stratazip::sel::kidof(o.sgk->pub_).toHex()
                    << (o.sge ? QString(": every %1 s with commits unsigned, when a lock is shut, and at unmount").arg(o.sge) : QStringLiteral(": every commit")) << "\n";
     err.flush();
@@ -7929,6 +7961,7 @@ mainrun(int argc, char* argv[]) {
             if (g.non_) err << pos[1] << " has nothing " << pos[0] << " lacks (common commit #" << g.com_ << ")\n";
             else if (g.pfx_) err << pos[0] << " was a prefix of " << pos[1] << ": its " << g.tb_ << " commit(s) appended as they are\n";
             else report(g.st_, QString("merged (common commit #%1; %2 commit(s) in the first after it, %3 in the second)").arg(g.com_).arg(g.ta_).arg(g.tb_));
+            for (const QString& l : Sn::newsay(g.st_)) err << l << "\n";   // 1.2.3
             if (!so.dry_ && !g.non_) err << pos[1] << " can go: everything in it is in " << pos[0] << "\n";
             return g.st_.cfl_ ? 1 : 0;
         }
@@ -7948,6 +7981,7 @@ mainrun(int argc, char* argv[]) {
             for (const QString& l : pl) out << l << "\n";
             if (!r.oky_) { err << "error: " << r.msg_ << "\n"; return 2; }
             report(rm.st_, QString("synced with %1 (%2 bytes fetched%3, %4 sent)").arg(pos[1]).arg(rm.got_).arg(rm.all_ ? ", whole" : "").arg(rm.snt_));
+            for (const QString& l : Sn::newsay(rm.st_)) err << l << "\n";
             return rm.st_.cfl_ ? 1 : 0;
         }
         // A conflicted copy beside the archive (two machines appended at once): merged in first.
@@ -7962,6 +7996,7 @@ mainrun(int argc, char* argv[]) {
         for (const QString& l : pl) out << l << "\n";
         if (!r.oky_) { err << "error: " << r.msg_ << "\n"; return 2; }
         report(st, so.dry_ ? "the plan" : "synced");
+        for (const QString& l : Sn::newsay(st)) err << l << "\n";
         lftprn(st.lft_);                                    // 1.2.1: what the walk could not keep
         if (ixf && !so.dry_) {                              // --index with a sync: the archive indexed (if it was not)
             stratazip::Search::updo uo;
@@ -8424,7 +8459,7 @@ mainrun(int argc, char* argv[]) {
     if (mod == "M" && pos.size() == 2) {
         quint64 an = 0;
         if (!atlim(pos[0], ats.value(0), mo.lim, an)) return 2;
-        mo.vfy = vfy; mo.thr = thr; mo.refs = refs;
+        mo.vfy = vfy; mo.thr = thr; mo.refs = refs; mo.pok = so.pok_;
         if (QFileInfo(pos[0]).isFile() && stratazip::shd::iscat(zip, pos[0])) return mt::mountcat(pos[0], pos[1], mo, sdir);   //
         return mt::mount(pos[0], pos[1], mo);
     }

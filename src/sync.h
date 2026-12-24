@@ -88,7 +88,7 @@ public:
         bool                                                       cmp_        = false;   // --compact after the commit
         bool                                                       mrg_        = true;    // --no-merge: texts not merged, both kept
         bool                                                       fsy_        = false;   // --fsync each file written into the folder before its rename
-        bool                                                       pok_        = false;   // --plain-ok: sync though locks the archive has are not open
+        bool                                                       pok_        = false;   // --plain-ok: sync though a new path could go in clear (a lock not open, or none that holds it)
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
         QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
         quint64                                                    pmn_        = quint64(1) << 20;   // --patch-min: a changed file this large is tried as a patch
@@ -140,6 +140,11 @@ public:
         // 1.2.1
         QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said
         bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
+        // 1.2.3: an archive with locks: new paths no lock's folder holds
+        int                                                        tsl_        = 0;       // sealed, everything in the archive being under one lock
+        QString                                                    tsn_;                  //   that lock's name
+        int                                                        npl_        = 0;       // written in clear, others being so
+        QStringList                                                npn_;                  //   the first of them, by name
     };
 
     // ---- One pass ----
@@ -155,6 +160,12 @@ public:
         ,const opt&                                                 o
         ,sts*                                                       s           = nullptr
         ,QStringList*                                               pln         = nullptr
+    );
+
+    // 1.2.3: the lines about a pass's new paths in an archive with locks: sealed at the top, or in clear.
+    static
+    QStringList                                     newsay(
+         const sts&                                                 s
     );
 
     // ---- Watching ----

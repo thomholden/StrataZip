@@ -275,10 +275,12 @@ struct arv {
     QFile                                       f;
     Z::idx                                      x;
     std::vector<int>                            trs{-1};    // the plain tree, then each open lock
+    int                                         top = -1;   // 1.2.3: the tree of a new path in no folder a lock holds (toplck)
 
     void trees() {
         trs = {-1};
         for (size_t i = 0; i < x.lks_.size(); ++i) if (x.lks_[i].opn_) trs.push_back(int(i));
+        top = Z::toplck(x);
     }
     const std::map<QByteArray, size_t>& lay(int T) const {
         static const std::map<QByteArray, size_t> none;
@@ -317,6 +319,7 @@ struct arv {
         if (i != P.end() && i->first.startsWith(pre)) return -1;
         return -2;
     }
+    // 1.2.3: in an archive sealed whole, the lock everything is under: until then such a path went in clear.
     // The tree a new path goes to: its nearest folder's (a sealed folder seals what is written
     // under it), else the plain tree.
     int trkof(const QByteArray& p) const {
@@ -326,7 +329,13 @@ struct arv {
             const int h = holds(a);
             if (h != -2) return h;
         }
-        return -1;
+        return std::max(top, -1);
+    }
+    // 1.2.3: new paths, counted by where they go, for the pass's last lines
+    void newp(const QByteArray& p, int T, S::sts& s, const S::opt& o) const {
+        if (x.lks_.empty()) return;
+        if (T >= 0 && T == top && !p.contains('/')) { ++s.tsl_; s.tsn_ = trknam(T); }
+        if (T == -1 && !o.pok_) { ++s.npl_; if (s.npn_.size() < 5) s.npn_ << Z::escnam(p); }
     }
     QString trknam(int T) const { return T < 0 ? QString() : QString::fromUtf8(x.lks_[size_t(T)].nam_); }
     QByteArray trkid(int T) const { return T < 0 ? QByteArray() : QByteArray(reinterpret_cast<const char*>(x.lks_[size_t(T)].id_.data()), 16); }
@@ -964,6 +973,29 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
     std::set<QByteArray> live;                              // replicas whose plain record stays
     for (const rr& a : recs)
         if (a.li < 0 && !cmpfgt && !(cmpage > 0 && nowns - a.r.tim > qint64(cmpage) * 86400 * 1000000000)) live.insert(a.r.nam);
+    // 1.2.3: a path a lock took from the plain tree (--seal, or sealed on the drive) leaves the plain records too, with the
+    // text a merge would need of it: they kept its name, and up to 1 MiB of its text, in clear after the compaction that
+    // drops the plain copy. Taken: a lock open here holds it, or held it in the commit that deleted it from the plain tree;
+    // or that commit has data of a lock not open here. The folder then meets the path as one both sides have.
+    std::map<QByteArray, size_t> lst;                       // a path the journal's plain part names -> the last commit that does
+    std::map<size_t, std::set<QByteArray>> sin;             // a commit -> the paths open locks' segments name in it
+    std::set<size_t> sop;                                   //   with data of a lock not open
+    if (!x.lks_.empty())
+        for (const Z::isg& g : x.sgs_) {
+            if (g.hat_ < x.bse_ || g.srh_ || g.atc_) continue;
+            const size_t k = size_t(std::upper_bound(x.cmt_.begin(), x.cmt_.end(), g.hat_, [](qint64 at, const Z::jcmt& c) { return at < c.at_; }) - x.cmt_.begin());
+            if (g.lck_ < 0) { for (const Z::mbr& m : g.mbr_) lst[m.pth_] = k; }
+            else if (g.opq_) sop.insert(k);
+            else for (const Z::mbr& m : g.mbr_) sin[k].insert(m.pth_);
+        }
+    auto taken = [&](const QByteArray& p) {
+        if (x.lks_.empty() || layx(x, {}).count(p)) return false;
+        for (const auto& [li, L] : x.lyr_) if (x.lks_[size_t(li)].opn_ && L.byp_.count(p)) return true;
+        const auto i = lst.find(p);
+        if (i == lst.end()) return false;
+        const auto j = sin.find(i->second);
+        return sop.count(i->second) || (j != sin.end() && j->second.count(p));
+    };
     std::set<std::pair<int, QByteArray>> need;
     std::map<std::pair<int, QByteArray>, QByteArray> add;
     for (const rr& a : recs) {
@@ -982,6 +1014,7 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             // a path new since then is new to the folder too: agreed absent (it must not read as deleted)
             nov = ovlof(ag, x, L, {}, [](const QByteArray&) { return false; });
         }
+        if (a.li < 0) for (auto i = nov.begin(); i != nov.end();) { if (taken(i->first)) i = nov.erase(i); else ++i; }   // 1.2.3
         // what the new base will hold is the live tree's content, not every version the old file held
         std::set<QByteArray> LC;
         for (const auto& [p, i] : L) if (x.ent_[i].m_.knd_ == Z::mfil) LC.insert(shk(x.ent_[i].m_.sha_));
@@ -1125,7 +1158,7 @@ QString mkempty(const Z& z, const QString& arc) {
 }
 
 // The archive opened for a pass (read and write, locked; or read only for a plan) and indexed.
-QString arcopn(const Z& z, const QString& arc, bool rw, arv& A) {
+QString arcopn(const Z& z, const QString& arc, bool rw, arv& A, bool pok = false) {
     A.f.setFileName(arc);
     if (!A.f.open(rw ? QIODevice::ReadWrite : QIODevice::ReadOnly)) return "cannot open " + arc + ": " + A.f.errorString();
     if (Z::arckind(A.f) != 2) return arc + " is not a directory archive";
@@ -1133,7 +1166,17 @@ QString arcopn(const Z& z, const QString& arc, bool rw, arv& A) {
     const Z::rsl r = z.idxopn(A.f, A.x);
     if (!r.oky_) return r.msg_;
     A.trees();
+    if (pok) A.top = -1;
     return {};
+}
+
+// 1.2.3: nothing in the archive is in clear, several locks hold what is there, and new paths are in no folder of any.
+QString mnymsg(const arv& A, const S::sts& s) {
+    QStringList l;
+    for (const auto& L : A.x.lks_) l << QString::fromUtf8(L.nam_);
+    return QString("everything in the archive is under a lock, and %1 new path(s) of the folder are in no folder one of them holds (%2%3): which of its locks "
+                   "(%4) is meant cannot be told, and they would go in clear. Nothing written. Put them in a folder a lock holds, or give --plain-ok to have them in clear")
+               .arg(s.npl_).arg(s.npn_.join("; ")).arg(s.npl_ > s.npn_.size() ? "; ..." : "").arg(l.join(", "));
 }
 
 QString lkmsg(const arv& A) {
@@ -1158,7 +1201,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     std::set<QByteArray> bad;
     for (int tryn = 0; ; ++tryn) {
         arv A;
-        QString er = arcopn(z, arc, !o.dry_, A);
+        QString er = arcopn(z, arc, !o.dry_, A, o.pok_);
         if (!er.isEmpty()) return er;
         if (A.closed() && !o.pok_) return lkmsg(A);
         ftr F;
@@ -1171,9 +1214,10 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         // Which files must be hashed: those the quick check cannot spare.
         std::vector<QByteArray> todo;
         std::map<QByteArray, int> trk;
+        s.tsl_ = s.npl_ = 0; s.npn_.clear();
         for (auto& [p, f] : F) {
             int T = A.own(p);
-            if (T == -2) T = A.trkof(p);
+            if (T == -2) { T = A.trkof(p); A.newp(p, T, s, o); }
             trk[p] = T;
             if (f.m.knd_ != Z::mfil) continue;
             const auto& L = A.lay(T);
@@ -1187,6 +1231,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 todo.push_back(p);
             }
         }
+        if (A.top == -5 && s.npl_) return mnymsg(A, s);
         std::set<QByteArray> hb;
         hshall(dir, F, todo, hb, s, o.thr_);
         for (const QByteArray& p : hb) { F.erase(p); bad.insert(p); }
@@ -1299,7 +1344,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     exs ex = exsmak(dir, arc, o.exc_);
     ex.swp = !o.dry_;
     arv A;
-    QString er = arcopn(z, arc, !o.dry_, A);
+    QString er = arcopn(z, arc, !o.dry_, A, o.pok_);
     if (!er.isEmpty()) return er;
     if (A.closed() && !o.pok_) return lkmsg(A);
     if (!A.x.prp_.hid_) return arc + " has no id of its own (an archive of an older format): --compact " + arc + " makes it format 11, with one";
@@ -1398,6 +1443,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             }
             if (old) ++s.chg_; else ++s.add_;
         }
+        if (!old) A.newp(p, T, s, o);
         b.add(T, std::move(j), std::move(ms));
     };
     int fdel = 0;                                           // files this pass would delete, for the guard
@@ -1548,6 +1594,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (side == 'A') { const int T = A.own(p); tombstone(p, T, Z::mdir); plan("D", p, T); }
         else { fo.emplace_back('x', p); ++s.rmv_; plan("x", p, A.trkof(p)); }
     }
+    if (A.top == -5 && s.npl_) return mnymsg(A, s);
     if (o.dry_) return {};
     er = delgrd(fdel, A, o);
     if (!er.isEmpty()) return er;
@@ -2004,6 +2051,18 @@ S::sync(
     return res;
 }
 
+// 1.2.3: the pass's lines about new paths of an archive with locks (sts' tsl_, npl_).
+QStringList
+S::newsay(
+     const sts&                                                 s
+) {
+    QStringList l;
+    if (s.tsl_) l << QString("note: %1 new path(s) at the top sealed under %2, as everything in the archive is").arg(s.tsl_).arg(s.tsn_);
+    if (s.npl_) l << QString("warning: %1 new path(s) in clear: the archive has locks, and none holds their folder: %2%3. --list with no key shows all that is in clear; --seal puts it under a lock")
+                         .arg(s.npl_).arg(s.npn_.join("; ")).arg(s.npl_ > s.npn_.size() ? "; ..." : "");
+    return l;
+}
+
 int
 S::watch(
      const Z&                                                   z
@@ -2034,6 +2093,7 @@ S::watch(
             llf = s.lft_;
         }
         if (!s.lft_.isEmpty()) alf = true;
+        for (const QString& l : S::newsay(s)) log(l);
         if (s.cmt_ || s.new_ || s.put_ || s.rmv_)
             log(QString("pass (%1): %2; %3 new, %4 changed (%5 patched), %6 same data, %7 deleted%8; %9 bytes in, %10 s")
                 .arg(why).arg(s.new_ ? QStringLiteral("the archive made") : QString("commit #%1").arg(s.cmt_)).arg(s.add_).arg(s.chg_).arg(s.pat_).arg(s.sam_).arg(s.del_)
@@ -2313,6 +2373,7 @@ S::merge(
     if (ms.ta_ == 0 && A.x.end_ == be) {
         ms.pfx_ = true;
         if (pln) for (size_t i = k; i < B.x.cmt_.size(); ++i) pln->append(QString("+ commit #%1").arg(B.x.cmt_[i].num_));
+        if (Z::toplck(A.x) != -1 && Z::toplck(B.x) == -1 && !A.x.lks_.empty()) for (const auto& [p, i] : B.lay(-1)) A.newp(p, -1, ms.st_, o);   // 1.2.3: nothing was in clear, and now something is
         if (o.dry_) { res.oky_ = true; return res; }
         { const QString pe = Z::jrnprp(A.f, A.x); if (!pe.isEmpty()) { res.msg_ = pe; return res; } }   // a torn tail cut, as before
         if (A.x.fmt_ < 11) { res.msg_ = QString("%1 is format %2: a merge needs format 11 (an archive is no longer changed to it in place); --compact %1 makes it format 11").arg(a).arg(A.x.fmt_); return res; }
@@ -2365,10 +2426,12 @@ S::merge(
         const flw fa = fl(ea, eo), fb = fl(eb, eo);
         if (fb == flw::unc || fb == flw::non) continue;
         int T = ea ? A.own(p) : -2;
-        if (T == -2) { const int bt = B.own(p); T = bt >= 0 ? A.trkby(B.trkid(bt)) : -1; }
-        if (T == -3) T = A.trkof(p);
+        if (T == -2) { const int bt = B.own(p); T = bt >= 0 ? A.trkby(B.trkid(bt)) : A.trkof(p); }   // 1.2.3: a path the second has in clear, under the lock the first keeps everything under
+        if (T == -3 && fb != flw::del) { res.msg_ = "the lock " + QString::fromUtf8(B.x.lks_[size_t(B.own(p))].nam_) + " opens in the second copy and not in the first (its ways in were changed there), so what the second added under it cannot be sealed here. Nothing written. Give a key that opens it in both"; return res; }   // 1.2.3: it went in clear
+        if (T == -3) continue;
         if (fa == flw::unc || fa == flw::non || fa == flw::del) {
             if (fb == flw::del) { if (ea) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = ea->m_.knd_; bl.add(T, d); ++ms.st_.del_; planl("D", p); } continue; }
+            if (!ea && (T >= 0 || A.top < -1)) A.newp(p, T, ms.st_, o);   // 1.2.3
             put(*eb, T, p); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;
         }
         if (fb == flw::del) continue;                       // a changed it, b deleted it: a change beats a deletion

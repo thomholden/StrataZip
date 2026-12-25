@@ -433,7 +433,9 @@ up to the totals. Pairs add the same way, the 8 with the most commits kept.
 tree and its attic are counted only as being there, and its bytes by its segments and key records, whether
 the lock is open to the compaction or not, so the same archive gives the same summary either way. A path a commit with
 sealed data deleted from the plain tree (where `--seal` took a plain copy) is counted in the totals and
-the other but never listed, and no listed key or pair names it or a folder holding it.
+the other but never listed, and no listed key or pair names it or a folder holding it. And in an archive with
+a lock, nothing is listed that its plain tree no longer holds: a file moved into a folder that was then sealed had
+another name before, and no tombstone ties that name to the seal. Its changes count in the other.
 
 **Renderings.** The line `--log` shows first and `--info` shows (at most 384 characters) and `--log
 --json`'s `summary` object are made afresh from the counts: the span and its writers; the most changed

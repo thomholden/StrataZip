@@ -423,8 +423,11 @@ run(const chkf& chk) {
         const QString e = D + "/e7.stz", we = D + "/we7", pf = D + "/pw7.txt";
         QDir().mkpath(we + "/secret"); QDir().mkpath(we + "/open");
         app(pf, "q2 summary\n");
-        app(we + "/secret/plans.txt", "plans\n"); app(we + "/open/a", "a\n");
+        QDir().mkpath(we + "/draft");                       // its name before it was put in the folder that is sealed
+        app(we + "/draft/plans.txt", "plans\n"); app(we + "/open/a", "a\n");
         run({"-c", we, e});
+        app(we + "/draft/plans.txt", "drafted\n"); run({"--sync", we, e});
+        QFile::rename(we + "/draft/plans.txt", we + "/secret/plans.txt"); QDir(we + "/draft").removeRecursively(); run({"--sync", we, e, "--confirm-deletions"});
         for (int k = 0; k < 2; ++k) { app(we + "/secret/plans.txt", "plain plans\n"); run({"--sync", we, e}); }   // plain before the seal
         const out se = run({"--seal", e, "secret", "--lock", "s", "--pwfile", pf, "--kdf", "interactive"});
         for (int k = 0; k < 4; ++k) { app(we + "/secret/plans.txt", "more plans\n"); app(we + "/open/a", "a\n"); run({"--sync", we, e, "-p", "--pwfile", pf}); }
@@ -438,8 +441,8 @@ run(const chkf& chk) {
         const QJsonObject sk = smj(e2);
         const QByteArray js = QJsonDocument(sk).toJson();
         chk(se.rc == 0 && k1.rc == 0 && k2.rc == 0 && !v1.isEmpty() && v1 == v2 && num(sk, "sealed_commits") >= 4 && num(sk, "sealed_bytes") > 0
-                && !js.contains("secret") && !js.contains("plans") && !v1.contains("secret") && !v1.contains("plans"),
-            QString("the summary: sealed data one figure (%1 commits, %2 bytes), no path from inside the lock nor any the seal took from the plain tree; the summary made with the lock open is the one made with it shut, byte for byte").arg(num(sk, "sealed_commits")).arg(num(sk, "sealed_bytes")));
+                && js.contains("open/a") && !js.contains("secret") && !js.contains("plans") && !js.contains("draft") && !v1.contains("secret") && !v1.contains("plans"),
+            QString("the summary: sealed data one figure (%1 commits, %2 bytes), no path from inside the lock nor any the seal took from the plain tree, nor the name one had before it was moved there; the summary made with the lock open is the one made with it shut, byte for byte").arg(num(sk, "sealed_commits")).arg(num(sk, "sealed_bytes")));
         // The commit index across a compaction: a history compacted, then continued past two indexes; -v clean,
         // an open from the newest index the whole replay's.
         const QString g = D + "/g7.stz";

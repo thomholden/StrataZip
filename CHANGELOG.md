@@ -139,6 +139,10 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **Damaged record lengths** (also in 1.2.4, below): a length asks for no memory the file does not have; a recovery
   record's second head outweighs its stated length; `-v --quick` says what `-v` says of a journal's record headers.
 - **A record taken for the archive's end** (also in 1.2.4, below): a damaged kind byte could leave files out without a word.
+- **What stays keeps its folders** (also in 1.2.5, below), with 1.2.5's others: a sealed path keeps what each machine
+  agreed on through a compaction, a file put in a folder's place is a conflict like any
+  other, a read-only folder is synced whole, an archive that may not be written is refused before the folder is touched, and
+  `-v --quick` takes a write cut short for no damage.
 - **Permissions kept through a merge, and owners** (also in 1.2.4, below). A sync both ways and `--merge` settle a file's
   content and its permissions each on its own, so a file made private on one side while it was edited on the other is both; it went
   back to its old permissions, and nothing said so. `--merge` carries an owner changed in the second copy alone. What both gave, and
@@ -170,6 +174,10 @@ that uses a feature it does not know, and says so; one whose history is coded af
   unless `--sign-with` signs the new archive.
 - **`--at` a time before the archive began**, or before what a compaction folded, is refused, saying when;
   it showed the base as if it had stood then.
+- **The compaction summary names less where there is a lock.** It lists the most changed paths of the plain tree. A file moved into a folder that
+  was then sealed was still listed under the name it had before. In an archive with a lock, only what the plain tree still holds is named.
+- **`--info` and `-v --quick` called a cell record a later version's.** Every archive this version compacts holds one of its own (the summary
+  `--log` reads); `--info` names it as `cells` now, and `--info --json` as `cell_records`.
 - **Smaller ones.** A sync into an indexed archive names both its commits, and `--log` marks the index's
   (`index_only` in its tables and JSON); a restore stopped by a full disk says how many files were
   written; `--umount` tells a file still open from a folder that is no mount; the drive's top folder has a
@@ -195,6 +203,42 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **On a Mac**, a refusal the privacy settings could have made names them as the likely
   cause (a file locked by its flags is named as that), and what comes out of a downloaded
   archive carries its quarantine, as with Archive Utility.
+
+## 1.2.5 (2026-12-25)
+
+Seven faults, in a sync both ways, `--merge` and `-v --quick`. One came with 1.2.3; the others are in every 1.2 release. **A private folder could come back
+readable, and an archive could be left holding a file with other files under it, which `-d` could not extract whole.** The format is
+unchanged. If you use `--two-way` or `--merge`, please update.
+
+- **What stays keeps its folders.** Where one synced folder deleted a private folder (mode `700`) and another put a file in it before the
+  next sync, the file rightly stayed, but its folder could be made again with ordinary permissions, and the next sync carried those to
+  every machine. `--merge` did the same. The folder keeps its own permissions now, whichever machine syncs first.
+- **A file or a link put in a folder's place** in one synced folder, while something in that folder was added or changed in another: the
+  archive was left with both, `-v` said OK, `-d` stopped partway, and one of the two could not sync again. Nothing was lost
+  (`--get` read every file), but nothing said the way out. It is a conflict now, like any other: the folder stays, and the file or link is
+  kept beside it, in both. Where only one side changed anything, the folder is simply replaced, in one sync rather than two.
+- **A sealed path, and a machine that had been away** (since 1.2.3). Where a path was sealed (`--seal`) and the archive compacted before
+  another machine's next sync, that machine no longer knew what it had agreed on for the path. A folder made private in the meantime was
+  opened again by it, everywhere, and nothing said so; a file made private, or edited, came out as a conflict; a deleted one came back. What was
+  agreed goes with the path into the lock now, where the compaction is given the lock's key or password: give it (`--key`, `-p`).
+  Without it the private permissions still stand (next line), but a file deleted meanwhile can come back.
+- **Two sets of permissions that meet.** Where two machines gave a folder different permissions between syncs, one was kept and nothing said
+  so; the warning that names such a file names a folder too. Where nothing they agreed on is known (two folders made alike, then first
+  synced), the one that lets fewer people in is kept, and a file alike but for its permissions is no longer called a conflict.
+- **A read-only folder** (mode `555`) could not be synced to another machine at all: "cannot write beside", exit 2, each time. It is
+  written whole now, and is read-only when the sync ends.
+- **An archive that may not be written** (one a later version alone may change, or one whose journal is damaged), synced both ways:
+  the archive's files were put in the folder first, and only then was it refused, with exit 2, which says that nothing was written. It is
+  refused first now.
+- **`-v --quick` after a write cut short** (by a power cut, say) could say FAIL of an archive in which nothing was lost, and which `-v`
+  called OK. It says what `-v` says now. If a nightly `--quick` said FAIL and `-v` said OK, this was why.
+
+**An archive an earlier 1.2 left with a file and other files under it** is set right by the next two-way sync with this version from each
+machine: the folder comes back, with the permissions it has on a machine that still holds it, or private (`700`) where none does, and the
+file is beside it, said once as a conflict (exit 1).
+
+**To see whether a private folder was opened**: `--list <archive>` shows each folder's permissions, and `--list <archive> --at <commit>`
+shows those it had. `chmod` it again, and the next sync carries that to the other machines.
 
 ## 1.2.4 (2026-12-25)
 

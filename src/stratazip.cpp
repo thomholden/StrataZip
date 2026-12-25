@@ -3658,7 +3658,7 @@ prpsov(QIODevice& in, quint32 rawlen, quint32 enclen, quint8 mod, quint32 crc, i
     if (rdful(in, q.data(), enclen) != qint64(enclen)) { err = stratazip::cod::cer("arctrnfal", QStringLiteral("archive truncated")); return false; }
     if (stratazip::Archiver::crcclc(q.data(), q.size()) != crc) {
         if (mod == modprp) { ++p.bad_; return true; }      // what describes the archive never stands in the way of reading it
-        err = stratazip::cod::cer("arcdmgfal", QString("a record of mode %1 (a later version's, stepped over) is damaged: its CRC does not match").arg(mod)); return false;
+        err = stratazip::cod::cer("arcdmgfal", mod == modcel ? QStringLiteral("a cell record is damaged: its CRC does not match") : QString("a record of mode %1 (a later version's, stepped over) is damaged: its CRC does not match").arg(mod)); return false;
     }
     if (mod == modcel) {                                  // a cell record, its cells kept with where it was
         std::vector<stratazip::Archiver::cel> v;
@@ -10364,7 +10364,8 @@ stratazip::Archiver::arcinfo(
     QJsonArray mbs;
     const Archiver dz;
     prp pp;                                               // the properties as the base has them
-    int sov = 0, nrec = 0;
+    int sov = 0, nrec = 0, celn = 0;
+    quint64 celb = 0;
     for (;;) {
         std::array<quint8, rechdr> r;
         if (rdful(in, r.data(), qint64(rechdr)) != qint64(rechdr)) { res.cod_ = "arctrnfal"; res.msg_ = "archive truncated: no end record"; return res; }
@@ -10375,7 +10376,7 @@ stratazip::Archiver::arcinfo(
         if (mod == modprp || modsov(mod)) {               // shown below; a later version's record, counted
             QString er;
             if (!prpsov(in, rawlen, enclen, mod, rd32(&r[9]), fm, pp, nrec == 1 ? 1 : 2, er)) { stratazip::cod::put(res, er); return res; }
-            if (modsov(mod)) ++sov; else { ++cnt[modprp]; enc[modprp] += rechdr + enclen; }
+            if (mod == modcel) { ++celn; celb += rechdr + enclen; } else if (modsov(mod)) ++sov; else { ++cnt[modprp]; enc[modprp] += rechdr + enclen; }   // a cell record is this version's own
             continue;
         }
         // The first 64 bytes of each record are enough, but for a picture's, whose width
@@ -10550,7 +10551,8 @@ stratazip::Archiver::arcinfo(
         if (!fe.isEmpty()) out << "note: " + fe;
     } else if (fm >= 11) out << QString("properties: none readable (%1 damaged copy(ies)): the level is guessed from the blocks, and nothing describing the archive stands in the way of reading it").arg(pp.bad_);
     else out << QString("properties: none (format %1 has none): the level is guessed from the blocks").arg(fm);
-    if (sov) out << QString("%1 record(s) of a later version (modes 0x40 to 0x5F), stepped over, their CRCs good").arg(sov);
+    if (celn) out << QString("cells: %1 record(s), %2 bytes").arg(celn).arg(celb);
+    if (sov) out << QString("%1 record(s) of a later version (modes 0x41 to 0x5F), stepped over, their CRCs good").arg(sov);
     // v11, stage 2b: the journal after the base, if any (the records and members above are
     // the base's; the tree is the last commit's).
     jwk jw;
@@ -10710,6 +10712,7 @@ stratazip::Archiver::arcinfo(
         j["damaged_property_copies"] = pp.bad_;
         if ((flg & flgdir) && fm >= 11) j["state"] = stt;  // whole, torn_tail, needs_repair or damaged
         if (atn || !atl.isEmpty()) { QJsonObject ao; QJsonArray an; for (const QString& n : atl) an.append(n); ao["members"] = an; ao["bytes"] = double(atb); ao["segments"] = atn; j["attic"] = ao; }
+        if (celn) j["cell_records"] = celn;
         if (sov) j["stepped_over_records"] = sov;
         j["format"] = QString("HDZ%1").arg(fm);
         j["block_kib"] = double(blkkib);
@@ -16353,7 +16356,14 @@ smyspn(const stratazip::Archiver::idx& x, std::map<long, smyent>& acc, const str
         const auto it = acc.find(long(i));
         if (it != acc.end() && it->second.sel_) for (const auto& [p, kr] : it->second.ch_) if (kr.first == 'D') hid.insert(p);
     }
+    // and in an archive with a lock only what its plain tree still holds is named at all: a path moved into a folder that
+    // was then sealed had another name before, which no tombstone ties to the seal.
+    const auto& lv = x.lyo_ ? x.pln_.byp_ : x.byp_;
     auto hidden = [&](const QByteArray& k) {
+        if (!x.lks_.empty() && k != "/") {
+            const auto i = lv.lower_bound(k);
+            if (i == lv.end() || !(i->first == k || (k.endsWith('/') && i->first.startsWith(k)))) return true;
+        }
         if (hid.empty()) return false;
         const QByteArray b = k.endsWith('/') ? k.left(k.size() - 1) : k;
         for (const QByteArray& h : hid) if (b == h || b.startsWith(h + '/') || (k.endsWith('/') && h.startsWith(k))) return true;
@@ -16814,7 +16824,7 @@ stratazip::Archiver::arcqck(
             if (enc != raw || !payok) bad << QString("%1: a stored block at %2 does not check").arg(where).arg(at);
         } else { ++unchecked; blks.push_back({p, enc}); }
         if (raw == 0 && mod != 0 && mod >= 0x40 && mod <= 0x5F) {
-            ++sov;
+            if (mod != modcel) ++sov;                     // a cell record is this version's own
             // a key record whose mode byte changed reads as a later version's; placed and mended, it is the lock's key record
             if (placed(at + 8, at + 9) == 1 && enc >= 4 && std::memcmp(b + p, "HSKR", 4) == 0) {
                 rep << QString("%1: the mode of the key record at %2 changed; the recovery records place the change and mend it (-v reads through the mend)").arg(where).arg(at);
@@ -17069,6 +17079,9 @@ stratazip::Archiver::arcqck(
                 qint64 p = at;
                 stratazip::cryprm::sha256ctx eh;
                 bool skipsha = false;
+                const auto b0 = bad.size(), r0 = rep.size(), a0 = amb.size();
+                std::map<QByteArray, size_t> sl0;         // the sealed records before this entry, by lock
+                for (const auto& [lid, v] : sealed) sl0[lid] = v.size();
                 // this commit's record by its length, its CRC and its number, whatever its kind says (a changed kind of 3 is no recovery record)
                 auto cpy = [&](qint64 c) { return c + 93 <= n && u32(c) == 0 && u32(c + 4) == 80 && u64(c + 13) == num && crc(c + 13, 80) == u32(c + 9); };
                 // The walk stops in an entry (a record that does not frame): its commit sought by its
@@ -17088,7 +17101,16 @@ stratazip::Archiver::arcqck(
                     if (q >= 0 && placed(s, q) == 1) { amb << QString("entry %1: a record at %2 does not frame; the recovery records place the change and mend it, so -v (which reads through the mend) decides (--repair)").arg(num).arg(where); p = q; skipsha = true; ++unf; return 0; }   //
                     const qint64 l = q >= 0 ? q : findcmt(where, 0, num - 1);
                     if (l >= 0) bad << QString("the journal is damaged at byte %1: commit #%2 and any after it cannot be reached (--repair, --salvage)").arg(where).arg(num);
-                    else notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
+                    else {
+                        // what a write cut short left is no part of the archive: nothing in it is damage (its pages may be zeroes, or a removed file's)
+                        while (bad.size() > b0) bad.removeLast();
+                        while (rep.size() > r0) rep.removeLast();
+                        while (amb.size() > a0) amb.removeLast();
+                        dmg.erase(std::remove_if(dmg.begin(), dmg.end(), [&](const dmr& d) { return d.a >= s; }), dmg.end());
+                        slbad.erase(std::remove_if(slbad.begin(), slbad.end(), [&](const slb& x) { return x.at >= s; }), slbad.end());
+                        for (auto x = sealed.begin(); x != sealed.end();) if (const auto i = sl0.find(x->first); i == sl0.end()) x = sealed.erase(x); else { x->second.resize(i->second); ++x; }
+                        notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
+                    }
                     return 1;
                 };
                 // the entry's bytes as written, for its SHA-256: a change the recovery records hold the byte of is mended
@@ -17146,6 +17168,7 @@ stratazip::Archiver::arcqck(
                 const qint64 g = cok(c1) ? c1 + 13 : cok(c2) ? c2 + 13 : -1;
                 if (g < 0) {
                     const qint64 l = findcmt(p + 1, 0, num);
+                    if (l < 0) { stopped(p); break; }     // no commit of this number, nor any after it: a write cut short, no damage (as -v)
                     if (l >= 0 && placed(c1, c1 + 93) == 1) { rep << QString("commit #%1: neither copy reads; the recovery records mend it (--repair)").arg(num); prev = p; at = c2 + 93; upto(at); ++num; continue; }
                     bad << QString("entry %1: neither copy of its commit at %2 reads").arg(num).arg(p) + (l >= 0 ? QStringLiteral(": the commits after it cannot be reached") : QString());
                     break;

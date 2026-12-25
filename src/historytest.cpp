@@ -511,6 +511,33 @@ falend(const chkf& chk, const QString& t) {
             .arg(n).arg(wr).arg(okv).arg(hid).arg(rd).arg(why.isEmpty() ? QString() : ": not " + why.join("; ")));
 }
 
+// A write cut short, at every step of its bytes: what follows the cut gone, zeroes, or a removed file's bytes. It is no part of the
+// archive, so --quick says what -v says of the rest: whole.
+void
+trnquk(const chkf& chk, const QString& t) {
+    rnd r(25);
+    const QString d = t + "/tq", a = t + "/tq.stz", f = t + "/tq.cut";
+    for (int i = 0; i < 4; ++i) wrall(d + QString("/f%1.txt").arg(i), r.txt(4000));
+    run({"-q", "--sync", d, a});
+    wrall(d + "/n1.txt", r.txt(900));
+    run({"-q", "--sync", d, a});
+    const qint64 lo = QFileInfo(a).size();
+    wrall(d + "/n2.txt", r.txt(900));
+    run({"-q", "--sync", d, a});
+    const QByteArray A = rdall(a);
+    int n = 0, no = 0, bad = 0;
+    QString why;
+    for (qint64 c = lo + 1; c < A.size(); c += 23) for (int k = 0; k < 3; ++k) {
+        QByteArray b = A.left(c);
+        while (k && b.size() < A.size()) b += k == 1 ? char(0) : char((b.size() * 37 + 11) & 255);
+        wrall(f, b);
+        const int v = run({"-v", f}).rc, q = run({"-v", "--quick", f}).rc;
+        ++n; no += v != 0 && v != 3; bad += v != q;     // 3: its commit stands, and the second copy of it is spoilt
+        if (v != q && why.isEmpty()) why = QString(": not %1 of %2..%3 (%4): -v %5, --quick %6").arg(c).arg(lo).arg(A.size()).arg(k == 0 ? "cut" : k == 1 ? "zeroes" : "other bytes").arg(v).arg(q);
+    }
+    chk(A.size() > lo && n > 30 && !no && !bad, QString("a write cut short at every 23rd byte, then nothing, zeroes or other bytes (%1 of them): no damage by -v nor by --quick, which say the same (%2 damaged, %3 told apart)%4").arg(n).arg(no).arg(bad).arg(why));
+}
+
 // Newest first: versions of a file at level 7, written newest first; the newest read back by -d (a
 // prefix of its block, checked by its SHA-256) as with prefix reads off; a byte flipped in the block is refused.
 void
@@ -716,6 +743,7 @@ run(const chkf& chk, int ncm, int step) {
     history(chk, t, ncm);
     small(chk, t);
     falend(chk, t);
+    trnquk(chk, t);
     newest(chk, t);
     userec(chk, t);
     suite(chk, t);

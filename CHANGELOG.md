@@ -4,6 +4,42 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.5 (2026-12-25)
+
+Seven faults, in a sync both ways, `--merge` and `-v --quick`. One came with 1.2.3; the others are in every 1.2 release. **A private folder could come back
+readable, and an archive could be left holding a file with other files under it, which `-d` could not extract whole.** The format is
+unchanged. If you use `--two-way` or `--merge`, please update.
+
+- **What stays keeps its folders.** Where one synced folder deleted a private folder (mode `700`) and another put a file in it before the
+  next sync, the file rightly stayed, but its folder could be made again with ordinary permissions, and the next sync carried those to
+  every machine. `--merge` did the same. The folder keeps its own permissions now, whichever machine syncs first.
+- **A file or a link put in a folder's place** in one synced folder, while something in that folder was added or changed in another: the
+  archive was left with both, `-v` said OK, `-d` stopped partway, and one of the two could not sync again. Nothing was lost
+  (`--get` read every file), but nothing said the way out. It is a conflict now, like any other: the folder stays, and the file or link is
+  kept beside it, in both. Where only one side changed anything, the folder is simply replaced, in one sync rather than two.
+- **A sealed path, and a machine that had been away** (since 1.2.3). Where a path was sealed (`--seal`) and the archive compacted before
+  another machine's next sync, that machine no longer knew what it had agreed on for the path. A folder made private in the meantime was
+  opened again by it, everywhere, and nothing said so; a file made private, or edited, came out as a conflict; a deleted one came back. What was
+  agreed goes with the path into the lock now, where the compaction is given the lock's key or password: give it (`--key`, `-p`).
+  Without it the private permissions still stand (next line), but a file deleted meanwhile can come back.
+- **Two sets of permissions that meet.** Where two machines gave a folder different permissions between syncs, one was kept and nothing said
+  so; the warning that names such a file names a folder too. Where nothing they agreed on is known (two folders made alike, then first
+  synced), the one that lets fewer people in is kept, and a file alike but for its permissions is no longer called a conflict.
+- **A read-only folder** (mode `555`) could not be synced to another machine at all: "cannot write beside", exit 2, each time. It is
+  written whole now, and is read-only when the sync ends.
+- **An archive that may not be written** (one a later version alone may change, or one whose journal is damaged), synced both ways:
+  the archive's files were put in the folder first, and only then was it refused, with exit 2, which says that nothing was written. It is
+  refused first now.
+- **`-v --quick` after a write cut short** (by a power cut, say) could say FAIL of an archive in which nothing was lost, and which `-v`
+  called OK. It says what `-v` says now. If a nightly `--quick` said FAIL and `-v` said OK, this was why.
+
+**An archive an earlier 1.2 left with a file and other files under it** is set right by the next two-way sync with this version from each
+machine: the folder comes back, with the permissions it has on a machine that still holds it, or private (`700`) where none does, and the
+file is beside it, said once as a conflict (exit 1).
+
+**To see whether a private folder was opened**: `--list <archive>` shows each folder's permissions, and `--list <archive> --at <commit>`
+shows those it had. `chmod` it again, and the next sync carries that to the other machines.
+
 ## 1.2.4 (2026-12-25)
 
 Three faults, each in every 1.2 release. **A sync both ways, or `--merge`, could drop a change of permissions, so a file made

@@ -976,9 +976,11 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
     // 1.2.3: a path a lock took from the plain tree (--seal, or sealed on the drive) leaves the plain records too, with the
     // text a merge would need of it: they kept its name, and up to 1 MiB of its text, in clear after the compaction that
     // drops the plain copy. Taken: a lock open here holds it, or held it in the commit that deleted it from the plain tree;
-    // or that commit has data of a lock not open here. The folder then meets the path as one both sides have.
+    // or that commit has data of a lock not open here. What the folder agreed on goes with it, into its record under that
+    // lock, where that is open: left out, the folder met the path as one both sides have, and its old permissions won over
+    // the ones another folder had given it since. (A lock not open: left out.)
     std::map<QByteArray, size_t> lst;                       // a path the journal's plain part names -> the last commit that does
-    std::map<size_t, std::set<QByteArray>> sin;             // a commit -> the paths open locks' segments name in it
+    std::map<size_t, std::map<QByteArray, int>> sin;        // a commit -> the paths open locks' segments name in it, and the lock
     std::set<size_t> sop;                                   //   with data of a lock not open
     if (!x.lks_.empty())
         for (const Z::isg& g : x.sgs_) {
@@ -986,18 +988,41 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             const size_t k = size_t(std::upper_bound(x.cmt_.begin(), x.cmt_.end(), g.hat_, [](qint64 at, const Z::jcmt& c) { return at < c.at_; }) - x.cmt_.begin());
             if (g.lck_ < 0) { for (const Z::mbr& m : g.mbr_) lst[m.pth_] = k; }
             else if (g.opq_) sop.insert(k);
-            else for (const Z::mbr& m : g.mbr_) sin[k].insert(m.pth_);
+            else for (const Z::mbr& m : g.mbr_) sin[k][m.pth_] = g.lck_;
         }
-    auto taken = [&](const QByteArray& p) {
-        if (x.lks_.empty() || layx(x, {}).count(p)) return false;
-        for (const auto& [li, L] : x.lyr_) if (x.lks_[size_t(li)].opn_ && L.byp_.count(p)) return true;
+    auto taken = [&](const QByteArray& p) -> int {           // the lock that took it; -2: one not open here; -1: none
+        if (x.lks_.empty() || layx(x, {}).count(p)) return -1;
+        for (const auto& [li, L] : x.lyr_) if (x.lks_[size_t(li)].opn_ && L.byp_.count(p)) return li;
         const auto i = lst.find(p);
-        if (i == lst.end()) return false;
+        if (i == lst.end()) return -1;
         const auto j = sin.find(i->second);
-        return sop.count(i->second) || (j != sin.end() && j->second.count(p));
+        if (j != sin.end()) if (const auto q = j->second.find(p); q != j->second.end()) return q->second;
+        return sop.count(i->second) ? -2 : -1;
     };
     std::set<std::pair<int, QByteArray>> need;
     std::map<std::pair<int, QByteArray>, QByteArray> add;
+    // the texts a merge would need of what a record says, that the new base will not hold: src, the tree they are read from
+    auto basof = [&](int li, const std::map<QByteArray, ove>& ov, const Z::idx& vx, const QByteArray& src) {
+        const QByteArray lid = li < 0 ? QByteArray() : lidb(x.lks_[size_t(li)].id_);
+        // what the new base will hold is the live tree's content, not every version the old file held
+        std::set<QByteArray> LC;
+        for (const auto& [p, i] : layx(x, lid)) if (x.ent_[i].m_.knd_ == Z::mfil) LC.insert(shk(x.ent_[i].m_.sha_));
+        for (const auto& [p, o] : ov) {
+            if (o.abs || o.c.knd != Z::mfil || o.c.siz == 0 || o.c.siz > (1 << 20) || LC.count(shk(o.c.sha))) continue;
+            const QByteArray bn = basnam(o.c.sha, lid);
+            if (need.count({li, bn})) continue;
+            if (bases.count({li, bn})) { need.insert({li, bn}); continue; }
+            const auto& OC = layx(vx, src, true);
+            const auto j = OC.find(shk(o.c.sha));
+            const auto k = bases.find({-1, basnam(o.c.sha)});   // or one an earlier compaction kept beside the plain record
+            if (j == OC.end() && (li < 0 || k == bases.end())) continue;   // not held: that conflict keeps both, as any without a base
+            QByteArray d;
+            Z::bcache c(quint64(16) << 20);
+            if (arcall(z, in, j == OC.end() ? x : vx, j == OC.end() ? x.ent_[k->second] : vx.ent_[j->second], c, d).isEmpty() && S::istxt(d)) { need.insert({li, bn}); add[{li, bn}] = d; }
+        }
+    };
+    std::stable_sort(recs.begin(), recs.end(), [](const rr& a, const rr& b) { return (a.li < 0) > (b.li < 0); });   // the plain ones first
+    std::map<std::pair<QByteArray, int>, std::pair<qint64, std::map<QByteArray, cre>>> mov;   // (replica, lock) -> when, and what its plain record said of paths that lock took
     for (const rr& a : recs) {
         if (!live.count(a.r.nam) || !refok(x, a.r, a.ent)) { out.push_back({a.nam, a.li, true, {}}); continue; }
         const QByteArray lid = a.li < 0 ? QByteArray() : lidb(x.lks_[size_t(a.li)].id_);
@@ -1014,28 +1039,41 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             // a path new since then is new to the folder too: agreed absent (it must not read as deleted)
             nov = ovlof(ag, x, L, {}, [](const QByteArray&) { return false; });
         }
-        if (a.li < 0) for (auto i = nov.begin(); i != nov.end();) { if (taken(i->first)) i = nov.erase(i); else ++i; }   // 1.2.3
-        // what the new base will hold is the live tree's content, not every version the old file held
-        std::set<QByteArray> LC;
-        for (const auto& [p, i] : L) if (x.ent_[i].m_.knd_ == Z::mfil) LC.insert(shk(x.ent_[i].m_.sha_));
-        for (const auto& [p, o] : nov) {
-            if (o.abs || o.c.knd != Z::mfil || o.c.siz == 0 || o.c.siz > (1 << 20) || LC.count(shk(o.c.sha))) continue;
-            const QByteArray bn = basnam(o.c.sha, lid);
-            if (need.count({a.li, bn})) continue;
-            if (bases.count({a.li, bn})) { need.insert({a.li, bn}); continue; }
-            const auto& OC = layx(*v.x, lid, true);
-            const auto j = OC.find(shk(o.c.sha));
-            if (j == OC.end()) continue;                    // not held: that conflict keeps both, as any without a base
-            QByteArray d;
-            Z::bcache c(quint64(16) << 20);
-            if (arcall(z, in, *v.x, v.x->ent_[j->second], c, d).isEmpty() && S::istxt(d)) { need.insert({a.li, bn}); add[{a.li, bn}] = d; }
+        std::map<int, std::map<QByteArray, ove>> tl;        // the locks its record now goes on under, and what goes
+        if (a.li < 0) for (auto i = nov.begin(); i != nov.end();) {
+            const int li = taken(i->first);
+            if (li == -1) { ++i; continue; }
+            if (li >= 0 && !i->second.abs) {
+                cre c = i->second.c; c.trk = lidb(x.lks_[size_t(li)].id_);
+                tl[li][i->first] = ove{false, c};
+                auto& w = mov[{a.r.nam, li}]; w.first = a.r.tim; w.second[i->first] = c;
+            }
+            i = nov.erase(i);
         }
+        else if (const auto w = mov.find({a.r.nam, a.li}); w != mov.end()) {   // what its plain record handed over
+            for (const auto& [p, c] : w->second.second) {
+                const auto m = L.find(p);
+                if (m != L.end() && cresame(c, x.ent_[m->second].m_)) nov.erase(p); else nov[p] = ove{false, c};
+            }
+            mov.erase(w);
+        }
+        for (const auto& [li, o] : tl) basof(li, o, *v.x, {});
+        basof(a.li, nov, *v.x, lid);
         rep n = a.r;
         n.ovl = std::move(nov);
         n.gen = x.prp_.gen_ + 1;
         n.num = 1;                                          // the compaction's first commit, which carries the attic
         n.sha.clear();
+        for (const auto& [li, o] : tl) n.lks.insert(lidb(x.lks_[size_t(li)].id_));
         out.push_back({a.nam, a.li, false, repput(n)});
+    }
+    for (const auto& [k, w] : mov) {                        // a folder that had no record under that lock (it had not synced since)
+        const QByteArray lid = lidb(x.lks_[size_t(k.second)].id_), nm = repnam(k.first, lid);
+        rep n;
+        n.nam = k.first; n.gen = x.prp_.gen_ + 1; n.num = 1; n.tim = w.first;
+        n.ovl = ovlof(w.second, x, layx(x, lid), {}, [](const QByteArray&) { return false; });
+        out.erase(std::remove_if(out.begin(), out.end(), [&, li = k.second](const Z::atced& o) { return o.lk_ == li && o.pth_ == nm; }), out.end());
+        out.push_back({nm, k.second, false, repput(n)});
     }
     for (const auto& [k, d] : add) out.push_back({k.second, k.first, false, d});
     for (const auto& [k, i] : bases) if (!need.count(k)) out.push_back({k.second, k.first, true, {}});
@@ -1082,11 +1120,13 @@ int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArr
     const QByteArray abs = nat(jn(root, rel));
     if (!mkparents(root, rel)) { why = "cannot make the folders above " + QString::fromUtf8(rel); return -1; }
     if (e.m_.knd_ == Z::mdir) {
-        if (was && was->m.knd_ == Z::mdir) { setmt(abs, e.m_); return 0; }
+        Z::mbr w = e.m_;
+        w.mod_ |= 0700;                                    // its own permissions once what goes in it is in (two()'s last step): a read-only folder's would keep it out
+        if (was && was->m.knd_ == Z::mdir) { setmt(abs, w); return 0; }
         if (!still(abs, was)) return 1;
         if (was && ::unlink(abs.constData()) != 0) { why = "cannot replace " + QString::fromUtf8(rel); return -1; }
         if (::mkdir(abs.constData(), mode_t(e.m_.mod_ & 07777) | 0700) != 0 && errno != EEXIST) { why = "cannot make " + QString::fromUtf8(rel); return -1; }
-        setmt(abs, e.m_);
+        setmt(abs, w);
         return 0;
     }
     const QByteArray tmp = tmpnam(abs);
@@ -1368,8 +1408,9 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         auto v = std::make_unique<tvw>();
         if (!viewof(jz, A.f, A.x, R.num, *v).isEmpty()) return false;
         const QByteArray lid = A.trkid(T);
-        for (const auto& [p, i] : layx(*v->x, lid)) { crec[p] = creof(v->x->ent_[i].m_, v->x->ent_[i].m_.mtm_, lid); bsrc[p] = {v->x, i}; }
-        for (const auto& [p, ov] : R.ovl) { bsrc.erase(p); if (ov.abs) crec.erase(p); else { cre c = ov.c; c.trk = lid; crec[p] = c; } }
+        // Absent in this tree is no word on another's: a path that moved from one to the other keeps what was agreed there.
+        for (const auto& [p, i] : layx(*v->x, lid)) if (!R.ovl.count(p)) { crec[p] = creof(v->x->ent_[i].m_, v->x->ent_[i].m_.mtm_, lid); bsrc[p] = {v->x, i}; }
+        for (const auto& [p, ov] : R.ovl) if (!ov.abs) { bsrc.erase(p); cre c = ov.c; c.trk = lid; crec[p] = c; }
         vws.push_back(std::move(v));
         return true;
     };
@@ -1453,6 +1494,22 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     // if nothing is left under it (a change beats a deletion).
     std::vector<std::pair<QByteArray, int>> ddel;           // (path, 'F' folder side or 'A' archive side) folder deletions, done last
     std::set<QByteArray> live;                              // paths that will exist after the pass
+    // What stays keeps its folders. Each path is settled on its own below; whether one stays is known before
+    // that, from its two flows, and every folder above one that stays is needed: where a side put a file or a link in its place,
+    // that is a conflict (the folder keeps the path), and where a side deleted it, it comes back as it was, permissions and all.
+    std::set<QByteArray> need;
+    for (const QByteArray& p : all) {
+        if (ex.under(p)) continue;
+        const auto fi = F.find(p);
+        const fen* f = fi == F.end() ? nullptr : &fi->second;
+        const auto ci = crec.find(p);
+        const cre* c = ci == crec.end() ? nullptr : &ci->second;
+        const Z::ient* e = A.own(p) == -2 ? nullptr : A.x.find(p);
+        const flw ff = flwof(f ? &f->m : nullptr, c), fa = flwof(e ? &e->m_ : nullptr, c);
+        const bool gone = (ff == flw::del && (fa == flw::unc || fa == flw::del || fa == flw::non)) || (fa == flw::del && (ff == flw::unc || ff == flw::non));
+        if ((!f && !e) || (gone && !bad.count(p))) continue;
+        for (QByteArray q = parent(p); !q.isEmpty() && need.insert(q).second;) q = parent(q);
+    }
     for (const QByteArray& p : all) {
         if (ex.under(p)) continue;
         const auto fi = F.find(p);
@@ -1469,17 +1526,47 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const flw ff = flwof(f ? &f->m : nullptr, c), fa = flwof(e ? &e->m_ : nullptr, c);
         auto agree = [&](const Z::mbr& m) { nc[p] = creof(m, m.mtm_, tid); live.insert(p); };
         const bool fm = ff == flw::nw || ff == flw::chg || ff == flw::del, am = fa == flw::nw || fa == flw::chg || fa == flw::del;
+        // Something stays under this path, and a side has no folder here: a conflict, whichever side it came from. The folder keeps
+        // the path; the file or link goes beside it, on both sides. (An archive that holds both, as 1.2.4 and before could leave
+        // one, is set right here too: neither side may have a folder with an entry then.)
+        const bool fdr = f && f->m.knd_ == Z::mdir, edr = e && e->m_.knd_ == Z::mdir;
+        const bool ned = need.count(p) && ((f && !fdr) || (e && !edr)), onf = !(fdr && e) && !(edr && f);
+        const bool ovr = ned && (onf || (fdr ? fa : ff) == flw::nw || (fdr ? fa : ff) == flw::chg);   // where the file is what the two agreed on, the folder is the other side's change, and comes across
+        if (ovr && onf) {            // a folder with no entry of its own on the side that has it
+            const Z::mbr& w = e && !edr ? e->m_ : f->m;     // what goes aside: the archive's, or the folder's where it has none
+            const QByteArray cn = S::cflnam(p, e && !edr ? "archive" : "local", [&](const QByteArray& q) { return A.x.find(q) || F.count(q) || nc.count(q) || all.count(q); });
+            const bool both = e && !edr && f && !fdr;
+            ++s.cfl_; plan("!", p, T);
+            { Z::jmbr j; msr ms; j.m_ = w; j.m_.pth_ = cn;
+              if (w.knd_ == Z::mfil && w.siz_ && (e || A.byc(T).count(shk(w.sha_)))) { j.jk_ = Z::jsam; j.ref_ = w.sha_; j.m_.ref_ = 1; }
+              else { j.jk_ = Z::jwrt; if (w.knd_ == Z::mfil && w.siz_) { ms.how = 1; ms.abs = jn(dir, p); ms.st = f->m; } }
+              b.add(T, std::move(j), std::move(ms)); }
+            if (e && !edr) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = e->m_.knd_; b.add(T, d); }
+            if (f && !fdr) { fop r('r', p); r.to = cn; r.mm = f->m; fo.push_back(std::move(r)); }
+            else fo.emplace_back('>', cn, e);
+            nc[cn] = creof(w, f && !fdr ? f->m.mtm_ : 0, tid); live.insert(cn);
+            if (both && !samem(f->m, e->m_)) {              // and the folder's own, where the two differ: beside it as well
+                const QByteArray c2 = S::cflnam(p, "local", [&](const QByteArray& q) { return q == cn || A.x.find(q) || F.count(q) || nc.count(q) || all.count(q); });
+                Z::jmbr j; msr ms; j.m_ = f->m; j.m_.pth_ = c2; j.jk_ = Z::jwrt;
+                if (f->m.knd_ == Z::mfil) { ms.how = 1; ms.abs = jn(dir, p); ms.st = f->m; }
+                b.add(T, std::move(j), std::move(ms));
+                fo.back().to = c2; fo.emplace_back('>', cn, e);
+                nc[cn] = creof(w, 0, tid); nc[c2] = creof(f->m, f->m.mtm_, tid); live.insert(c2);
+            }
+            if (fdr) { toarc(p, *f, T, nullptr); agree(f->m); }
+            continue;
+        }
         if (!fm && !am) { if (f) agree(f->m); continue; }
         if (ff == flw::del && fa == flw::del) continue;
         // One flow alone: it propagates.
-        if (fm && !am) {
+        if (!ovr && fm && !am) {
             if (ff == flw::del) {
                 if (e->m_.knd_ == Z::mdir) { ddel.push_back({p, 'A'}); nc[p] = *c; continue; }
                 tombstone(p, T, e->m_.knd_); plan("D", p, T); continue;
             }
             toarc(p, *f, T, e); plan(e ? "M" : "A", p, T); agree(f->m); continue;
         }
-        if (!fm && am) {
+        if (!ovr && !fm && am) {
             if (fa == flw::del) {
                 if (!f) continue;
                 if (f->m.knd_ == Z::mdir) { ddel.push_back({p, 'F'}); nc[p] = *c; continue; }
@@ -1495,8 +1582,19 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             ++s.cnv_; plan("=", p, T);
             agree(f->m); continue;
         }
-        // Folders on both sides, only their modes apart: the folder's mode wins.
-        if (f->m.knd_ == Z::mdir && e->m_.knd_ == Z::mdir) { toarc(p, *f, T, e); plan("M", p, T); agree(f->m); continue; }
+        // The same but for their modes (two folders, or two files with one content that no common state is known of): the folder's
+        // stays, and the other is named. Where the two never agreed on one, the archive's stays if it lets fewer in: a folder
+        // made private elsewhere is not opened by a machine that had not heard of it.
+        const bool nca = !c && f->m.knd_ == Z::mfil && e->m_.knd_ == Z::mfil && !f->m.spc_ && !e->m_.spc_ && f->m.siz_ == e->m_.siz_ && (!f->m.siz_ || f->m.sha_ == e->m_.sha_) && f->m.mod_ != e->m_.mod_;
+        if (nca || (f->m.knd_ == Z::mdir && e->m_.knd_ == Z::mdir)) {
+            const quint32 fo7 = f->m.mod_ & 077, ao7 = e->m_.mod_ & 077;
+            const bool arc = !c && ao7 != fo7 && !(ao7 & ~fo7);
+            s.mkp_ << (arc ? QString("%1 (mode %2 kept, the folder's was %3)").arg(Z::escnam(p)).arg(e->m_.mod_, 0, 8).arg(f->m.mod_, 0, 8)
+                           : QString("%1 (mode %2 kept, the archive's was %3)").arg(Z::escnam(p)).arg(f->m.mod_, 0, 8).arg(e->m_.mod_, 0, 8));
+            if (!arc) { toarc(p, *f, T, e); plan("M", p, T); agree(f->m); continue; }
+            if (nca) { Z::mbr m2 = f->m; m2.mod_ = e->m_.mod_; fop w2('m', p); w2.mm = m2; fo.push_back(std::move(w2)); plan(">", p, T); agree(m2); continue; }
+            fo.emplace_back('>', p, e); ++s.put_; plan(">", p, T); nc[p] = creof(e->m_, 0, tid); live.insert(p); continue;
+        }
         // 1.2.4: a file's content and its mode are two things, each settled on its own: what one side alone gave stands (a file
         // set private there while it was edited here: the edit, private). Only two contents make a conflict; two modes, the
         // folder's stays and the other is named.
@@ -1631,6 +1729,8 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     if (o.dry_) return {};
     er = delgrd(fdel, A, o);
     if (!er.isEmpty()) return er;
+    // What the archive may not take is refused before the folder is given anything: "nothing done" is said of both.
+    if (!fo.empty()) if (const QString b = Z::jrnbad(A.x, A.f.fileName()); !b.isEmpty()) return b;
     // The new context: what both now hold; a path left out keeps what the last context said of it.
     auto ctxN = [&]() {
         std::map<QByteArray, cre> N = nc;
@@ -1708,22 +1808,54 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (fe) return done({});
     }
     // The index after the commit, for the reads into the folder.
-    std::vector<fop> rm;
-    for (fop& w : fo) {
+    std::vector<fop> rm, lat;                               // lat: a file or link where the folder has a folder, once that is empty
+    std::stable_sort(fo.begin(), fo.end(), [](const fop& a3, const fop& c2) { return a3.p < c2.p; });   // a folder before what goes in it
+    std::map<QByteArray, quint32> fmd;                      // the folders written, or opened to write in, and their permissions, set last
+    auto opn = [&](const QByteArray& p) {                   // a folder its owner may not write in, opened while something is put in or taken out
+        const QByteArray q = parent(p);
+        struct stat st;
+        if (q.isEmpty() || ::lstat(nat(jn(dir, q)).constData(), &st) != 0 || !S_ISDIR(st.st_mode) || (st.st_mode & 0300) == 0300) return;
+        if (::chmod(nat(jn(dir, q)).constData(), st.st_mode | 0700) == 0) fmd.emplace(q, quint32(st.st_mode & 07777));
+    };
+    // The folders above p that are not there. One the archive has an entry for was written before what goes in it; one it has none
+    // for (an older version's merge dropped it, or a file stood in its place) is made for its owner alone, and taken into the
+    // context as made here: its permissions are nobody's choice, so the machine that knows them gives them, and no guess spreads.
+    auto abv = [&](const QByteArray& p) {
+        std::vector<QByteArray> ms;
+        struct stat st;
+        for (QByteArray q = parent(p); !q.isEmpty() && ::lstat(nat(jn(dir, q)).constData(), &st) != 0; q = parent(q)) ms.push_back(q);
+        for (auto i = ms.rbegin(); i != ms.rend(); ++i) {
+            Z::mbr now;
+            const QByteArray a2 = nat(jn(dir, *i));
+            if (::mkdir(a2.constData(), 0700) != 0 || !stt(a2, now)) return;   // putent says why
+            if (!nc.count(*i)) nc[*i] = creof(now, now.mtm_, A.trkid(A.trkof(*i)));
+        }
+    };
+    auto shut = [&]() {                                     // deepest first: one may stand in another that is read-only
+        for (auto i = fmd.rbegin(); i != fmd.rend(); ++i) {
+            struct stat st;
+            const QByteArray a2 = nat(jn(dir, i->first));
+            if (::lstat(a2.constData(), &st) == 0 && S_ISDIR(st.st_mode) && quint32(st.st_mode & 07777) != i->second) ::chmod(a2.constData(), mode_t(i->second));
+        }
+        fmd.clear();
+    };
+    struct atx { std::function<void()> f; ~atx() { f(); } } atx{shut};   // whatever way the pass ends
+    auto wrone = [&](fop& w) -> QString {                   // one of them; what stops the pass, or nothing
         const auto fi = F.find(w.p);
         const fen* was = fi == F.end() ? nullptr : &fi->second;
         QString why;
-        if (w.k == 'x') { rm.push_back(w); continue; }
         if (w.k == 'm') {                                   // 1.2.4: its mode alone
             const QByteArray a2 = nat(jn(dir, w.p));
             if (!still(a2, was) || ::chmod(a2.constData(), mode_t(w.mm.mod_ & 07777)) != 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); }
-            continue;
+            return {};
         }
+        opn(w.p);
+        abv(w.k == 'r' ? w.to : w.p);
         if (w.k == 'r') {
             const QByteArray a2 = nat(jn(dir, w.p)), t = nat(jn(dir, w.to));
             if (!still(a2, was) || ::rename(a2.constData(), t.constData()) != 0) { ++s.skp_; nc.erase(w.to); nc.erase(w.p); keep.insert(w.p); }
             else F.erase(w.p);                              // moved aside: the path is now free
-            continue;
+            return {};
         }
         const Z::ient* e = w.e ? A.x.find(w.p) : nullptr;  // the index moved with the commit: look again
         if (w.e && !e) e = w.e;
@@ -1733,17 +1865,28 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const auto fj = F.find(w.p);
         const fen* cur = fj == F.end() ? nullptr : &fj->second;
         const int r = putent(jz, A, cc, dir, w.p, *e, cur, o.fsy_, mem, s.pby_, why);
-        if (r < 0) return done(why);
-        if (r > 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); if (s.put_) --s.put_; continue; }
+        if (r < 0) return why;
+        if (r > 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); if (s.put_) --s.put_; return {}; }
+        if (e->m_.knd_ == Z::mdir) fmd[w.p] = quint32(e->m_.mod_ & 07777);
         Z::mbr now;
         if (stt(nat(jn(dir, w.p)), now)) nc[w.p].mtm = now.mtm_;
+        return {};
+    };
+    for (fop& w : fo) {
+        const auto fi = F.find(w.p);
+        if (w.k == 'x') { rm.push_back(w); continue; }
+        if (w.k == '>' && fi != F.end() && fi->second.m.knd_ == Z::mdir && (w.e ? w.e->m_.knd_ : w.mm.knd_) != Z::mdir) { lat.push_back(w); continue; }
+        if (const QString er2 = wrone(w); !er2.isEmpty()) return done(er2);
     }
     std::sort(rm.begin(), rm.end(), [](const fop& a3, const fop& c2) { return a3.p > c2.p; });
     for (const fop& w : rm) {
         const auto fi = F.find(w.p);
         if (fi == F.end()) continue;
+        opn(w.p);
         if (rement(dir, w.p, fi->second) != 0) { ++s.skp_; if (s.rmv_) --s.rmv_; keep.insert(w.p); }
     }
+    for (fop& w : lat) if (const QString er2 = wrone(w); !er2.isEmpty()) return done(er2);
+    shut();
     // The records, in an entry of their own (the trees as they now stand).
     const std::vector<atw> rw = recs(ctxN(), nullptr, last() + 1);
     if (!rw.empty()) {
@@ -2485,11 +2628,19 @@ S::merge(
         else { j.jk_ = Z::jwrt; if (be2.m_.knd_ == Z::mfil) { m.how = 3; m.ae = &be2; } }
         bl.add(T, std::move(j), std::move(m));
     };
+    auto fl = [](const Z::ient* n, const Z::ient* c) { if (!n) return c ? flw::del : flw::non; if (!c) return flw::nw; return samem(n->m_, c->m_) ? flw::unc : flw::chg; };
+    // What stays keeps its folders, as in a sync both ways (two()): the folders above every path the result will hold.
+    std::set<QByteArray> need;
+    for (const QByteArray& p : all) {
+        const Z::ient* ea = A.x.find(p), * eb = B.x.find(p);
+        const flw fa = fl(ea, O.find(p)), fb = fl(eb, O.find(p));
+        if ((!ea && !eb) || (fb == flw::del && fa == flw::unc) || (fa == flw::del && fb == flw::unc)) continue;
+        for (QByteArray q = parent(p); !q.isEmpty() && need.insert(q).second;) q = parent(q);
+    }
     for (const QByteArray& p : all) {
         const Z::ient* ea = A.x.find(p);
         const Z::ient* eb = B.x.find(p);
         const Z::ient* eo = O.find(p);
-        auto fl = [](const Z::ient* n, const Z::ient* c) { if (!n) return c ? flw::del : flw::non; if (!c) return flw::nw; return samem(n->m_, c->m_) ? flw::unc : flw::chg; };
         const flw fa = fl(ea, eo), fb = fl(eb, eo);
         // 1.2.4: the second's owner (and mode, md) for a path of which nothing else is to be taken: the first's file as it
         // is, with them, unless the first gave it others itself
@@ -2507,13 +2658,16 @@ S::merge(
             bl.add(A.own(p), std::move(j), std::move(m));
             ++ms.st_.chg_; planl("M", p);
         };
-        if (fb == flw::unc) owner();
-        if (fb == flw::unc || fb == flw::non) continue;
+        const bool ned = need.count(p), ovr = ned && ea && eb && (ea->m_.knd_ == Z::mdir) != (eb->m_.knd_ == Z::mdir) && [](flw x) { return x == flw::nw || x == flw::chg; }(ea->m_.knd_ == Z::mdir ? fb : fa);   // a folder needed, and one copy put a file or a link there: a conflict
+        const bool bck = ned && !ea && eb && eb->m_.knd_ == Z::mdir;   // the first deleted it, and the second put something in it
+        if (!ovr && ned && fb == flw::del && ea && ea->m_.knd_ == Z::mdir) continue;   // the second deleted it, and the first put something in it: it stays
+        if (!ovr && fb == flw::unc) owner();
+        if (!ovr && !bck && (fb == flw::unc || fb == flw::non)) continue;
         int T = ea ? A.own(p) : -2;
         if (T == -2) { const int bt = B.own(p); T = bt >= 0 ? A.trkby(B.trkid(bt)) : A.trkof(p); }   // 1.2.3: a path the second has in clear, under the lock the first keeps everything under
         if (T == -3 && fb != flw::del) { res.msg_ = "the lock " + QString::fromUtf8(B.x.lks_[size_t(B.own(p))].nam_) + " opens in the second copy and not in the first (its ways in were changed there), so what the second added under it cannot be sealed here. Nothing written. Give a key that opens it in both"; return res; }   // 1.2.3: it went in clear
         if (T == -3) continue;
-        if (fa == flw::unc || fa == flw::non || fa == flw::del) {
+        if (!ovr && (fa == flw::unc || fa == flw::non || fa == flw::del)) {
             if (fb == flw::del) { if (ea) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = ea->m_.knd_; bl.add(T, d); ++ms.st_.del_; planl("D", p); } continue; }
             if (!ea && (T >= 0 || A.top < -1)) A.newp(p, T, ms.st_, o);   // 1.2.3
             put(*eb, T, p, ea, eo); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;

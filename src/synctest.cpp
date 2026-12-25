@@ -460,6 +460,70 @@ S::slftst(
             "a folder deleted on A while B added a file to it: the folder stays with B's file; what A deleted stays deleted");
     }
     {
+        // what stays keeps its folders: a private folder deleted on one side, a file or a link in its place there, a read-only one
+        const auto md = [](const QString& p) { return int(QFileInfo(p).permissions() & (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::ExeOther)); };
+        const int prv = int(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        const auto rdo = QFileDevice::ReadOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ExeGroup;
+        int del = 0, fil = 0, ron = 0;
+        for (const bool bf : {true, false}) {              // whose sync comes first
+            const auto go = [&]() { for (const bool b : {bf, !bf, bf, !bf}) { if (b) sy(B); else sy(A); } };
+            const QString k = bf ? "1" : "2";
+            wrt(A + "/prv" + k + "/old.txt", "old\n"); wrt(A + "/kg" + k + "/old.txt", "old\n");
+            for (const QString& p : {QString("/prv"), QString("/kg")}) QFile::setPermissions(A + p + k, QFileDevice::Permissions::fromInt(prv));
+            sy(A); sy(B);
+            QDir(A + "/prv" + k).removeRecursively(); QDir(A + "/kg" + k).removeRecursively();
+            wrt(A + "/kg" + k, "put in its place\n");
+            wrt(B + "/prv" + k + "/new.txt", "new\n"); wrt(B + "/kg" + k + "/new.txt", "new\n");
+            go();
+            const QStringList ca = cfls(A);
+            del += md(A + "/prv" + k) == prv && md(B + "/prv" + k) == prv && rd(A + "/prv" + k + "/new.txt") == "new\n" && man(A) == man(B);
+            fil += md(A + "/kg" + k) == prv && md(B + "/kg" + k) == prv && rd(A + "/kg" + k + "/new.txt") == "new\n" && ca.size() == 1 && rd(ca.value(0)) == "put in its place\n" && run1({"-v", a2}).rc == 0;
+            for (const QString& f : ca) QFile::remove(f);
+            wrt(A + "/ron" + k + "/in.txt", "in\n");
+            QFile::setPermissions(A + "/ron" + k, rdo);
+            sy(A); const cli c = sy(B);
+            ron += c.rc == 0 && rd(B + "/ron" + k + "/in.txt") == "in\n" && md(B + "/ron" + k) == int(rdo);
+            for (const QString& s : {A, B}) QFile::setPermissions(s + "/ron" + k, QFileDevice::Permissions::fromInt(prv));
+            for (const QString& p : {QString("/prv"), QString("/kg"), QString("/ron")}) QDir(A + p + k).removeRecursively();
+            sy(A); sy(B); sy(A);
+        }
+        chk(del == 2 && fil == 2 && ron == 2 && man(A) == man(B), QString("what stays keeps its folders, whoever syncs first: a private folder deleted on A while B put a file in it, private still on both (%1 of 2); one with a file in its place on A, the folder kept with B's file, A's beside it once (%2 of 2); a read-only folder written whole on B (%3 of 2)")
+                .arg(del).arg(fil).arg(ron));
+    }
+    {
+        // a path sealed and the archive compacted while a third machine is away: what that one agreed on goes with the path into the lock
+        const QString w = t + "/lag", x = w + "/a.stz", pf = w + "/pw";
+        const QString o1 = w + "/one", o2 = w + "/two", o3 = w + "/three";
+        const int prv = int(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+        QDir().mkpath(o2); QDir().mkpath(o3);
+        wrt(o1 + "/p/f.txt", "private soon\n"); wrt(o1 + "/p/g.txt", "deleted soon\n"); wrt(o1 + "/k.txt", "k\n"); wrt(pf, "a password for the lock\n");
+        const auto s3 = [&](const QString& d, bool key) { return run1(QStringList{"--sync", d, x, "--two-way", "--confirm-deletions"} + (key ? QStringList{"--pwfile", pf} : QStringList{})).rc; };
+        s3(o1, false); s3(o2, false); s3(o3, false);
+        const int se = run1({"--seal", x, "p", "--lock", "l", "--pwfile", pf, "--kdf", "interactive"}).rc, cm = run1({"--compact", x, "--pwfile", pf}).rc;
+        s3(o2, true);
+        QFile::setPermissions(o2 + "/p/f.txt", QFileDevice::Permissions::fromInt(prv)); QFile::remove(o2 + "/p/g.txt");
+        s3(o2, true);
+        const int r3 = s3(o3, true), r1 = s3(o1, true);
+        const auto pm = [](const QString& p) { return int(QFileInfo(p).permissions() & (QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther)); };
+        chk(se == 0 && cm == 0 && r3 == 0 && r1 == 0 && pm(o3 + "/p/f.txt") == prv && pm(o1 + "/p/f.txt") == prv && !QFileInfo::exists(o3 + "/p/g.txt") && man(o1) == man(o3) && man(o2) == man(o3),
+            QString("a folder sealed and the archive compacted, then a file in it made private and one deleted on one machine: a third that was away takes both, quietly (%1, %2)").arg(r3).arg(r1));
+    }
+    {
+        // an archive that may not be written (a commit in the middle of its journal damaged): refused, and the folder given nothing
+        const QString d = t + "/rfw", e = t + "/rfe", x = t + "/rfw.stz";
+        std::vector<qint64> sz;
+        for (int i = 0; i < 4; ++i) { wrt(d + QString("/n%1.txt").arg(i), QByteArray::number(i) + " a line\n"); run1({"--sync", d, x}); sz.push_back(QFileInfo(x).size()); }
+        QFile f(x);
+        bool cut = f.open(QIODevice::ReadWrite) && f.seek(sz[1] + 20);
+        if (cut) { QByteArray z = f.read(sz[2] - sz[1] - 20); for (char& c : z) c = char(c ^ 0x55); cut = f.seek(sz[1] + 20) && f.write(z) == z.size(); }
+        f.close();
+        const QByteArray was = rd(x);
+        QDir().mkpath(e);
+        const cli c = run1({"--sync", e, x, "--two-way"});
+        chk(cut && c.rc == 2 && QDir(e).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty() && rd(x) == was,
+            QString("an archive that may not be written, synced both ways with an empty folder: refused (status %1), and the folder is given nothing").arg(c.rc));
+    }
+    {
         // a file on one side, a folder at the same path on the other: the folder keeps the path
         wrt(A + "/kf", "a file on A\n");
         wrt(B + "/kf/inside.txt", "a folder on B\n");

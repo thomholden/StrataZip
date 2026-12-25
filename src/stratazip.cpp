@@ -9403,7 +9403,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.4");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.5");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -13595,7 +13595,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.4: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.5: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================
@@ -14278,6 +14278,9 @@ stratazip::Archiver::arcqck(
                 qint64 p = at;
                 stratazip::cryprm::sha256ctx eh;
                 bool skipsha = false;
+                const auto b0 = bad.size(), r0 = rep.size(), a0 = amb.size();
+                std::map<QByteArray, size_t> sl0;         // the sealed records before this entry, by lock
+                for (const auto& [lid, v] : sealed) sl0[lid] = v.size();
                 // this commit's record by its length, its CRC and its number, whatever its kind says (a changed kind of 3 is no recovery record)
                 auto cpy = [&](qint64 c) { return c + 93 <= n && u32(c) == 0 && u32(c + 4) == 80 && u64(c + 13) == num && crc(c + 13, 80) == u32(c + 9); };
                 // The walk stops in an entry (a record that does not frame): its commit sought by its
@@ -14297,7 +14300,16 @@ stratazip::Archiver::arcqck(
                     if (q >= 0 && placed(s, q) == 1) { amb << QString("entry %1: a record at %2 does not frame; the recovery records place the change and mend it, so -v (which reads through the mend) decides (--repair)").arg(num).arg(where); p = q; skipsha = true; ++unf; return 0; }   //
                     const qint64 l = q >= 0 ? q : findcmt(where, 0, num - 1);
                     if (l >= 0) bad << QString("the journal is damaged at byte %1: commit #%2 and any after it cannot be reached (--repair, --salvage)").arg(where).arg(num);
-                    else notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
+                    else {
+                        // what a write cut short left is no part of the archive: nothing in it is damage (its pages may be zeroes, or a removed file's)
+                        while (bad.size() > b0) bad.removeLast();
+                        while (rep.size() > r0) rep.removeLast();
+                        while (amb.size() > a0) amb.removeLast();
+                        dmg.erase(std::remove_if(dmg.begin(), dmg.end(), [&](const dmr& d) { return d.a >= s; }), dmg.end());
+                        slbad.erase(std::remove_if(slbad.begin(), slbad.end(), [&](const slb& x) { return x.at >= s; }), slbad.end());
+                        for (auto x = sealed.begin(); x != sealed.end();) if (const auto i = sl0.find(x->first); i == sl0.end()) x = sealed.erase(x); else { x->second.resize(i->second); ++x; }
+                        notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
+                    }
                     return 1;
                 };
                 // the entry's bytes as written, for its SHA-256: a change the recovery records hold the byte of is mended
@@ -14355,6 +14367,7 @@ stratazip::Archiver::arcqck(
                 const qint64 g = cok(c1) ? c1 + 13 : cok(c2) ? c2 + 13 : -1;
                 if (g < 0) {
                     const qint64 l = findcmt(p + 1, 0, num);
+                    if (l < 0) { stopped(p); break; }     // no commit of this number, nor any after it: a write cut short, no damage (as -v)
                     if (l >= 0 && placed(c1, c1 + 93) == 1) { rep << QString("commit #%1: neither copy reads; the recovery records mend it (--repair)").arg(num); prev = p; at = c2 + 93; upto(at); ++num; continue; }
                     bad << QString("entry %1: neither copy of its commit at %2 reads").arg(num).arg(p) + (l >= 0 ? QStringLiteral(": the commits after it cannot be reached") : QString());
                     break;

@@ -8,7 +8,7 @@
 # and the .tar.gz on the Releases page do both as usual.
 name: stratazip
 base: core24
-version: '1.2.4'
+version: '1.2.5'
 summary: Measured compression. Living archives. Traceable data.
 description: |
   StrataZip compresses files and directory trees to the smallest size it can, choosing

@@ -7962,7 +7962,7 @@ mainrun(int argc, char* argv[]) {
             else if (g.pfx_) err << pos[0] << " was a prefix of " << pos[1] << ": its " << g.tb_ << " commit(s) appended as they are\n";
             else report(g.st_, QString("merged (common commit #%1; %2 commit(s) in the first after it, %3 in the second)").arg(g.com_).arg(g.ta_).arg(g.tb_));
             for (const QString& l : Sn::newsay(g.st_)) err << l << "\n";   // 1.2.3
-            if (!so.dry_ && !g.non_) err << pos[1] << " can go: everything in it is in " << pos[0] << "\n";
+            if (!so.dry_ && !g.non_) err << pos[1] << " can go: everything in it is in " << pos[0] << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n";   // 1.2.4
             return g.st_.cfl_ ? 1 : 0;
         }
         if (mod == "WA") {
@@ -7990,7 +7990,7 @@ mainrun(int argc, char* argv[]) {
                 Sn::mgs g;
                 const auto r = Sn::merge(zip, pos[1], fk, so, &g);
                 if (!r.oky_) err << "note: " << fk << " looks like a conflicted copy, but was not merged: " << r.msg_ << "\n";
-                else if (!g.non_) err << "merged " << fk << " in (" << g.tb_ << " commit(s) of its own); it can go\n";
+                else if (!g.non_) { for (const QString& l : Sn::newsay(g.st_)) err << l << "\n"; err << "merged " << fk << " in (" << g.tb_ << " commit(s) of its own); it can go" << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n"; }   // 1.2.4
             }
         const auto r = Sn::sync(zip, pos[0], pos[1], so, &st, (so.dry_ || so.vrb_) ? &pl : nullptr);
         for (const QString& l : pl) out << l << "\n";

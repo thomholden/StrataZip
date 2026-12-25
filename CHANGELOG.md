@@ -4,6 +4,45 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.4 (2026-12-25)
+
+Three faults, each in every 1.2 release. **A sync both ways, or `--merge`, could drop a change of permissions, so a file made
+private could become readable again. A damaged record could be taken for the archive's end, and files after it left out
+without a word.** And a damaged length was believed too far. The format is unchanged. Please update.
+
+- **A file's content and its permissions are settled each on its own.** Where one synced folder changed a file's permissions and
+  another edited it before the next sync, a text was merged and the permissions were not: a file set to `600` in one
+  folder was `644` again in both, and nothing said so. A file that is not text, or is over 1 MiB, was called a conflict, and the version left in
+  place had the old permissions. `--merge` of two copies of an archive did the same. What one side alone changed
+  now stands, the edit and the permissions both, and that is no conflict. Two different edits still are one (or are merged, where they are
+  text); the file in place then has the permissions one side alone gave it. Where both changed them, and not to the same,
+  the folder's (in `--merge`, the first copy's) are kept, and the other's are named in a warning.
+- **An owner through `--merge`.** An owner changed in the second copy alone (by `chown` on a drive, or with its text edited in
+  the first) was dropped, and the command still said that everything in the second copy was in the first. It comes across now, by the
+  same rule, and that line says so where something was not kept.
+- **A record taken for the archive's end.** Each record in an archive says its kind in one byte. If that byte was damaged to one
+  particular value, the record was taken for the end, and what came after it was left out: a folder came back without some of its
+  files, with the words "nothing is lost" (exit status 3), and a single large file came back cut short, which `-v` called OK. With
+  another value, some of a folder's files were left out with status 0 (`-v` did say NEEDS REPAIR). `--repair` could leave them out too. It takes one value
+  of the 255 a damaged byte can have, in one byte of a record, and no single flipped bit can do it. The end is now
+  known by more than its kind; what the archive's recovery records can give back is read through them, and anything else is refused.
+- **A damaged length, asked for in memory.** One changed byte in the length of an archive's first record made every command
+  ask for up to 4 GB before it looked at the file's size, and in a recovery record's made `-v` do so. With less memory than
+  that the command was stopped; with enough it went on, and its answer was right. The size is looked at first now.
+- **A recovery record whose length was damaged to one particular value** hid the commits after it: they were whole, and the
+  archive was read as it stood before them, called damaged. `--repair` did not bring them back, or wrote the wrong length as if it
+  were right. The commits are read now, and `--repair` gives the archive back byte for byte.
+- **`-v --quick` says what `-v` says** about a damaged record header in the journal. It could say FAIL where nothing was lost and
+  `--repair` mends it; and, where a second byte elsewhere in the same commit was changed too, NEEDS REPAIR where a file was lost. If
+  you check archives with `--quick` alone, check them once with `-v`.
+
+**If an earlier 1.2 said NEEDS REPAIR of an archive**, run `-v` and `--repair` again with this one, on the archive as it was
+before that repair if you still have it.
+
+**To see whether a file's permissions were affected**: `--log <archive> <path>` names the commits that changed it since the last
+compaction, and `--list <archive> --at <commit>` shows the permissions it had at each. `chmod` it again, and the next sync
+carries that to the other folders.
+
 ## 1.2.3 (2026-12-24)
 
 One fault, in every 1.2 release: **in an archive sealed whole, some new files were written in clear.** The

@@ -1422,7 +1422,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     for (const auto& [p, r] : crec) all.insert(p);
     Z::bcache cc(quint64(64) << 20);
     bld b;
-    struct fop {                                            // k: '>' write, 'x' remove, 'r' rename aside (to)
+    struct fop {                                            // k: '>' write, 'x' remove, 'r' rename aside (to), 'm' its mode alone
         char k; QByteArray p; const Z::ient* e = nullptr; QByteArray mem; Z::mbr mm; QByteArray to;
         fop(char k0, const QByteArray& p0, const Z::ient* e0 = nullptr) : k(k0), p(p0), e(e0) {}
     };
@@ -1431,8 +1431,9 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     std::set<QByteArray> keep;                              // paths left out this pass: their context kept
     auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
     // The archive's member for a path, written from the folder's file.
-    auto toarc = [&](const QByteArray& p, const fen& f, int T, const Z::ient* old) {
+    auto toarc = [&](const QByteArray& p, const fen& f, int T, const Z::ient* old, int md = -1) {   // md: 1.2.4: its mode there, where it is not the file's
         Z::jmbr j; j.m_ = f.m; msr ms;
+        if (md >= 0) j.m_.mod_ = quint32(md);
         if (f.m.knd_ == Z::mfil && f.m.siz_ && A.byc(T).count(shk(f.m.sha_))) { j.jk_ = Z::jsam; j.ref_ = f.m.sha_; j.m_.ref_ = 1; ++s.sam_; }
         else {
             j.jk_ = Z::jwrt;
@@ -1496,6 +1497,35 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         }
         // Folders on both sides, only their modes apart: the folder's mode wins.
         if (f->m.knd_ == Z::mdir && e->m_.knd_ == Z::mdir) { toarc(p, *f, T, e); plan("M", p, T); agree(f->m); continue; }
+        // 1.2.4: a file's content and its mode are two things, each settled on its own: what one side alone gave stands (a file
+        // set private there while it was edited here: the edit, private). Only two contents make a conflict; two modes, the
+        // folder's stays and the other is named.
+        const bool fls = f->m.knd_ == Z::mfil && e->m_.knd_ == Z::mfil && c && c->knd == Z::mfil && !f->m.spc_ && !e->m_.spc_;
+        const bool fmd = fls && f->m.mod_ != c->mod, emd = fls && e->m_.mod_ != c->mod;
+        auto con = [&](const Z::mbr& m) { return m.siz_ != c->siz || (m.siz_ && m.sha_ != c->sha); };   // another content than the two agreed on
+        auto modkpt = [&]() { if (fmd && emd && f->m.mod_ != e->m_.mod_) s.mkp_ << QString("%1 (mode %2 kept, the archive's was %3)").arg(Z::escnam(p)).arg(f->m.mod_, 0, 8).arg(e->m_.mod_, 0, 8); };
+        // the archive's version stays: into the folder, and written again where the mode is the folder's
+        auto arcstays = [&](quint32 md) {
+            Z::mbr m2 = e->m_; m2.mod_ = md;
+            if (md != e->m_.mod_) {
+                Z::jmbr j; j.m_ = m2; msr ms;
+                if (m2.siz_) { j.jk_ = Z::jsam; j.ref_ = m2.sha_; j.m_.ref_ = 1; } else { j.jk_ = Z::jwrt; ms.how = 2; }
+                b.add(T, std::move(j), std::move(ms));
+            }
+            fo.emplace_back('>', p, e); nc[p] = creof(m2, 0, tid); live.insert(p);
+        };
+        // the folder's stays: into the archive, and given the mode here where that is the archive's
+        auto dirstays = [&](quint32 md) {
+            toarc(p, *f, T, e, int(md));
+            Z::mbr m2 = f->m; m2.mod_ = md;
+            if (md != f->m.mod_) { fop w('m', p); w.mm = m2; fo.push_back(std::move(w)); }
+            agree(m2);
+        };
+        if (fls && !(con(f->m) && con(e->m_))) {
+            modkpt(); ++s.mrg_; plan("m", p, T);
+            if (con(e->m_)) arcstays(fmd ? f->m.mod_ : e->m_.mod_); else dirstays(fmd ? f->m.mod_ : e->m_.mod_);
+            continue;
+        }
         // Two texts with their base held: diff3.
         if (o.mrg_ && f->m.knd_ == Z::mfil && e->m_.knd_ == Z::mfil && c && c->knd == Z::mfil && f->m.siz_ <= (1 << 20) && e->m_.siz_ <= (1 << 20)) {
             // The base, read from the archive: the tree now, if it holds that content; the
@@ -1532,6 +1562,10 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                     QByteArray mo;
                     if (S::mrg3(bo, bf, ba, mo)) {
                         Z::mbr mm = f->m;
+                        // 1.2.4: the mode the archive's side gave it since the two agreed (a file set private there while its
+                        // text was edited here had its mode dropped, and put back on both); both sides', the folder's stays, named
+                        if (e->m_.mod_ != c->mod && f->m.mod_ == c->mod) mm.mod_ = e->m_.mod_;
+                        else if (e->m_.mod_ != c->mod && e->m_.mod_ != f->m.mod_) s.mkp_ << QString("%1 (mode %2 kept, the archive's was %3)").arg(Z::escnam(p)).arg(f->m.mod_, 0, 8).arg(e->m_.mod_, 0, 8);
                         mm.siz_ = quint64(mo.size()); mm.sha_ = shaof(mo); mm.mtm_ = QDateTime::currentMSecsSinceEpoch() * 1000000;
                         Z::jmbr j; j.m_ = mm; msr ms;
                         if (mm.siz_ && A.byc(T).count(shk(mm.sha_))) { j.jk_ = Z::jsam; j.ref_ = mm.sha_; j.m_.ref_ = 1; }
@@ -1558,7 +1592,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             if (e->m_.knd_ == Z::mfil && e->m_.siz_) { Z::jmbr j; j.jk_ = Z::jsam; j.m_ = e->m_; j.m_.pth_ = cn; j.ref_ = e->m_.sha_; j.m_.ref_ = 1; b.add(T, std::move(j)); }
             else { Z::jmbr j; j.jk_ = Z::jwrt; j.m_ = e->m_; j.m_.pth_ = cn; b.add(T, std::move(j)); }
             fo.emplace_back('>', cn, e); nc[cn] = creof(e->m_, 0, tid); live.insert(cn);
-            toarc(p, *f, T, e); agree(f->m);
+            dirstays(emd && !fmd ? e->m_.mod_ : f->m.mod_);   // 1.2.4: with the mode the other side alone gave
         } else {
             // the archive's version stays and comes into the folder; the folder's moved aside, and
             // sent to the archive under that name
@@ -1569,9 +1603,8 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             b.add(T, std::move(j), std::move(ms));
             fop r('r', p); r.to = cn; r.mm = f->m;
             fo.push_back(std::move(r));
-            fo.emplace_back('>', p, e);
             nc[cn] = creof(g.m, g.m.mtm_, tid); live.insert(cn);
-            nc[p] = creof(e->m_, 0, tid); live.insert(p);
+            arcstays(fmd && !emd ? f->m.mod_ : e->m_.mod_);
         }
     }
     // Folders deleted on one side: gone only if nothing will be left under them.
@@ -1681,6 +1714,11 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const fen* was = fi == F.end() ? nullptr : &fi->second;
         QString why;
         if (w.k == 'x') { rm.push_back(w); continue; }
+        if (w.k == 'm') {                                   // 1.2.4: its mode alone
+            const QByteArray a2 = nat(jn(dir, w.p));
+            if (!still(a2, was) || ::chmod(a2.constData(), mode_t(w.mm.mod_ & 07777)) != 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); }
+            continue;
+        }
         if (w.k == 'r') {
             const QByteArray a2 = nat(jn(dir, w.p)), t = nat(jn(dir, w.to));
             if (!still(a2, was) || ::rename(a2.constData(), t.constData()) != 0) { ++s.skp_; nc.erase(w.to); nc.erase(w.p); keep.insert(w.p); }
@@ -2057,6 +2095,7 @@ S::newsay(
      const sts&                                                 s
 ) {
     QStringList l;
+    if (!s.mkp_.isEmpty()) l << QString("warning: %1 path(s) given a mode or an owner on both sides, and not the same: one kept: %2%3").arg(s.mkp_.size()).arg(s.mkp_.mid(0, 20).join("; ")).arg(s.mkp_.size() > 20 ? "; ..." : "");   // 1.2.4
     if (s.tsl_) l << QString("note: %1 new path(s) at the top sealed under %2, as everything in the archive is").arg(s.tsl_).arg(s.tsn_);
     if (s.npl_) l << QString("warning: %1 new path(s) in clear: the archive has locks, and none holds their folder: %2%3. --list with no key shows all that is in clear; --seal puts it under a lock")
                          .arg(s.npl_).arg(s.npn_.join("; ")).arg(s.npl_ > s.npn_.size() ? "; ..." : "");
@@ -2411,9 +2450,37 @@ S::merge(
     for (const auto& [p, i] : O.byp_) all.insert(p);
     std::set<QByteArray> used;
     auto planl = [&](const char* t, const QByteArray& p) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p)); };
+    // 1.2.4: whose owner and mode a merged path has: the one a copy gave it since the common commit; both, and not the same:
+    // the first's, and the other named. A copy that has no owner for it (a sync writes none) says nothing of it. An owner
+    // is the same by name where both have one, else by number, as --same-owner gives them back.
+    auto ownsam = [](const Z::mbr& m, const Z::mbr& n) {
+        if (m.own_ != n.own_) return false;
+        auto sam = [](const QByteArray& u, const QByteArray& v, quint32 i, quint32 j) { return u.isEmpty() || v.isEmpty() ? i == j : u == v; };
+        return !m.own_ || (sam(m.usr_, n.usr_, m.uid_, n.uid_) && sam(m.grp_, n.grp_, m.gid_, n.gid_));
+    };
+    auto ownstr = [](const Z::mbr& m) { return (m.usr_.isEmpty() ? QString::number(m.uid_) : Z::escnam(m.usr_)) + ":" + (m.grp_.isEmpty() ? QString::number(m.gid_) : Z::escnam(m.grp_)); };
+    auto owncpy = [](Z::mbr& m, const Z::mbr& n) { m.own_ = n.own_; m.uid_ = n.uid_; m.gid_ = n.gid_; m.usr_ = n.usr_; m.grp_ = n.grp_; };
+    auto ownnew = [&](const Z::ient* n, const Z::ient* c) { return n && n->m_.own_ && (!c || !ownsam(c->m_, n->m_)); };
+    auto ownkpt = [&](const Z::ient* a2, const Z::ient* b2, const Z::ient* c) {
+        if (ownnew(a2, c) && ownnew(b2, c) && !ownsam(a2->m_, b2->m_))
+            ms.st_.mkp_ << QString("%1 (owner %2 kept, the second's was %3)").arg(Z::escnam(a2->m_.pth_), ownstr(a2->m_), ownstr(b2->m_));
+    };
+    auto ownmrg = [&](Z::mbr& m, const Z::ient* a2, const Z::ient* b2, const Z::ient* c) {
+        const Z::ient* w = ownnew(a2, c) ? a2 : ownnew(b2, c) ? b2 : a2 && a2->m_.own_ ? a2 : b2;
+        if (w) owncpy(m, w->m_);
+        ownkpt(a2, b2, c);
+    };
+    auto modmrg = [&](const Z::ient* a2, const Z::ient* b2, const Z::ient* c) -> quint32 {
+        if (!c || b2->m_.mod_ == c->m_.mod_ || b2->m_.mod_ == a2->m_.mod_) return a2->m_.mod_;
+        if (a2->m_.mod_ == c->m_.mod_) return b2->m_.mod_;
+        ms.st_.mkp_ << QString("%1 (mode %2 kept, the second's was %3)").arg(Z::escnam(a2->m_.pth_)).arg(a2->m_.mod_, 0, 8).arg(b2->m_.mod_, 0, 8);
+        return a2->m_.mod_;
+    };
     // b's member written into a's tree T at path q.
-    auto put = [&](const Z::ient& be2, int T, const QByteArray& q) {
+    auto put = [&](const Z::ient& be2, int T, const QByteArray& q, const Z::ient* a2 = nullptr, const Z::ient* c2 = nullptr, int md = -1) {
         Z::jmbr j; j.m_ = be2.m_; j.m_.pth_ = q; msr m;
+        if (md >= 0) j.m_.mod_ = quint32(md);
+        if (a2) ownmrg(j.m_, a2, &be2, c2);
         if (be2.m_.knd_ == Z::mfil && be2.m_.siz_ && A.byc(T).count(shk(be2.m_.sha_))) { j.jk_ = Z::jsam; j.ref_ = be2.m_.sha_; j.m_.ref_ = 1; ++ms.st_.sam_; }
         else { j.jk_ = Z::jwrt; if (be2.m_.knd_ == Z::mfil) { m.how = 3; m.ae = &be2; } }
         bl.add(T, std::move(j), std::move(m));
@@ -2424,6 +2491,23 @@ S::merge(
         const Z::ient* eo = O.find(p);
         auto fl = [](const Z::ient* n, const Z::ient* c) { if (!n) return c ? flw::del : flw::non; if (!c) return flw::nw; return samem(n->m_, c->m_) ? flw::unc : flw::chg; };
         const flw fa = fl(ea, eo), fb = fl(eb, eo);
+        // 1.2.4: the second's owner (and mode, md) for a path of which nothing else is to be taken: the first's file as it
+        // is, with them, unless the first gave it others itself
+        auto owner = [&](bool md = false, bool nam = true) {   // nam: what both gave is named (not where both versions are kept)
+            if (!ea) return;
+            const quint32 mo = !md ? ea->m_.mod_ : nam ? modmrg(ea, eb, eo) : eo && ea->m_.mod_ == eo->m_.mod_ ? eb->m_.mod_ : ea->m_.mod_;
+            const bool ow = ownnew(eb, eo) && !ownnew(ea, eo) && !ownsam(ea->m_, eb->m_);
+            if (!ow && nam) ownkpt(ea, eb, eo);
+            if (!ow && mo == ea->m_.mod_) return;
+            Z::jmbr j; j.m_ = ea->m_; msr m;
+            j.m_.mod_ = mo;
+            if (ow) owncpy(j.m_, eb->m_);
+            if (ea->m_.knd_ == Z::mfil && ea->m_.siz_) { j.jk_ = Z::jsam; j.ref_ = ea->m_.sha_; j.m_.ref_ = 1; }
+            else { j.jk_ = Z::jwrt; if (ea->m_.knd_ == Z::mfil) m.how = 2; }
+            bl.add(A.own(p), std::move(j), std::move(m));
+            ++ms.st_.chg_; planl("M", p);
+        };
+        if (fb == flw::unc) owner();
         if (fb == flw::unc || fb == flw::non) continue;
         int T = ea ? A.own(p) : -2;
         if (T == -2) { const int bt = B.own(p); T = bt >= 0 ? A.trkby(B.trkid(bt)) : A.trkof(p); }   // 1.2.3: a path the second has in clear, under the lock the first keeps everything under
@@ -2432,11 +2516,18 @@ S::merge(
         if (fa == flw::unc || fa == flw::non || fa == flw::del) {
             if (fb == flw::del) { if (ea) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = ea->m_.knd_; bl.add(T, d); ++ms.st_.del_; planl("D", p); } continue; }
             if (!ea && (T >= 0 || A.top < -1)) A.newp(p, T, ms.st_, o);   // 1.2.3
-            put(*eb, T, p); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;
+            put(*eb, T, p, ea, eo); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;
         }
         if (fb == flw::del) continue;                       // a changed it, b deleted it: a change beats a deletion
-        if (samem(ea->m_, eb->m_)) { ++ms.st_.cnv_; continue; }
-        if (ea->m_.knd_ == Z::mdir && eb->m_.knd_ == Z::mdir) continue;   // folders apart in mode only: a's stays
+        if (samem(ea->m_, eb->m_)) { ++ms.st_.cnv_; owner(); continue; }
+        if (ea->m_.knd_ == Z::mdir && eb->m_.knd_ == Z::mdir) { owner(true); continue; }   // folders apart in mode only: a's stays
+        // 1.2.4: a file's content and its mode, each on its own, as a sync both ways has it: only two contents make a conflict
+        const bool fls = ea->m_.knd_ == Z::mfil && eb->m_.knd_ == Z::mfil && eo && eo->m_.knd_ == Z::mfil && !ea->m_.spc_ && !eb->m_.spc_;
+        if (fls && (ea->m_.sha_ == eo->m_.sha_ || eb->m_.sha_ == eo->m_.sha_)) {
+            if (eb->m_.sha_ == eo->m_.sha_) owner(true);
+            else { const quint32 mo = modmrg(ea, eb, eo); put(*eb, T, p, ea, eo, int(mo)); ++ms.st_.chg_; planl("M", p); }
+            continue;
+        }
         if (o.mrg_ && ea->m_.knd_ == Z::mfil && eb->m_.knd_ == Z::mfil && eo && eo->m_.knd_ == Z::mfil && ea->m_.siz_ <= (1 << 20) && eb->m_.siz_ <= (1 << 20)) {
             QByteArray bo, ba, bb;
             Z::bcache oc(quint64(16) << 20);
@@ -2444,8 +2535,8 @@ S::merge(
                 && istxt(bo) && istxt(ba) && istxt(bb)) {
                 QByteArray mo;
                 if (mrg3(bo, ba, bb, mo)) {
-                    if (mo == ba) { ++ms.st_.cnv_; continue; }   // b's edits are in a already
-                    Z::jmbr j; j.m_ = ea->m_; j.m_.siz_ = quint64(mo.size()); j.m_.sha_ = shaof(mo); j.m_.mtm_ = std::max(ea->m_.mtm_, eb->m_.mtm_);
+                    if (mo == ba) { ++ms.st_.cnv_; owner(true); continue; }   // b's edits are in a already
+                    Z::jmbr j; j.m_ = ea->m_; ownmrg(j.m_, ea, eb, eo); j.m_.mod_ = modmrg(ea, eb, eo); j.m_.siz_ = quint64(mo.size()); j.m_.sha_ = shaof(mo); j.m_.mtm_ = std::max(ea->m_.mtm_, eb->m_.mtm_);
                     msr m;
                     if (j.m_.siz_ && A.byc(T).count(shk(j.m_.sha_))) { j.jk_ = Z::jsam; j.ref_ = j.m_.sha_; j.m_.ref_ = 1; }
                     else { j.jk_ = Z::jwrt; m.how = 2; m.mem = mo; }
@@ -2459,13 +2550,13 @@ S::merge(
         ++ms.st_.cfl_; planl("!", p);
         const bool bw = eb->m_.knd_ == Z::mdir ? true : ea->m_.knd_ == Z::mdir ? false : o.prf_ == 'a' ? false : o.prf_ == 'l' ? true : eb->m_.mtm_ > ea->m_.mtm_;
         auto tk = [&](const QByteArray& q) { return A.x.find(q) || B.x.find(q) || used.count(q); };
-        if (!bw) { const QByteArray cc2 = cflnam(p, "copy", tk); used.insert(cc2); put(*eb, T, cc2); continue; }
+        if (!bw) { const QByteArray cc2 = cflnam(p, "copy", tk); used.insert(cc2); put(*eb, T, cc2); owner(fls, false); continue; }
         const QByteArray cn = cflnam(p, "first", tk);
         used.insert(cn);
         Z::jmbr j; j.m_ = ea->m_; j.m_.pth_ = cn;
         if (ea->m_.knd_ == Z::mfil && ea->m_.siz_) { j.jk_ = Z::jsam; j.ref_ = ea->m_.sha_; j.m_.ref_ = 1; } else j.jk_ = Z::jwrt;
         if (ea->m_.knd_ == Z::mfil && !ea->m_.siz_) { msr m; m.how = 2; bl.add(T, std::move(j), std::move(m)); } else bl.add(T, std::move(j));
-        put(*eb, T, p);
+        put(*eb, T, p, ea, eo, fls && eb->m_.mod_ == eo->m_.mod_ ? int(ea->m_.mod_) : -1);   // 1.2.4: with the mode the first alone gave
     }
     // the second copy's replicas. A record b wrote after the common commit names b's trees;
     // rebased onto the common commit, which both copies hold, its agreement comes across: the
@@ -2819,7 +2910,7 @@ S::remote(
             const rsl mr = merge(z, cache, cache + ".mine", o, &g);
             if (!mr.oky_ && !mr.msg_.contains("not copies")) return fail("our earlier commits (kept in " + cache + ".mine) could not be merged: " + mr.msg_);
             QFile::remove(cache + ".mine");
-            rs.st_.mrg_ += g.st_.mrg_; rs.st_.cfl_ += g.st_.cfl_;
+            rs.st_.mrg_ += g.st_.mrg_; rs.st_.cfl_ += g.st_.cfl_; rs.st_.mkp_ += g.st_.mkp_;
         }
     }
     // The folder synced against the cached copy.
@@ -2867,7 +2958,7 @@ S::remote(
         sts s2;
         const rsl r2 = sync(z, dir, cache, o, &s2, pln);
         if (!r2.oky_) return fail(r2.msg_);
-        rs.st_.put_ += s2.put_; rs.st_.rmv_ += s2.rmv_; rs.st_.cfl_ += s2.cfl_; rs.st_.mrg_ += s2.mrg_ + g.st_.mrg_;
+        rs.st_.put_ += s2.put_; rs.st_.rmv_ += s2.rmv_; rs.st_.cfl_ += s2.cfl_; rs.st_.mrg_ += s2.mrg_ + g.st_.mrg_; rs.st_.mkp_ += g.st_.mkp_ + s2.mkp_;
     }
     io.put("Q");
     p.closeWriteChannel();

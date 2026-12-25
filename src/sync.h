@@ -145,6 +145,7 @@ public:
         QString                                                    tsn_;                  //   that lock's name
         int                                                        npl_        = 0;       // written in clear, others being so
         QStringList                                                npn_;                  //   the first of them, by name
+        QStringList                                                mkp_;                  // 1.2.4: a mode or an owner given on both sides, and not the same: one kept, the other named here
     };
 
     // ---- One pass ----

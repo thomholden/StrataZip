@@ -391,31 +391,121 @@ quick(const chkf& chk, const QString& t, int step) {
         const auto le32 = [&](qint64 i) { return quint32(quint8(A[i])) | quint32(quint8(A[i + 1])) << 8 | quint32(quint8(A[i + 2])) << 16 | quint32(quint8(A[i + 3])) << 24; };
         for (qint64 i = 0; i + 29 <= A.size(); ++i)
             if (quint8(A[i + 8]) == 0x7F && le32(i) == 0 && le32(i + 4) == 16 && (i + 8) % step) pos.push_back(i + 8);
-        std::atomic<int> dis{0}, tot{0};
-        std::map<QString, int> kinds;
-        std::mutex mu;
-        QThreadPool pool;
-        pool.setMaxThreadCount(std::max(2, QThread::idealThreadCount()));
-        QtConcurrent::blockingMap(&pool, pos, [&](qint64 i) {
+        // One census: each change made alone, -v and -v --quick asked of the copy.
+        const auto cen = [&](const std::vector<std::pair<qint64, quint8>>& chg, QString& why, int& dis) {
+            std::atomic<int> nd{0};
+            std::map<QString, int> kinds;
+            std::mutex mu;
+            QThreadPool pool;
+            pool.setMaxThreadCount(std::max(2, QThread::idealThreadCount()));
+            QtConcurrent::blockingMap(&pool, chg, [&](const std::pair<qint64, quint8>& c) {
+                QByteArray b = A;
+                b[c.first] = char(quint8(b[c.first]) ^ c.second);
+                const QString f = a + QString(".w%1.%2").arg(c.first).arg(c.second);
+                wrall(f, b);
+                const out v = run({"-v", f}), q = run({"-v", "--quick", f});
+                QFile::remove(f);
+                if (!agree(v.rc, q.rc, q.o.contains("DAMAGED"))) {
+                    ++nd;
+                    std::lock_guard<std::mutex> g(mu);
+                    const auto say = [](const out& o) { return QString::fromLocal8Bit(o.o + o.e).section(": ", 1).simplified().left(110); };
+                    QString what;                         // and what each said, so a rare one can be followed
+                    for (const QByteArray& l : q.o.split('\n')) if (l.contains("BAD")) { what = "; " + QString::fromLocal8Bit(l).simplified().left(160); break; }
+                    kinds[QString("-v %1, quick %2 at %3 by %4 [-v: %5 | quick: %6%7]").arg(v.rc).arg(q.rc).arg(c.first).arg(c.second).arg(say(v), say(q), what)] += 1;
+                }
+            });
+            QStringList ks;
+            for (const auto& [k, c] : kinds) if (ks.size() < 6) ks << k;
+            why = ks.isEmpty() ? QString() : ": not " + ks.join(", ");
+            dis = nd.load();
+        };
+        const QString rrs = a.endsWith("cr.stz") ? "recovery records" : "no recovery records";
+        std::vector<std::pair<qint64, quint8>> chg;
+        for (const qint64 i : pos) chg.push_back({i, quint8(0x5a)});
+        QString why1;
+        int dis = 0;
+        cen(chg, why1, dis);
+        chk(dis == 0 && chg.size() > 50, QString("-v --quick against -v, a byte flipped at every %1th position of %2 (%3 bytes, %4): %5 of %6 agree%7")
+                .arg(step).arg(QFileInfo(a).fileName()).arg(A.size()).arg(rrs).arg(int(chg.size()) - dis).arg(chg.size()).arg(why1));
+        // One value a byte finds a header's faults by luck (the archive's id and its owner's name move what the
+        // value makes): so the length's low byte and the kind, in every record header of the journal, by every value
+        // (in the full tier; every step-th below it).
+        std::vector<std::pair<qint64, int>> hds;          // the records after the base's end: place, kind
+        bool past = false;
+        for (qint64 p = 10; p + 13 <= A.size();) {
+            const int m = quint8(A[p + 8]);
+            if (past) hds.push_back({p, m});
+            past = past || m == 0x7F;
+            p += 13 + qint64(le32(p + 4));
+        }
+        std::vector<std::pair<qint64, quint8>> hch;
+        for (const auto& h : hds) for (const int o : {4, 8}) for (int x = 1; x < 256; x += step <= 5 ? 1 : step) hch.push_back({h.first + o, quint8(x)});
+        QString why2;
+        cen(hch, why2, dis);
+        chk(dis == 0 && hds.size() > 8, QString("-v --quick against -v, the length and the kind in each of the %1 record headers of %2's journal (%3), by %4 values each: %5 of %6 agree%7")
+                .arg(hds.size()).arg(QFileInfo(a).fileName()).arg(rrs).arg(step <= 5 ? 255 : 255 / step + 1).arg(int(hch.size()) - dis).arg(hch.size()).arg(why2));
+        // A recovery record's length changed to what it would be with one head (as early builds wrote it): its second
+        // head, there, says two. Every commit is reached, and --repair gives the archive back.
+        int one = 0, okv = 0, okr = 0;
+        const QByteArray want = run({"--sums", a}).o;
+        for (const auto& h : hds) {
+            if (h.second != 3 || std::memcmp(A.constData() + h.first + 13, "HDRR", 4) != 0) continue;
+            const quint32 hl = 30 + 4 * (quint8(A[h.first + 13 + 20]) + quint8(A[h.first + 13 + 21])), sh = le32(h.first + 4) - hl;
             QByteArray b = A;
-            b[i] = char(b[i] ^ 0x5a);
-            const QString f = a + QString(".w%1").arg(i);
+            for (int i = 0; i < 4; ++i) b[h.first + 4 + i] = char(quint8(sh >> (8 * i)));
+            const QString f = a + ".one", g = a + ".rep";
             wrall(f, b);
-            const out v = run({"-v", f}), q = run({"-v", "--quick", f});
-            QFile::remove(f);
-            ++tot;
-            if (!agree(v.rc, q.rc, q.o.contains("DAMAGED"))) {
-                ++dis;
-                std::lock_guard<std::mutex> g(mu);
-                kinds[QString("-v %1, quick %2 at %3").arg(v.rc).arg(q.rc).arg(i)] += 1;
-            }
-        });
-        QStringList ks;
-        for (const auto& [k, c] : kinds) if (ks.size() < 6) ks << k;
-        chk(dis == 0 && tot > 50, QString("-v --quick against -v, a byte flipped at every %1th position of %2 (%3 bytes, %4): %5 of %6 agree%7")
-                .arg(step).arg(QFileInfo(a).fileName()).arg(A.size()).arg(a.endsWith("cr.stz") ? "recovery records" : "no recovery records")
-                .arg(tot - dis).arg(tot.load()).arg(ks.isEmpty() ? QString() : ": not " + ks.join(", ")));
+            QFile::remove(g);
+            ++one;
+            okv += run({"-v", f}).rc == 3 && !want.isEmpty() && run({"--sums", f}).o == want;
+            okr += run({"--repair", f, g}).rc == 0 && rdall(g) == A;
+        }
+        chk(one > 1 && okv == one && okr == one, QString("a recovery record's length changed to one head's, in each of the %1 of %2's journal (%3): every commit read (%4), and --repair gives the archive back byte for byte (%5)")
+                .arg(one).arg(QFileInfo(a).fileName()).arg(rrs).arg(okv).arg(okr));
     }
+}
+
+// A record's kind changed to one that would end the archive, or put its record aside, to a reader that believed it: 127 (the end),
+// 27 (the attic), 3 (a recovery record). One stream and a folder of several segments, with and without -r, every record of the base:
+// what -d gives with status 0 or 3 is all that went in, -v never says OK, and --quick never says better than -v.
+void
+falend(const chkf& chk, const QString& t) {
+    rnd r(24);
+    const QString d = t + "/fe";
+    for (int i = 0; i < 6; ++i) wrall(d + QString("/f%1.txt").arg(i), r.txt(9000));
+    QByteArray one;
+    for (int i = 0; i < 6; ++i) one += rdall(d + QString("/f%1.txt").arg(i));
+    wrall(t + "/fe.one", one);
+    int n = 0, wr = 0, okv = 0, hid = 0, rd = 0;
+    QStringList why;
+    for (const bool dir : {false, true}) for (const QString& pc : {QStringLiteral("0"), QStringLiteral("10")}) {
+        const QString a = t + "/fe.stz";
+        QFile::remove(a);
+        run({"-q", "-l", "4", "-b", "64", "-r", pc, "-c", dir ? d : t + "/fe.one", a});
+        const QByteArray A = rdall(a);
+        const auto le32 = [&](qint64 i) { return quint32(quint8(A[i])) | quint32(quint8(A[i + 1])) << 8 | quint32(quint8(A[i + 2])) << 16 | quint32(quint8(A[i + 3])) << 24; };
+        std::vector<qint64> at;
+        for (qint64 p = 10; p + 13 <= A.size(); p += 13 + qint64(le32(p + 4))) at.push_back(p);
+        for (const qint64 p : at) for (const int k : {127, 27, 3}) {
+            if (int(quint8(A[p + 8])) == k) continue;
+            QByteArray b = A;
+            b[p + 8] = char(k);
+            const QString f = t + "/fe.bad", o = t + "/fe.out";
+            wrall(f, b);
+            QFile::remove(o);
+            QDir(o).removeRecursively();
+            const out x = run({"-q", "-d", f, o}), v = run({"-v", f}), q = run({"-v", "--quick", f});
+            bool same = true;
+            if (dir) for (int i = 0; i < 6; ++i) same = same && rdall(o + QString("/f%1.txt").arg(i)) == rdall(d + QString("/f%1.txt").arg(i));
+            else same = rdall(o) == one;
+            ++n;
+            const bool w = (x.rc == 0 || x.rc == 3) && !same, h = v.rc == 1 && q.rc != 1;
+            wr += w; okv += v.rc == 0; hid += h; rd += x.rc == 3 && same;
+            if ((w || h || v.rc == 0) && why.size() < 4) why << QString("%1, -r %2, the record at %3, kind %4 read as %5: -d %6, -v %7, --quick %8").arg(dir ? "a folder" : "a stream", pc).arg(p).arg(int(quint8(A[p + 8]))).arg(k).arg(x.rc).arg(v.rc).arg(q.rc);
+        }
+    }
+    chk(n > 60 && rd > 5 && !wr && !okv && !hid, QString("a record whose kind reads as the end's, the attic's or a recovery record's (a stream and a folder, with and without -r, %1 changes): never less than went in without a refusal (%2), -v never OK (%3), --quick never better than -v (%4); %5 read whole through a copy%6")
+            .arg(n).arg(wr).arg(okv).arg(hid).arg(rd).arg(why.isEmpty() ? QString() : ": not " + why.join("; ")));
 }
 
 // Newest first: versions of a file at level 7, written newest first; the newest read back by -d (a
@@ -617,6 +707,7 @@ run(const chkf& chk, int ncm, int step) {
     const QString t = td.path();
     history(chk, t, ncm);
     small(chk, t);
+    falend(chk, t);
     newest(chk, t);
     userec(chk, t);
     suite(chk, t);

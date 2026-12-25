@@ -414,6 +414,8 @@ public:
         int                                                        rcv_        = -1;      // the recovery percentage, -1 not said
         qint64                                                     tim_        = 0;       // when it was made, ns since the epoch (UTC)
         int                                                        enc_        = 0;       // paths' encoding: 1 UTF-8 expected, 0 not said
+        bool                                                       now_        = false;   // R1e-2: owners kept out: said by --no-owners when it was made or compacted; what is written later has none, until --owners
+        bool                                                       nwa_        = false;   //   an amendment that says it afresh (--owners)
         int                                                        unk_        = 0;       // tags stepped over (a later version's)
         int                                                        bad_        = 0;       // copies found damaged
         // Decide Late: the record of use, a journal entry's amendment only (never the
@@ -1189,6 +1191,7 @@ public:
         int                                                        atd_        = 0;       //   and left out
         QString                                                    fld_;                  // what it folded, and where its summary is ("" none folded)
         QString                                                    sgx_;                  // R1a-3 (the eleventh pass): the last signature it dropped: whose, and how far it reached ("" none)
+        QStringList                                                nwl_;                  // R1e-2: with --no-owners: locks not open, by name: what they hold keeps its owners
     };
     // ---- R1e-1: what a lock is for ----
     // A lock says which paths it is for in a member of its own sealed attic, .stz-clm/<its id in hex>: everything
@@ -1327,7 +1330,7 @@ public:
     // read and hashed, so only content counts. Directories' times are not compared (they
     // move whenever their contents do); a directory an archive holds only implicitly (a path
     // under it, no member of its own) counts as there.
-    enum                                            dfk : quint8 { dadd = 0, ddel = 1, dchg = 2, dtyp = 3, dprm = 4 };
+    enum                                            dfk : quint8 { dadd = 0, ddel = 1, dchg = 2, dtyp = 3, dprm = 4, dowr = 5 };
     struct                                          dif {
         QByteArray                                                 pth_;
         dfk                                                        knd_        = dchg;
@@ -1341,6 +1344,7 @@ public:
         int                                                        chg_        = 0;
         int                                                        typ_        = 0;
         int                                                        prm_        = 0;
+        int                                                        owr_        = 0;       // R1e-2: their owner alone, where both sides know one (setnown: not looked at)
         int                                                        sam_        = 0;       // paths the same on both sides
         int                                                        tim_        = 0;       // of chg_, by time alone
         int                                                        hsh_        = 0;       // files read and hashed
@@ -1534,6 +1538,20 @@ public:
     void                                            setexc(const QStringList& g);
     // --no-owners: no member written carries an owner (numbers or names), so the bit is not set.
     void                                            setnown(bool f) { nown_ = f; }
+    // R1e-2: --owners: an archive that keeps them out (prp::now_) records them again. nownof: whether what this
+    // object writes into an archive of these properties has none.
+    void                                            setyown(bool f) { yown_ = f; }
+    bool                                            getnown() const { return nown_; }
+    bool                                            getyown() const { return yown_; }
+    bool                                            nownof(const prp& p) const { return nown_ || (p.now_ && !yown_); }
+    // A file's owner as this machine has it (numbers, and the names it knows them by), put into x; whether two members'
+    // owners are the same: by name where both have one, else by number (the rule --same-owner gives back by); an owner in
+    // words; and one put in another's place.
+    static void                                     ownput(mbr& x, quint32 uid, quint32 gid);
+    static void                                     ownfgt();       // the names looked up so far, forgotten (a watch runs for months)
+    static bool                                     ownsam(const mbr& a, const mbr& b);
+    static QString                                  ownstr(const mbr& x);
+    static void                                     owncpy(mbr& x, const mbr& from);
     // -c --shards: only the members whose path this keeps are archived (a directory is
     // kept when it is, or when a kept member lies under it); unset, all.
     void                                            setshf(std::function<bool(const QByteArray&)> f) { shf_ = std::move(f); }
@@ -1869,6 +1887,7 @@ private:
     bool                                            str_        = false;    // R1a: --strict: what would be left out refuses the run, before writing
     int                                             mnw_        = 0;        // R1a: 0 network and FUSE mounts left out, 1 every mount entered, 2 none
     bool                                            nown_       = false;    // --no-owners
+    bool                                            yown_       = false;    // R1e-2: --owners
     std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)
     catfn                                           ctl_;                                // setcatlod
     bool                                            spr_        = false;                 // setspread

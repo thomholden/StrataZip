@@ -124,6 +124,29 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **A compaction after `--seal`** takes the sealed path out of the sync's own records, which could keep its name and up
   to 1 MiB of its text in clear (1.2.3, below).
 - **`--unseal` of a path on a mount** works again: builds of `main` of 23 December refused it.
+- **A one-way `--sync` keeps owners, so a user name now enters an archive a sync writes.** `-c` recorded each file's owner, but a
+  file a later sync changed lost its own, a new one never had one, and a `chown` was not seen: restored as root, they came back
+  as root's. Now `--sync` and `--watch`, one way, record owners as `-c` does: the numbers, and the user's and the group's
+  name. For a sealed path they are under the seal. What was archived without an owner gets one at the next sync, in a commit with no file
+  data: 40 bytes a path on a tree of 6,237 (3.4% of its archive), until a compaction folds it. An archive that held none
+  says so when they enter (`ownaddnte`). An owner is the same by name, whatever its number.
+  **To keep them out: `--no-owners`**, which an archive now remembers when it is made or compacted with it: no later sync, nor the
+  drive, puts them in (a `chown` on that drive is refused, as on FAT), until `--owners`. If an archive of yours should hold no
+  names, `--compact <archive> --no-owners` once; an archive an older version made with `--no-owners` does not know it. 1.2.3
+  reads and extracts such an archive, owners included. A sync both ways is as it was: it looks at no owner.
+- **`--diff` shows an owner that differs** where both sides know one: `O`, status 1, and in the tables and JSON;
+  `--no-owners` leaves owners out of it.
+- **Damaged record lengths** (also in 1.2.4, below): a length asks for no memory the file does not have; a recovery
+  record's second head outweighs its stated length; `-v --quick` says what `-v` says of a journal's record headers.
+- **A record taken for the archive's end** (also in 1.2.4, below): a damaged kind byte could leave files out without a word.
+- **Permissions kept through a merge, and owners** (also in 1.2.4, below). A sync both ways and `--merge` settle a file's
+  content and its permissions each on its own, so a file made private on one side while it was edited on the other is both; it went
+  back to its old permissions, and nothing said so. `--merge` carries an owner changed in the second copy alone. What both gave, and
+  not the same, is settled for the first copy (or the folder), and the other is named (`mbrkptwrn`). An owner alone does not bring
+  back a file the other side deleted.
+- **The drive says when a file it seals was already committed in clear** (an editor that syncs its new file before renaming it
+  over the sealed one), once for the path, as `--seal` does (`selcpywrn`): that copy stays until `--compact`.
+- **`--get <archive> <path> -`** of a path that is not there says so, with status 1; it said that a folder cannot go to standard output.
 - **No option is dropped without a word.** An option is taken where its command can keep it, and refused
   (status 2, nothing written) where it cannot, naming the commands it goes with. Before, most were
   ignored, and some of that did harm:
@@ -172,6 +195,45 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **On a Mac**, a refusal the privacy settings could have made names them as the likely
   cause (a file locked by its flags is named as that), and what comes out of a downloaded
   archive carries its quarantine, as with Archive Utility.
+
+## 1.2.4 (2026-12-25)
+
+Three faults, each in every 1.2 release. **A sync both ways, or `--merge`, could drop a change of permissions, so a file made
+private could become readable again. A damaged record could be taken for the archive's end, and files after it left out
+without a word.** And a damaged length was believed too far. The format is unchanged. Please update.
+
+- **A file's content and its permissions are settled each on its own.** Where one synced folder changed a file's permissions and
+  another edited it before the next sync, a text was merged and the permissions were not: a file set to `600` in one
+  folder was `644` again in both, and nothing said so. A file that is not text, or is over 1 MiB, was called a conflict, and the version left in
+  place had the old permissions. `--merge` of two copies of an archive did the same. What one side alone changed
+  now stands, the edit and the permissions both, and that is no conflict. Two different edits still are one (or are merged, where they are
+  text); the file in place then has the permissions one side alone gave it. Where both changed them, and not to the same,
+  the folder's (in `--merge`, the first copy's) are kept, and the other's are named in a warning.
+- **An owner through `--merge`.** An owner changed in the second copy alone (by `chown` on a drive, or with its text edited in
+  the first) was dropped, and the command still said that everything in the second copy was in the first. It comes across now, by the
+  same rule, and that line says so where something was not kept.
+- **A record taken for the archive's end.** Each record in an archive says its kind in one byte. If that byte was damaged to one
+  particular value, the record was taken for the end, and what came after it was left out: a folder came back without some of its
+  files, with the words "nothing is lost" (exit status 3), and a single large file came back cut short, which `-v` called OK. With
+  another value, some of a folder's files were left out with status 0 (`-v` did say NEEDS REPAIR). `--repair` could leave them out too. It takes one value
+  of the 255 a damaged byte can have, in one byte of a record, and no single flipped bit can do it. The end is now
+  known by more than its kind; what the archive's recovery records can give back is read through them, and anything else is refused.
+- **A damaged length, asked for in memory.** One changed byte in the length of an archive's first record made every command
+  ask for up to 4 GB before it looked at the file's size, and in a recovery record's made `-v` do so. With less memory than
+  that the command was stopped; with enough it went on, and its answer was right. The size is looked at first now.
+- **A recovery record whose length was damaged to one particular value** hid the commits after it: they were whole, and the
+  archive was read as it stood before them, called damaged. `--repair` did not bring them back, or wrote the wrong length as if it
+  were right. The commits are read now, and `--repair` gives the archive back byte for byte.
+- **`-v --quick` says what `-v` says** about a damaged record header in the journal. It could say FAIL where nothing was lost and
+  `--repair` mends it; and, where a second byte elsewhere in the same commit was changed too, NEEDS REPAIR where a file was lost. If
+  you check archives with `--quick` alone, check them once with `-v`.
+
+**If an earlier 1.2 said NEEDS REPAIR of an archive**, run `-v` and `--repair` again with this one, on the archive as it was
+before that repair if you still have it.
+
+**To see whether a file's permissions were affected**: `--log <archive> <path>` names the commits that changed it since the last
+compaction, and `--list <archive> --at <commit>` shows the permissions it had at each. `chmod` it again, and the next sync
+carries that to the other folders.
 
 ## 1.2.3 (2026-12-24)
 

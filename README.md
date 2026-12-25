@@ -301,7 +301,8 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
 
 ### Sync
 
-- `--sync <dir> <archive>` puts what changed in a folder into the archive as one commit;
+- `--sync <dir> <archive>` puts what changed in a folder into the archive as one commit, each
+  file's owner with it, user and group names included (`--no-owners`: none);
   `--two-way` keeps several folders and the archive in step through it: one change
   propagates, the same change converges, texts merge, other conflicts keep both (the
   second as `name.stz-conflict-<date>-<time>-<side>`, then `-2`, `-3` if that is taken).

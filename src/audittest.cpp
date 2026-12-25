@@ -301,12 +301,92 @@ claims(const chkf& chk) {
     chk(o2 && h.isEmpty(), QString("R1e a file sealed in an archive a folder is synced with both ways: after a compaction its name and text are nowhere without the key, the sync's records among them") + (h.isEmpty() ? QString() : ": " + h));
 }
 
+// R1e-2 (22.140): a one-way sync's owners: which are the same, what fills them, what keeps them out, and where
+// a name may be read. The owners are a test switch's (STRATAZIP_OWNER), so the names are none of this machine's.
+void
+owners(const chkf& chk) {
+    auto mb = [](quint32 u, quint32 g, const char* un, const char* gn) { Z::mbr m; m.own_ = true; m.uid_ = u; m.gid_ = g; m.usr_ = un; m.grp_ = gn; return m; };
+    const Z::mbr a = mb(1000, 100, "bob", "users"), non;
+    chk(Z::ownsam(a, mb(1001, 200, "bob", "users")) && !Z::ownsam(a, mb(1000, 100, "ann", "users")) && !Z::ownsam(a, mb(1000, 100, "bob", "staff")) && Z::ownsam(a, mb(1000, 100, "", ""))
+        && !Z::ownsam(a, mb(1001, 100, "", "users")) && Z::ownsam(mb(7, 7, "", ""), mb(7, 7, "", "")) && !Z::ownsam(a, non) && Z::ownsam(non, non),
+        "R1e owners: the same by name where both have one, whatever the numbers; else by number; known and not known are not the same");
+
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", x = D + "/x.stz", s = D + "/s.stz", pw = D + "/pw";
+    stratazip::sel::sbf s1(6);
+    std::memcpy(s1.dat(), "owners", 6);
+    const QStringList k{"--pwfile", pw};
+    const QStringList wren{"STRATAZIP_OWNER=5150:5250:wrenfordham:tillerhouse"}, wren2{"STRATAZIP_OWNER=6150:6250:wrenfordham:tillerhouse"}, num{"STRATAZIP_OWNER=5150:5250::"}, larch{"STRATAZIP_OWNER=5150:5250:larchminster:tillerhouse"};
+    bool ok = put(pw, "owners\n") && put(t + "/open/a.txt", "open\n") && put(t + "/open/empty", "") && put(t + "/vault/b.txt", "sealed\n") && QFile::link("a.txt", t + "/open/l");
+    auto sync = [&](const QString& arc, const QStringList& env, const QStringList& more = {}) { return run(QStringList{"--sync", t, arc} + more, env); };
+    // how many paths a sync wrote by their owner alone, -1 if it said none; and that it wrote no file data and nothing else
+    auto alone = [](const out& r) { const int i = r.e.indexOf(" by their owner alone; 0 bytes in"); return r.rc != 0 ? -2 : !r.e.contains("0 new, 0 changed (0 patched), 0 same data, 0 deleted;") ? -3 : i < 0 ? 0 : r.e.left(i).mid(r.e.left(i).lastIndexOf(' ') + 1).toInt(); };
+    auto who = [&](const QString& arc, const QStringList& more = {}) {   // the names in an archive, one line each kind
+        std::map<QByteArray, int> n;
+        for (const QByteArray& l : run(QStringList{"--list", arc, "--jsonl"} + more).o.split('\n')) { const QJsonObject o = QJsonDocument::fromJson(l).object(); if (!o.isEmpty()) ++n[(o["user"].toString() + ":" + o["group"].toString() + ":" + (o["uid"].isNull() ? QString() : QString::number(o["uid"].toInt()))).toUtf8()]; }
+        QByteArray r;
+        for (const auto& [w, c] : n) r += (r.isEmpty() ? "" : " ") + w + "=" + QByteArray::number(c);
+        return r;
+    };
+    // an archive an older sync made (no owners, and no word of keeping them out): the test switch's trees have none
+    ok = ok && run({"-c", t, x, "-q"}, {"STRATAZIP_NOOWN=1"}).rc == 0;
+    const QByteArray w0 = who(x);
+    const out p = sync(x, num, {"-n"}), f1 = sync(x, num), f1b = sync(x, num), f2 = sync(x, wren), f3 = sync(x, wren2), f4 = sync(x, num), f5 = sync(x, larch);
+    chk(ok && w0 == "::=6" && alone(p) == 6 && p.o.count("\nO ") + p.o.startsWith("O ") == 6 && alone(f1) == 6 && f1.e.contains("6 path(s) get their owners recorded") && f1.e.contains("[ownaddnte]") && alone(f1b) == 0 && !f1b.e.contains("ownaddnte"),
+        QString("R1e owners: an archive with none (%1): the next one-way sync records every path's (%2), no file data, a note that names enter; the one after finds nothing (%3)").arg(QString::fromUtf8(w0)).arg(alone(f1)).arg(alone(f1b)));
+    chk(alone(f2) == 6 && !f2.e.contains("ownaddnte") && alone(f3) == 0 && alone(f4) == 0 && alone(f5) == 6 && who(x) == "larchminster:tillerhouse:5150=6",
+        QString("R1e owners: a number that has a name now: recorded (%1); the same names under other numbers: nothing (%2); a machine that has no names for them: nothing (%3); another name: recorded (%4)").arg(alone(f2)).arg(alone(f3)).arg(alone(f4)).arg(alone(f5)));
+
+    // kept out: said when the archive is made or compacted, kept to by later syncs and compactions, undone by --owners
+    const QString n = D + "/n.stz", m = D + "/m.stz";
+    ok = run({"-c", t, n, "-q", "--no-owners"}, wren).rc == 0;
+    const out g1 = sync(n, wren), gi = run({"--info", n, "--json"});
+    ok = ok && put(t + "/open/new", "new\n");
+    const out g2 = sync(n, wren), g3 = run({"--compact", n}, wren), g4 = sync(n, wren);
+    const QByteArray wn = who(n);
+    const out h1 = sync(n, wren, {"--owners"}), h2 = sync(n, wren);
+    chk(ok && alone(g1) == 0 && gi.o.contains("\"owners_kept_out\": true") && g2.rc == 0 && g2.e.contains("1 new,") && g3.rc == 0 && alone(g4) == 0 && wn == "::=7",
+        QString("R1e owners: an archive made with --no-owners keeps them out: a plain sync adds none, nor a compaction, nor the sync after it (%1)").arg(QString::fromUtf8(wn)));
+    chk(alone(h1) == 7 && !h1.e.contains("ownaddnte") && alone(h2) == 0 && who(n) == "wrenfordham:tillerhouse:5150=7" && run({"--info", n, "--json"}).o.contains("\"owners_kept_out\": false"),
+        QString("R1e owners: --owners records them again (%1), and the next plain sync keeps to it").arg(alone(h1)));
+    ok = QFile::copy(x, m) && run({"--compact", m, "--no-owners", "-q"}).rc == 0;
+    const out i1 = sync(m, wren), i2 = run({"--compact", m, "--owners"}), i3 = sync(m, wren);
+    const auto nm = stratazip::aud::ins({"larchminster", "tillerhouse"}, {});
+    QString w1;
+    ok = ok && put(t + "/open/z", "z\n") && run({"--compact", m, "--no-owners", "-q"}).rc == 0;
+    const bool gon = stratazip::aud::fnd(m, nullptr, stratazip::aud::ins({"wrenfordham", "larchminster", "tillerhouse"}, {}), w1).empty() && w1.isEmpty();
+    chk(ok && i1.rc == 0 && !i1.e.contains("owner alone") && i2.rc == 0 && alone(i3) == 7 && gon, QString("R1e owners: --compact --no-owners takes them out (nowhere in the archive after it) and keeps them out; --compact --owners undoes it (%1)").arg(alone(i3)));
+
+    // under the seal: a sealed path's owner is read with the key alone; one in clear is, as before, in clear
+    ok = run({"-c", t, s, "-q"}, {"STRATAZIP_NOOWN=1"}).rc == 0 && run(QStringList{"--seal", s, "vault", "--lock", "L", "--kdf", "interactive"} + k).rc == 0 && run(QStringList{"--compact", s, "-q"} + k).rc == 0;
+    ok = ok && QDir(t + "/open").removeRecursively() && run(QStringList{"--sync", t, s, "-q", "--no-owners", "--confirm-deletions"} + k).rc == 0;
+    const out j1 = sync(s, wren, k);
+    const auto nw = stratazip::aud::ins({"wrenfordham", "tillerhouse"}, {});
+    const QString e1 = stratazip::aud::chk(s, ring(&s1), nw);
+    ok = ok && run({"--compact", s, "-q"}).rc == 0;       // the lock shut
+    const QString e2 = stratazip::aud::chk(s, ring(&s1), nw);
+    ok = ok && put(t + "/vault/c.txt", "later\n") && sync(s, wren, k).rc == 0 && run(QStringList{"--compact", s, "-q"} + k).rc == 0;
+    const QString e3 = stratazip::aud::chk(s, ring(&s1), nw);
+    chk(ok && alone(j1) == 2 && e1.isEmpty() && e2.isEmpty() && e3.isEmpty(), QString("R1e the seal's rule: the owners a sync records for sealed paths, user and group: nowhere without the key, in the journal and after a compaction with the lock shut and with it open") + (e1.isEmpty() && e2.isEmpty() && e3.isEmpty() ? QString() : ": " + e1 + e2 + e3));
+    ok = put(t + "/clear.txt", "clear\n") && sync(s, larch, k + QStringList{"--plain-ok"}).rc == 0;
+    chk(ok && stratazip::aud::chk(s, ring(&s1), nm).startsWith("found without the key"), "R1e the seal's rule, the control: beside them a path in clear: its owner is found without the key");
+
+    // two copies grown apart: an owner only one of them changed comes across, with the other's content
+    const QString c1 = D + "/c1.stz", c2 = D + "/c2.stz", v = D + "/v";
+    ok = put(v + "/f", "one\n") && put(v + "/g", "one\n") && put(v + "/h", "") && run({"-c", v, c1, "-q"}, wren).rc == 0 && QFile::copy(c1, c2) && run({"--sync", v, c2, "-q"}, larch).rc == 0
+        && put(v + "/f", "two, and longer\n") && run({"--sync", v, c1, "-q"}, wren).rc == 0;
+    const out mg = run({"--merge", c1, c2});
+    chk(ok && mg.rc == 0 && who(c1) == "larchminster:tillerhouse:5150=3" && run({"--get", c1, "f", "-"}).o == "two, and longer\n" && mg.e.contains("everything in it is in"),
+        QString("R1e --merge: an owner only the second copy changed comes across, and the first's new content stays (%1)").arg(QString::fromUtf8(who(c1))));
+}
+
 void
 run(const chkf& chk) {
     tables(chk);
     words(chk);
     audit(chk);
     claims(chk);
+    owners(chk);
 }
 
 }  // namespace r01

@@ -399,6 +399,17 @@ S::slftst(
         const QByteArray m = rd(A + "/merge.txt");
         chk(c2.rc == 0 && count(c2.e, "merged") == 1 && m.contains("edited on A") && m.contains("edited on B") && man(A) == man(B) && cfls(A).isEmpty(),
             "two edits of a text, apart: merged by diff3 against the base the archive holds, the result on both sides, no conflict copy");
+        // R1e-2: and the permissions one of them gave it: a file made private on one side stays so
+        const QFile::Permissions prv = QFile::ReadOwner | QFile::WriteOwner, all = prv | QFile::ReadGroup | QFile::ReadOther;
+        auto pm = [](const QString& f) { return QFile::permissions(f) & (QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther); };
+        QFile::setPermissions(A + "/merge.txt", all); sy(A); sy(B);
+        const QByteArray m0 = rd(A + "/merge.txt");
+        QFile::setPermissions(B + "/merge.txt", prv); sy(B);
+        wrt(A + "/merge.txt", m0 + "one line more\n");
+        QFile::setPermissions(A + "/merge.txt", all);
+        const cli c5 = sy(A); sy(B);
+        chk(c5.rc == 0 && count(c5.e, "merged") == 1 && pm(A + "/merge.txt") == prv && pm(B + "/merge.txt") == prv && rd(B + "/merge.txt").endsWith("one line more\n"),
+            "a text made private on one side and edited on the other: private on both, the edit on both");
     }
     {
         // the same, across a compaction: the archive no longer holds the base, the folder's store does

@@ -1681,6 +1681,11 @@ public:
     int setattr(std::uint64_t ino, const stratazip::mnt::sat& s, stratazip::mnt::att& a) override {
         if (!held(ino)) return ENOENT;
         nod& n = nds_[ino];
+        // R1e-2: an archive that keeps owners out keeps no chown either: refused, as FAT refuses one, not lost at the unmount
+        if ((s.huid || s.hgid) && x_.prp_.now_) {
+            const quint32 u = n.own ? n.uid : quint32(getuid()), g = n.own ? n.gid : quint32(getgid());
+            if ((s.huid && s.uid != u) || (s.hgid && s.gid != g)) return EPERM;
+        }
         if (s.hsiz) {
             if (n.knd == Z::mdir) return EISDIR;
             if (n.knd != Z::mfil) return EINVAL;
@@ -1692,7 +1697,7 @@ public:
         if (s.hmtm) { n.mtm = s.mtm; n.dty = true; }
         // chown. The kernel has checked who may (default_permissions); a side not given keeps
         // what it showed, so a member without owners takes the mounter's for the other.
-        if (s.huid || s.hgid) {
+        if ((s.huid || s.hgid) && !x_.prp_.now_) {
             if (!n.own) { n.uid = quint32(getuid()); n.gid = quint32(getgid()); n.own = true; }
             if (s.huid) n.uid = s.uid;
             if (s.hgid) n.gid = s.gid;
@@ -1762,7 +1767,14 @@ public:
             nds_[npar].kid.erase(j);
             unname(old);
         }
-        if (nds_[id].trk < 0) if (const int t = trkfor(npar, b); t >= 0) { int x = 0, y = 0; mark(id, t, x, y); }   // R1e-1: over a name a lock is for (an editor's save): sealed there
+        if (nds_[id].trk < 0) if (const int t = trkfor(npar, b); t >= 0) {   // R1e-1: over a name a lock is for (an editor's save): sealed there
+            // R1e-2: what a commit (an editor's fsync) had already put in clear stays there until a compaction: said, once a path
+            const int k = clrcmt(id);
+            const QByteArray d = pthof(npar), q = (d.isEmpty() ? QByteArray() : d + "/") + QByteArray(b.data(), qsizetype(b.size()));
+            if (k && clrsd_.insert(q).second) log << stratazip::cod::cer("selcpywrn", Z::escnam(q) + ": sealed now, but " + (nds_[id].knd == Z::mdir ? QString("%1 path(s) of it were").arg(k) : QStringLiteral("it was"))
+                + " committed in clear before it had this name (an fsync, or the commit interval): that copy stays in the archive until --compact (said once for this path)");
+            int x = 0, y = 0; mark(id, t, x, y);
+        }
         nds_[par].kid.erase(a);
         nds_[npar].kid[b] = id;
         nds_[id].nam = b; nds_[id].par = npar;
@@ -2136,6 +2148,14 @@ private:
     // it, so what is made there is sealed as it is in a sealed folder; a name a lock is for is sealed wherever it is.
     int                                         top_    = -1;
     bool                                        tsd_    = false;    // a refusal at the top said already
+    std::set<QByteArray>                        clrsd_;             // R1e-2: paths said to have a copy in clear
+    // R1e-2: how many files, links and folders of a node a commit has put in the plain tree.
+    int clrcmt(std::uint64_t id) const {
+        const nod& n = nds_[id];
+        int k = n.cmt && n.ctr < 0 ? 1 : 0;
+        for (const auto& [m, c] : n.kid) k += clrcmt(c);
+        return k;
+    }
     bool                                        cln_    = false;    // a lock open names paths (not only everything)
     void settop() {
         zip_.clmrd(f_, x_);
@@ -6454,12 +6474,13 @@ difcmd(const Zc& z, const QString& a, const QString& b, bool hsh, bool jsn, QIOD
     if (!r.oky_) { if (sum) *sum = "error: " + r.msg_; else if (r.cod_) return sayout(err, r.cod_, r.msg_); else err << "error: " << r.msg_ << "\n"; return 2; }
     QFile so;
     if (!o) { opn(so, stdout, QIODevice::WriteOnly); o = &so; }
-    static const char ltr[5] = {'A', 'D', 'M', 'T', 'P'};
-    static const char* const wrd[5] = {"added", "removed", "changed", "kind", "permissions"};
+    static const char ltr[6] = {'A', 'D', 'M', 'T', 'P', 'O'};
+    static const char* const wrd[6] = {"added", "removed", "changed", "kind", "permissions", "owner"};
     if (tb) {                                             // R1a-2: a row a change, each side's fields beside the other's
         namespace T = stratazip::tab;
         std::vector<QByteArray> c = {"path", "change", "by_time"};
         for (const char* s : {"old_", "new_"}) for (const char* f : {"kind", "size", "mode", "mtime", "sha256", "target"}) c.push_back(QByteArray(s) + f);
+        for (const char* s : {"old_", "new_"}) for (const char* f : {"uid", "gid", "user", "group"}) c.push_back(QByteArray(s) + f);   // R1e-2
         c.push_back("escaped");
         T::wrt w(*o, tb, c, true);
         for (const Zc::dif& f : l) {
@@ -6475,6 +6496,13 @@ difcmd(const Zc& z, const QString& a, const QString& b, bool hsh, bool jsn, QIOD
             };
             side(f.a_, f.knd_ != Zc::dadd);
             side(f.b_, f.knd_ != Zc::ddel);
+            auto ownr = [&](const Zc::mbr& m, bool is) {
+                is = is && m.own_;
+                v.push_back(is ? T::num(m.uid_) : T::val()); v.push_back(is ? T::num(m.gid_) : T::val());
+                v.push_back(is && !m.usr_.isEmpty() ? T::nam(m.usr_) : T::val()); v.push_back(is && !m.grp_.isEmpty() ? T::nam(m.grp_) : T::val());
+            };
+            ownr(f.a_, f.knd_ != Zc::dadd);
+            ownr(f.b_, f.knd_ != Zc::ddel);
             w.row(v);
         }
     } else if (jsn) {
@@ -6486,6 +6514,11 @@ difcmd(const Zc& z, const QString& a, const QString& b, bool hsh, bool jsn, QIOD
             if (m.knd_ == Zc::mlnk) x["target"] = QFile::decodeName(m.lnk_);
             if (m.mtm_) x["mtime_ns"] = QString::number(m.mtm_);          // a string: a double would lose the nanoseconds
             if (m.mod_) x["mode"] = QString::number(m.mod_ & 07777, 8);
+            if (m.own_) {                                 // R1e-2
+                x["uid"] = double(m.uid_); x["gid"] = double(m.gid_);
+                if (!m.usr_.isEmpty()) x["user"] = QString::fromUtf8(m.usr_);
+                if (!m.grp_.isEmpty()) x["group"] = QString::fromUtf8(m.grp_);
+            }
             bool h = false;
             for (quint8 c : m.sha_) h = h || c;
             if (m.knd_ == Zc::mfil && (h || m.siz_ == 0)) x["sha256"] = QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(m.sha_.data()), 32).toHex());
@@ -6512,6 +6545,7 @@ difcmd(const Zc& z, const QString& a, const QString& b, bool hsh, bool jsn, QIOD
             ln += unk ? '?' : ltr[f.knd_]; ln += ' '; ln += p;
             if (m.knd_ == Zc::mdir) ln += '/';
             if (f.knd_ == Zc::dprm) ln += " (" + QByteArray::number(f.a_.mod_ & 07777, 8) + " -> " + QByteArray::number(f.b_.mod_ & 07777, 8) + ")";
+            if (f.knd_ == Zc::dowr) ln += (" (" + Zc::ownstr(f.a_) + " -> " + Zc::ownstr(f.b_) + ")").toUtf8();   // R1e-2
             if (f.tim_) ln += " (same size, another time)";
             if (unk) ln += " (perhaps under a lock not open)";
             if (f.knd_ == Zc::dtyp) ln += " (" + knd(f.a_.knd_).toLatin1() + " -> " + knd(f.b_.knd_).toLatin1() + ")";
@@ -6520,8 +6554,8 @@ difcmd(const Zc& z, const QString& a, const QString& b, bool hsh, bool jsn, QIOD
     }
     size_t ua = 0, ud = 0;                                // R1a: perhaps under a lock not open, not counted as added or removed
     for (const Zc::dif& f : l) { if (f.knd_ == Zc::dadd && lka) ++ua; if (f.knd_ == Zc::ddel && lkb) ++ud; }
-    const QString s = QString("%1 added, %2 removed, %3 changed%4, %5 of another kind, %6 in permissions only; %7 the same; compared %8%9")
-        .arg(d.add_ - int(ua)).arg(d.del_ - int(ud)).arg(d.chg_).arg(d.tim_ ? QString(" (%1 by time alone)").arg(d.tim_) : QString()).arg(d.typ_).arg(d.prm_).arg(d.sam_).arg(d.how_)
+    const QString s = QString("%1 added, %2 removed, %3 changed%4, %5 of another kind, %6 in permissions only%7; %8 the same; compared %9%10")
+        .arg(d.add_ - int(ua)).arg(d.del_ - int(ud)).arg(d.chg_).arg(d.tim_ ? QString(" (%1 by time alone)").arg(d.tim_) : QString()).arg(d.typ_).arg(d.prm_).arg(d.owr_ ? QString(", %1 by their owner alone").arg(d.owr_) : QString()).arg(d.sam_).arg(d.how_)
         .arg(d.skp_ ? QString("; %1 left out (not files, directories or links)").arg(d.skp_) : QString())
         + (ua + ud ? QString("; %1 perhaps under a lock not open").arg(ua + ud) : QString());
     if (sum) *sum = s; else err << s << "\n";
@@ -7944,6 +7978,7 @@ mainrun(int argc, char* argv[]) {
     bool ixf = false, snp = false, brf = false;
     QStringList ats;                                      // --at, in order (--diff: the old side, then the new)
     bool qck = false, nown = false, rbk = false;          // --quick, --no-owners, --read-back
+    bool yown = false;                                    // R1e-2: --owners
     int grpa = 0;                                         // --group-alike 1, --no-group-alike -1
     QStringList refs;                                     // --ref
     int shn = 0;                                          // --shards
@@ -8071,6 +8106,7 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--embed-refs")              mod = "ER";              // carry the reference files used inside the archive
         else if (a == "--quick")                   qck = true;               // -v --quick
         else if (a == "--no-owners")               nown = true;              //
+        else if (a == "--owners")                  yown = true;              // R1e-2
         else if (a == "--group-alike")             grpa = 1;                 // near-copies grouped tree-wide, at any level
         else if (a == "--no-group-alike")          grpa = -1;                //   never (the default at levels 7 to 10)
         else if (a == "--read-back")               rbk = true;               //
@@ -8258,6 +8294,8 @@ mainrun(int argc, char* argv[]) {
         }
         if (!lck.isEmpty() && !spw && pwfile.isEmpty() && kys.isEmpty() && tos.isEmpty() && mod != "s" && mod != "R" && mod != "O" && mod != "E" && !ukn)
             return say("optmisusg", "--lock names the lock to open: it needs -p, --pwfile or --key");
+        if (nown && yown) return say("optcmbusg", "--no-owners and --owners say the opposite: one of them");   // R1e-2
+        if (yown && so.two_) return say("optcmbusg", "--owners does nothing with --two-way: a sync both ways records no owners");
         if (snp && brf) return say("optcmbusg", "--snippets reads the index's lines, and --brute reads no index: one of them");
         if (mod == "R" && (rpw || !rks.isEmpty()) && (apw || !tos.isEmpty())) return say("optcmbusg", "--relock adds a way in or removes one: one at a time (add first, so the lock is never left without)");
         if (sun && spw && pwfile.isEmpty()) return say("optcmbusg", "--unit: a service cannot be asked for a password: --pwfile <f> in place of -p");
@@ -8342,6 +8380,7 @@ mainrun(int argc, char* argv[]) {
     so.str_ = strict; so.mnw_ = mnw;
     zip.setpad(pad);                                      //
     zip.setnown(nown);                                    // --no-owners
+    zip.setyown(yown);                                    // R1e-2: --owners
     zip.setgrp(grpa);                                     //
     for (const QString& r : refs) { const QString e = zip.addref(r); if (!e.isEmpty()) return saye(e, 2); }   // batch 5: by its code
     zip.setrus(rres);
@@ -8724,6 +8763,7 @@ mainrun(int argc, char* argv[]) {
             if (s.new_) err << "made; ";
             err << s.add_ << " new, " << s.chg_ << " changed (" << s.pat_ << " patched), " << s.sam_ << " same data, " << s.del_ << " deleted";
             if (so.two_ || mod == "MG") err << "; into the folder " << s.put_ << " written, " << s.rmv_ << " removed; " << s.cnv_ << " converged, " << s.mrg_ << " merged, " << s.cfl_ << " conflicts kept";
+            if (s.own_) err << "; " << s.own_ << " by their owner alone";   // R1e-2
             if (s.grw_) err << "; " << s.grw_ << " only grew (their new bytes alone)";
             if (s.skp_) err << "; " << s.skp_ << " changed during the pass, left for the next";
             if (s.lkd_) err << "; " << s.lkd_ << " under locks not open, left";
@@ -8762,7 +8802,7 @@ mainrun(int argc, char* argv[]) {
             else if (g.pfx_) rpt << pos[0] << " was a prefix of " << pos[1] << ": its " << g.tb_ << " commit(s) appended as they are\n";
             else report(g.st_, QString("merged (common commit #%1; %2 commit(s) in the first after it, %3 in the second)").arg(g.com_).arg(g.ta_).arg(g.tb_));
             newprn(g.st_);                                  // R1e-1
-            if (!so.dry_ && !g.non_) rpt << pos[1] << " can go: everything in it is in " << pos[0] << "\n";
+            if (!so.dry_ && !g.non_) rpt << pos[1] << " can go: everything in it is in " << pos[0] << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n";   // R1e-2
             return cflprn(g.st_);
         }
         if (mod == "WA") {
@@ -8806,7 +8846,7 @@ mainrun(int argc, char* argv[]) {
                 Sn::mgs g;
                 const auto r = Sn::merge(zip, pos[1], fk, so, &g);
                 if (!r.oky_) say("frkskpnte", fk + " looks like a conflicted copy, but was not merged: " + stratazip::cod::cln(r.msg_));
-                else if (!g.non_) rpt << "merged " << fk << " in (" << g.tb_ << " commit(s) of its own); it can go\n";
+                else if (!g.non_) { newprn(g.st_); rpt << "merged " << fk << " in (" << g.tb_ << " commit(s) of its own); it can go" << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n"; }   // R1e-2
             }
         const auto r = Sn::sync(zip, pos[0], pos[1], so, &st, (so.dry_ || so.vrb_) ? &pl : nullptr);
         for (const QString& l : pl) out << l << "\n";
@@ -9548,6 +9588,7 @@ mainrun(int argc, char* argv[]) {
         if (!r.oky_) { return rerr(r, r.msg_, 1); }
         rpt << pos[0] << ": " << cmpprn(c, tc.elapsed()) << "\n";
         if (!c.sgx_.isEmpty() && !sgk) say("sgnmisomt", pos[0] + " was " + c.sgx_ + "; the compaction folded what that covered, and the new archive is not signed: --sign <key> " + pos[0] + " signs it (--sign-with as it compacts)");   // R1a-3 (the eleventh pass, item 2)
+        if (!c.nwl_.isEmpty()) say("lckclsomt", QString("%1 lock(s) not open here (%2): what they hold keeps the owners it has, under the seal; --compact %3 --no-owners with their key (-p, --key) takes those out too").arg(c.nwl_.size()).arg(c.nwl_.join(", "), pos[0]));   // R1e-2
         return signed_(pos[0]);                             // --compact --sign-with signs the new archive
     }
     // v11, stage 5: M3 to M5.
@@ -9799,7 +9840,11 @@ mainrun(int argc, char* argv[]) {
             if (zip.idxopn(src, gx).oky_) {
                 const stratazip::Archiver::ient* ge = gx.find(gp);
                 if (!ge || ge->m_.knd_ == stratazip::Archiver::mdir) {
-                    if (pos[2] == "-") { return say("outkndrfs", "a folder cannot go to standard output; name a directory"); }
+                    // R1e-2: a path not there (nor a folder held only by the paths under it) is said to be so, wherever it was to go
+                    const auto gu = gx.byp_.lower_bound(gp + '/');
+                    const bool gn = !ge && gp != "." && (gu == gx.byp_.end() || !gu->first.startsWith(gp + '/'));
+                    if (pos[2] == "-" && !gn) { return say("outkndrfs", "a folder cannot go to standard output; name a directory"); }
+                    if (pos[2] == "-") return say("mbrmisfal", stratazip::Archiver::escnam(gp) + ": not in the archive");
                     stratazip::Archiver::dsts d;
                     stratazip::Archiver::rsl r = zip.dirsub(src, {gp}, pos[2], gp, &d);
                     if (!r.oky_) if (const auto l = agn(r.cod_)) { d = stratazip::Archiver::dsts(); r = zip.dirsub(*l, {gp}, pos[2], gp, &d); }

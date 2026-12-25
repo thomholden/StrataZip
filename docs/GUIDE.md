@@ -130,6 +130,19 @@ backup.stz: OK, 52 files, 0 directories, 0 links, 2922254 bytes; 0 stored once f
 change. A sync that would delete more than half of the files stops and asks for
 `--confirm-deletions`, so an emptied folder does not empty the backup.
 
+**Owners.** `-c` and `--sync` record who owns each file, by number and by name, so **user and group names of this
+machine are in the archive**; for a sealed path they are under the seal with the rest of it. A changed owner is a
+change, committed without the file's data ("N by their owner alone"), and a file archived without an owner, as every sync
+before 1.3 left what it wrote, gets one at the next sync: once, about 40 bytes a path, until a compaction folds
+them. When an archive that held no owners at all gets them, the sync says so (`ownaddnte`). `-d` gives them back as root,
+or with `--same-owner`: by name first, by number where the machine has no such name, and by the same rule the same name
+under another number is the same owner. To keep them out, `--no-owners`. An archive made with it, or compacted with it,
+remembers: later syncs and the drive record none in it, whoever runs them, until a sync or a compaction with `--owners`.
+A compaction cannot reach what a shut lock holds, and says so (`lckclsomt`): give the key with it.
+Given to a sync into an archive that has owners, it leaves them out of what that sync writes, and says nothing for later. A sync both
+ways (`--two-way`) neither looks at owners nor records any past the first archive it makes; a file it changes is without one until
+a one-way sync.
+
 ---
 
 ## 3. An archive you use as a drive, with one folder locked
@@ -200,7 +213,8 @@ drive, is sealed, and so is one deleted and made again, until `--unseal`. To sea
 `-c <folder> <archive> -p` from the start, or `--seal office.stz . --lock hr -p`. A new file that no lock is for goes in
 clear; in an archive with nothing in clear it goes under the one lock there is, or, if there are several, is
 refused until `--lock <name>` says which. One limit, on the drive: an editor that saves by writing a new file and
-renaming it over the old one may have that new file committed in clear, under its own name, before the rename. In a sealed
+renaming it over the old one may have that new file committed in clear, under its own name, before the rename; the drive then says
+so (`selcpywrn`), and the next `--compact` drops that copy. In a sealed
 folder it is sealed from its first byte, so keep what must stay sealed in one.
 [SECURITY.md](../SECURITY.md) says what a lock protects and what it does not.
 
@@ -253,6 +267,11 @@ list.stz-conflict-20261126-163450-archive.txt
 list.txt
 monday.txt
 ```
+
+A file's content and its permissions are settled each on its own: one made private in one folder (`chmod 600`) while it is
+edited in the other, text or not, is edited and private in both afterwards, and that is no conflict. Where both changed the
+permissions, and not to the same, the folder's stay and the other's are named (`mbrkptwrn`), as `--merge` does for permissions
+and for owners, keeping the first copy's.
 
 **Across the network:** give the archive as `ssh://user@host/path/shared.stz` and only the
 archive's tail crosses the wire. `--watch` syncs on every change, at most every 30 seconds;
@@ -402,7 +421,7 @@ To read one of them back, give its commit: `--at 1 --get site.stz reports/q1.txt
 |---|---|
 | `--list` | `path` `kind` `size` `mode` `mtime` `sha256` `target` `same_data` `lock` `uid` `gid` `user` `group` `device` `shard` `escaped` |
 | `--sums` | `path` `size` `sha256` `escaped` |
-| `--diff` | `path` `change` `by_time` `old_kind` `old_size` `old_mode` `old_mtime` `old_sha256` `old_target` `new_kind` `new_size` `new_mode` `new_mtime` `new_sha256` `new_target` `escaped` |
+| `--diff` | `path` `change` `by_time` `old_kind` `old_size` `old_mode` `old_mtime` `old_sha256` `old_target` `new_kind` `new_size` `new_mode` `new_mtime` `new_sha256` `new_target` `old_uid` `old_gid` `old_user` `old_group` `new_uid` `new_gid` `new_user` `new_group` `escaped` |
 | `--log` | `number` `name` `writer` `writer_label` `count` `time` `own_clock` `author_time` `committer_time` `added` `changed` `deleted` `members` `data_bytes` `bytes` `attic` `key_records` `sealed_unread` `signed` `closing` `replica` `index_only` |
 | `--versions` | `path` `kind` `size` `mode` `mtime` `sha256` `target` `lock` `from_commit` `from_name` `from_time` `to_commit` `to_name` `to_time` `escaped` |
 
@@ -418,7 +437,7 @@ What they hold:
   those with `from_commit` ≤ *n* and `to_commit` above it or absent: the tree `--at n` gives.
 - **`lock`** names the open lock a file is in, absent for the plain tree. A file sealed at a commit ends
   there in the plain tree and begins in the lock. `shard` is the shard's file, for a catalog.
-- **`change`** (`--diff`) is `added`, `removed`, `changed`, `kind`, `permissions`, or `unknown` for a path
+- **`change`** (`--diff`) is `added`, `removed`, `changed`, `kind`, `permissions`, `owner`, or `unknown` for a path
   that may be under a lock not open. `by_time` is true when only size and time were compared.
 - **`same_data`** is true for a file whose content is stored once for more than one path.
 - **`sealed_unread`** (`--log`) counts the commit's sealed parts of locks not open; `added`, `changed`
@@ -474,9 +493,9 @@ list and look back:
                                  index, decoding nothing: for sha256sum -c.
   --diff <a> <b>                 what changed from a to b, each an archive or a folder, without
                                  unpacking: A added, D removed, M changed, T another kind, P
-                                 permissions only, ? perhaps under a lock not open; by size and time
-                                 as the quick check, or with --hash by SHA-256; exit 0 the same, 1
-                                 not.
+                                 permissions only, O the owner only, ? perhaps under a lock not
+                                 open; by size and time as the quick check, or with --hash by
+                                 SHA-256; exit 0 the same, 1 not.
   --log <archive> [path]         every commit the archive holds: its number, time, what it added
                                  (+), changed (~) and deleted (-), its bytes, whether a signature
                                  reaches it, the replica that made it, whether it is the search
@@ -517,7 +536,9 @@ the drive:
 
 sync:
   --sync <folder> <archive>      the folder into the archive: one commit of what changed (the quick
-                                 check, then the hash); a missing archive is made. <archive> may be
+                                 check, then the hash); a missing archive is made. Each path's owner
+                                 goes in with it, the user's and the group's name included
+                                 (--no-owners: none). <archive> may be
                                  ssh://[user@]host[:port]/path: only the archive's tail crosses.
   --watch <folder> <archive>     --sync on every change, at most every --commit-interval seconds
                                  (30).
@@ -613,11 +634,16 @@ options, making an archive:
                                  --to, -c with --shards, --sync and --watch.
   --exclude-from <file>          the same, one glob a line. With -c of a folder, -c of a folder
                                  given -p or --to, -c with --shards, --sync and --watch.
-  --no-owners                    no owners in what it writes. (-c records owners, and so does a
-                                 --sync that makes the archive; what later syncs write has none.)
-                                 With -c of a folder, -c of a folder given -p or --to, -c with
-                                 --shards, --sync, --watch, --merge, --compact, --salvage, --seal,
-                                 --unseal and --rotate.
+  --no-owners                    no owners in what it writes. (-c and a one-way sync record each
+                                 path's owner, the user's and the group's name with it, and a sync
+                                 adds them to files archived without; what a sync both ways writes
+                                 later has none.) An archive made or compacted with it keeps owners
+                                 out from then on, whoever writes it. With --diff, owners are not
+                                 compared. With -c of a folder, -c of a folder given -p or --to, -c
+                                 with --shards, --sync, --watch, --merge, --compact, --salvage,
+                                 --seal, --unseal, --rotate and --diff.
+  --owners                       record owners again, in an archive that keeps them out. With
+                                 --sync, --watch and --compact.
   --one-file-system              enter no file system mounted inside the folder. With -c of a
                                  folder, -c of a folder given -p or --to, -c with --shards, --sync
                                  and --watch.
@@ -908,6 +934,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `mbrclsfal` | FAILED-CLOSED-MEMBER | 1 | no member by that path where this version could look: a lock not open may hold it | give the lock's password (-p) or key (--key); --locks lists them |
 | `mbrdmgfal` | FAILED-DAMAGED-MEMBER | 1 | a file read from the archive is not what was archived: its bytes do not give its SHA-256 (nothing wrong is written; the drive refuses the read) | -v says what else is damaged; --repair if the archive has recovery records |
 | `mbrkndrfs` | REFUSED-KIND-MEMBER | 2 | the member named is a folder or a link where a file is needed | --get a folder into a directory; a link is listed by --list |
+| `mbrkptwrn` | WARNING-KEPT-MEMBER | 0 | a mode or an owner given to one path on both sides of a merge, and not the same: a path has one, so the first copy's (or, in a sync both ways, the folder's) was kept, and the other is named | set it again if the other was meant; the next sync records it |
 | `mbrmisfal` | FAILED-MISSING-MEMBER | 1 | no member by that path in the archive (at the commit read) | --list shows what it holds |
 | `mbrmisrfs` | REFUSED-MISSING-MEMBER | 2 | the member the command starts from is not in the archive: nothing done | name a path --list shows |
 | `mbrnewomt` | OMITTED-NEWER-MEMBER | 4 | a member holds a field a later version wrote that this version must read to extract it faithfully: omitted, the rest extracted | update StrataZip to extract it; --strict refuses instead |
@@ -932,6 +959,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `outsamrfs` | REFUSED-SAME-OUT | 2 | the output named is the input itself, and the command writes a new file: nothing done | give the new file another name |
 | `outunwfal` | FAILED-UNWRITABLE-OUT | 1 | the output could not be written once writing had begun (the disk full, an I/O error, something in the way); what was written whole stays | free space, fix the device or move what is in the way, then run it again |
 | `outunwrfs` | REFUSED-UNWRITABLE-OUT | 2 | the output cannot be written there (its permissions, or a folder in the way) | check the folder's permissions |
+| `ownaddnte` | NOTE-ADDED-OWNER | 0 | a one-way sync into an archive that held no owners records them now, user and group names included (for a sealed path, under the seal) | nothing to do; if the names should not be in it, --compact <archive> --no-owners takes them out, and the archive then keeps them out |
 | `pthkndrfs` | REFUSED-KIND-PATH | 2 | the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done | name what is in it |
 | `pthlngomt` | OMITTED-LONG-PATH | 4 | a path longer than the system lets a program open | shorten the folders above it |
 | `pthplnwrn` | WARNING-PLAIN-PATH | 0 | new paths were written in clear in an archive with locks, and no lock says whether that was meant (or part of the archive on a drive is in clear) | --list with no key shows all that is in clear; --seal <archive> <path>... --lock <name> puts it under a lock, then --compact drops the plain copies |

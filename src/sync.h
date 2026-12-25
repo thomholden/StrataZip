@@ -114,6 +114,8 @@ public:
         int                                                        chg_        = 0;       //   changed (written)
         int                                                        pat_        = 0;       //   of chg_, patched
         int                                                        sam_        = 0;       //   as same data (content already held: a copy, a move, a mode or a time)
+        int                                                        own_        = 0;       //   R1e-2: their owner alone (another's now, or not recorded before): no file data
+        int                                                        onw_        = 0;       //   R1e-2: paths given an owner in an archive that held none (a note: names enter it)
         int                                                        del_        = 0;       //   tombstones
         quint64                                                    byt_        = 0;       //   bytes of file data sent into the entry
         // into the folder (two ways)
@@ -124,6 +126,7 @@ public:
         int                                                        cnv_        = 0;       // converged: the same change on both sides
         int                                                        mrg_        = 0;       // texts merged
         int                                                        cfl_        = 0;       // conflicts kept (both versions)
+        QStringList                                                mkp_;                  // R1e-2: a mode or an owner given on both sides, and not the same: one kept, the other named here
         int                                                        skp_        = 0;       // changed during the pass: left for the next
         int                                                        lkd_        = 0;       // paths of locks not open: left alone
         int                                                        grw_        = 0;       // of pat_, files that only grew (their new bytes one run, nothing decoded)
@@ -160,7 +163,7 @@ public:
     // ---- One pass ----
     // dir and the archive arc brought to agree, one way (the folder into the archive) or two
     // (opt::two_). A missing archive is made from the folder. pln, if given, gets a line a path
-    // ("A path", "M path", "D path", "P path" patched, "S path" same data; two ways also "> path"
+    // ("A path", "M path", "D path", "P path" patched, "S path" same data, "O path" its owner alone; two ways also "> path"
     // into the folder, "x path" removed from it, "= path" converged, "m path" merged, "! path"
     // conflict, "~ path" skipped). Returns ok, or why not.
     static rsl                                      sync(
@@ -173,6 +176,7 @@ public:
     );
 
     // R1e-1: the lines about a pass's new paths in an archive with locks: sealed at the top, or in clear.
+    // R1e-2: and about owners an archive that held none now has.
     static
     QStringList                                     newsay(
          const sts&                                                 s

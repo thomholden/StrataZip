@@ -3453,15 +3453,16 @@ spdshp(size_t len, int pct) {
 // the group's shards are checked by their CRCs and the lost ones rebuilt. out is the record as it was
 // written (header and payload); false if there is none, or too much is lost. Nothing is written.
 bool
-hvymnd(QIODevice& in, qint64 at, std::vector<quint8>& out) {
+hvymnd(QIODevice& in, qint64 rec, std::vector<quint8>& out, bool cov = false) {   // cov: from any recovery record whose group holds it (-r's), for one that reads as the end, or the attic's, and is not
     if (in.isSequential()) return false;
     const qint64 len = in.size(), chk = 1 << 22;
     std::vector<quint8> b(size_t(chk) + 3);
-    for (qint64 st = at; st < len; st += chk) {
+    for (qint64 st = rec; st < len; st += chk) {
         if (!in.seek(st)) return false;
         const qint64 n = rdful(in, b.data(), std::min<qint64>(chk + 3, len - st));
         for (qint64 i = 0; i + 26 <= n && i < chk; ++i) {
-            if (b[size_t(i)] != 'H' || std::memcmp(&b[size_t(i)], rcvmag, 4) || rd64(&b[size_t(i) + 4]) != quint64(at)) continue;
+            if (b[size_t(i)] != 'H' || std::memcmp(&b[size_t(i)], rcvmag, 4) || (cov ? rd64(&b[size_t(i) + 4]) > quint64(rec) : rd64(&b[size_t(i) + 4]) != quint64(rec))) continue;
+            const qint64 at = qint64(rd64(&b[size_t(i) + 4]));      // where its group begins: at the record, or before it (cov)
             const qint64 q = st + i;
             std::array<quint8, 26> h0;
             if (!in.seek(q) || rdful(in, h0.data(), 26) != 26) continue;
@@ -3504,6 +3505,11 @@ hvymnd(QIODevice& in, qint64 at, std::vector<quint8>& out) {
                 if (!ok) continue;
             }
             g.resize(size_t(glen));
+            if (at != rec) {                              // the record alone, out of its group
+                const size_t o = size_t(rec - at);
+                if (o + size_t(rechdr) > g.size() || o + size_t(rechdr) + size_t(rd32(&g[o + 4])) > g.size()) continue;
+                g = std::vector<quint8>(g.begin() + qint64(o), g.begin() + qint64(o) + qint64(rechdr) + qint64(rd32(&g[o + 4])));
+            }
             out.swap(g);
             return true;
         }
@@ -3541,6 +3547,21 @@ rcvlen(QIODevice& in, qint64 at, qint64 lim) {
     return -1;
 }
 
+// Is the record header r, read at at, whose kind says the end, an end record? One is known by three marks: no raw length, sixteen
+// bytes, and its payload's CRC. A byte changed in it spoils one. A record of another kind whose kind byte came to read 127 has one
+// at the most, and taken for the end it would hide all that follows and say that nothing is lost. The device is left where it was.
+bool
+endrec(QIODevice& in, qint64 at, const quint8* r) {
+    std::array<quint8, 16> e{};
+    if (in.isSequential()) { if (in.peek(reinterpret_cast<char*>(e.data()), 16) != 16) return false; }
+    else {
+        const qint64 was = in.pos();
+        const bool ok = in.seek(at + qint64(rechdr)) && rdful(in, e.data(), 16) == 16;
+        if (!in.seek(was) || !ok) return false;
+    }
+    return int(rd32(r) == 0) + int(rd32(r + 4) == 16) + int(stratazip::Archiver::crcclc(e.data(), 16) == rd32(r + 9)) >= 2;
+}
+
 // ------------------------------------------------------------------------------
 // v07: the writer, the data loop, and directories
 // ------------------------------------------------------------------------------
@@ -3558,6 +3579,18 @@ const quint8    flgdir      = 2;                        // header flag: a direct
 const size_t    sghmax      = size_t(64) << 20;         // a segment header's size, at most
 const char      sghmag[4]   = {'H', 'D', 'S', 'G'};     // segment header magic
 const size_t    sghmbr      = 65536;                    // members in a segment, at most
+
+// Is the record at at, whose kind says an attic segment, a file list whose kind changed? Its own recovery record says what it was
+// Taken for the attic's, its files would be left out without a word. The device is left where it was.
+bool
+atclst(QIODevice& in, qint64 at) {
+    if (in.isSequential()) return false;
+    const qint64 was = in.pos();
+    std::vector<quint8> mr;
+    const bool lst = (hvymnd(in, at, mr) || hvymnd(in, at, mr, true)) && mr.size() > size_t(rechdr) && mr[8] == modsgh;
+    in.seek(was);
+    return lst;
+}
 
 // ----format 11 finished ----
 
@@ -3620,6 +3653,7 @@ bool
 prpsov(QIODevice& in, quint32 rawlen, quint32 enclen, quint8 mod, quint32 crc, int fmt, stratazip::Archiver::prp& p, int src, QString& err) {
     if (fmt < 11) { err = stratazip::cod::cer("arcdmgfal", QString("a record of mode %1 in an archive of format %2").arg(mod).arg(fmt)); return false; }
     if (rawlen != 0 || enclen > (mod == modprp ? prpmax : (quint32(1) << 30))) { err = stratazip::cod::cer("arcdmgfal", mod == modprp ? QStringLiteral("a properties record of a bad size") : QString("a record of mode %1 (a later version's, stepped over) of a bad size").arg(mod)); return false; }
+    if (!in.isSequential() && qint64(enclen) > in.size() - in.pos()) { err = stratazip::cod::cer("arctrnfal", QStringLiteral("archive truncated")); return false; }   // before the buffer
     std::vector<quint8> q(enclen);
     if (rdful(in, q.data(), enclen) != qint64(enclen)) { err = stratazip::cod::cer("arctrnfal", QStringLiteral("archive truncated")); return false; }
     if (stratazip::Archiver::crcclc(q.data(), q.size()) != crc) {
@@ -3770,6 +3804,7 @@ const quint64   ptgrcv      = 6;                        // the recovery percenta
 const quint64   ptgtim      = 7;                        // when it was made, ns since the epoch (8)
 const quint64   ptgenc      = 8;                        // paths' encoding (1: UTF-8 expected)
 const quint64   ptgref      = 10;                       // the references: a count, then for each its fingerprint (32), its name's length and name (varints)
+const quint64   ptgnow      = 11;                       // R1e-2: owners kept out (1): 1 yes, 0 no longer (an amendment's)
 const quint64   ptguse      = 9;                        // Decide Late: the record of use (an amendment's only): count, then segment, record, temperature (varints)
 
 std::vector<quint8>
@@ -3791,6 +3826,7 @@ prpput(const stratazip::Archiver::prp& p, bool amd = false) {
         tagput(o, ptgtim, quint64(p.tim_), 8);
         if (p.enc_) tagput(o, ptgenc, quint64(p.enc_), 1);
     }
+    if (amd ? p.nwa_ : p.now_) tagput(o, ptgnow, quint64(p.now_ ? 1 : 0), 1);
     if (!amd && !p.ref_.empty()) {
         std::vector<quint8> u;
         pvput(u, p.ref_.size());
@@ -3838,6 +3874,7 @@ prpget(const quint8* d, size_t n, stratazip::Archiver::prp& p) {
         case ptgrcv: if (l != 1 || v[0] > 100) return false; q.rcv_ = v[0]; break;
         case ptgtim: if (l != 8) return false; q.tim_ = qint64(rdn(v, 8)); break;
         case ptgenc: if (l != 1) return false; q.enc_ = v[0]; break;
+        case ptgnow: if (l != 1 || v[0] > 1) return false; q.now_ = v[0] == 1; break;
         case ptgref: {
             size_t k = 0;
             quint64 c = 0;
@@ -5513,12 +5550,13 @@ pthsaf(const QByteArray& p) {
 }
 
 #ifdef Q_OS_UNIX
-// a user's or a group's name, by its number; looked up once a process.
+// a user's or a group's name, by its number; looked up once a process (R1e-2: once a pass, ownfgt).
+std::mutex ownmx;
+std::map<std::pair<bool, quint32>, QByteArray> ownnms;
 QByteArray
 ownnam(bool usr, quint32 id) {
-    static std::mutex mx;
-    static std::map<std::pair<bool, quint32>, QByteArray> c;
-    std::lock_guard<std::mutex> l(mx);
+    std::lock_guard<std::mutex> l(ownmx);
+    auto& c = ownnms;
     const auto k = std::make_pair(usr, id);
     const auto i = c.find(k);
     if (i != c.end()) return i->second;
@@ -5551,8 +5589,7 @@ stt(const QString& abs, mbr& x) {
     x.mtm_ = stratazip::plt::mtimns(s);
     // owners, numbers and names; a file with more than one name, its group's id.
     if (!stratazip::tst::set("STRATAZIP_NOOWN")) {         // a test aid: a tree read as the journal's tests write it, with no owners
-        x.own_ = true; x.uid_ = quint32(s.st_uid); x.gid_ = quint32(s.st_gid);
-        x.usr_ = ownnam(true, s.st_uid); x.grp_ = ownnam(false, s.st_gid);
+        stratazip::Archiver::ownput(x, quint32(s.st_uid), quint32(s.st_gid));
     }
     if (S_ISREG(s.st_mode) && s.st_nlink > 1 && !stratazip::tst::set("STRATAZIP_NOOWN")) { const quint64 d = quint64(s.st_dev), n = quint64(s.st_ino); x.hln_ = (d * 0x9E3779B97F4A7C15ull) ^ (n + 0x632BE59BD9B4E019ull + (d << 6)); if (!x.hln_) x.hln_ = 1; }
     if (S_ISREG(s.st_mode))      { x.knd_ = stratazip::Archiver::mfil; x.siz_ = quint64(s.st_size); }
@@ -5836,6 +5873,7 @@ basld(const QString& pth, bas& b, const std::function<std::vector<quint8>(quint8
         const quint8 mod = r[8];
         const qint64 rl = qint64(rechdr) + qint64(enclen);
         if (at + rl > len) return stratazip::cod::cer("arctrnfal", QStringLiteral("truncated"));
+        if (mod == modend && !endrec(b.f, at, r.data())) return stratazip::cod::cer("arcdmgfal", QString("the record at %1 reads as the archive's end, and is not one").arg(at));
         if (mod == modend) break;
         if (mod == modprp || modsov(mod)) { at += rl; continue; }   // the properties and a later version's records are no segment's: not copied
         if (mod == modatc) { static thread_local bsp dmy; dmy = bsp(); cur = &dmy; at += rl; continue; }   // an attic segment is not copied by --from
@@ -5878,6 +5916,58 @@ basld(const QString& pth, bas& b, const std::function<std::vector<quint8>(quint8
 }
 
 } // namespace
+
+// R1e-2: an owner read once for every walker (-c's, the sync's).
+void
+stratazip::Archiver::ownput(
+     mbr&                                                       x
+    ,quint32                                                    uid
+    ,quint32                                                    gid
+) {
+    // STRATAZIP_OWNER, a test switch (a self-test session only): <uid>:<gid>:<user>:<group> in every owner's place, so a check
+    // has a name of its own to look for, and another's number under the same name, without being root
+    static const QList<QByteArray> fk = stratazip::tst::env("STRATAZIP_OWNER").split(':');
+    if (fk.size() == 4) { x.own_ = true; x.uid_ = fk[0].toUInt(); x.gid_ = fk[1].toUInt(); x.usr_ = fk[2]; x.grp_ = fk[3]; return; }
+    x.own_ = true; x.uid_ = uid; x.gid_ = gid;
+#ifdef Q_OS_UNIX
+    x.usr_ = ownnam(true, uid); x.grp_ = ownnam(false, gid);
+#endif
+}
+
+void
+stratazip::Archiver::ownfgt() {
+#ifdef Q_OS_UNIX
+    std::lock_guard<std::mutex> l(ownmx);
+    ownnms.clear();
+#endif
+}
+
+bool
+stratazip::Archiver::ownsam(
+     const mbr&                                                 a
+    ,const mbr&                                                 b
+) {
+    if (a.own_ != b.own_) return false;
+    if (!a.own_) return true;
+    auto sam = [](const QByteArray& m, const QByteArray& n, quint32 i, quint32 j) { return m.isEmpty() || n.isEmpty() ? i == j : m == n; };
+    return sam(a.usr_, b.usr_, a.uid_, b.uid_) && sam(a.grp_, b.grp_, a.gid_, b.gid_);
+}
+
+QString
+stratazip::Archiver::ownstr(
+     const mbr&                                                 x
+) {
+    if (!x.own_) return QStringLiteral("not known");
+    return (x.usr_.isEmpty() ? QString::number(x.uid_) : escnam(x.usr_)) + ":" + (x.grp_.isEmpty() ? QString::number(x.gid_) : escnam(x.grp_));
+}
+
+void
+stratazip::Archiver::owncpy(
+     mbr&                                                       x
+    ,const mbr&                                                 from
+) {
+    x.own_ = from.own_; x.uid_ = from.uid_; x.gid_ = from.gid_; x.usr_ = from.usr_; x.grp_ = from.grp_;
+}
 
 // v11, stage 4: a base archive loaded, by the name dirwrt reports it under.
 struct stratazip::Archiver::bsx {
@@ -6156,13 +6246,21 @@ jwalk(QIODevice& in, jwk& w) {
         if (at + qint64(r.size()) > w.len || !in.seek(at) || rdful(in, r.data(), qint64(r.size())) != qint64(r.size())) return 0;
         const bool out = rd32(&r[0]) == 0 && r[8] == modrcv && at + qint64(rechdr) + qint64(rd32(&r[4])) <= w.len;
         const quint8* q = &r[rechdr];
+        if (!std::memcmp(q, "HSIG", 4)) return 0;          // a digest's or a signature's copy whose kind reads 3: no recovery record, so the area begins here
         if (!std::memcmp(q, rcvmag, 4)) {
             const int k = q[20], m = q[21];
             const quint32 sz = rd32(&q[22]);
             if (k >= 1 && m >= 1 && k + m <= 255 && sz > 0 && sz <= quint32(rcvgrp)) {
                 std::vector<quint8> hd(26 + size_t(k + m) * 4 + 4);
                 const qint64 n1 = qint64(rechdr) + qint64(hd.size()) + qint64(m) * qint64(sz), nn0 = n1 + qint64(hd.size());
-                const qint64 nn = out && qint64(rechdr) + qint64(rd32(&r[4])) == n1 ? n1 : nn0;   // the head twice (one, before)
+                // The head twice (one, before). A changed length can say one: the second head, there, says two.
+                qint64 nn = nn0;
+                if (out && qint64(rechdr) + qint64(rd32(&r[4])) == n1) {
+                    std::vector<quint8> h1(hd.size()), h2(hd.size());
+                    const qint64 hl = qint64(hd.size());
+                    const bool two = at + nn0 <= w.len && in.seek(at + qint64(rechdr)) && rdful(in, h1.data(), hl) == hl && in.seek(at + n1) && rdful(in, h2.data(), hl) == hl && h1 == h2;
+                    if (!two) nn = n1;
+                }
                 if (at + nn <= w.len && in.seek(at + qint64(rechdr)) && rdful(in, hd.data(), qint64(hd.size())) == qint64(hd.size())
                     && stratazip::Archiver::crcclc(hd.data(), hd.size() - 4) == rd32(&hd[hd.size() - 4])) {
                     n = nn;
@@ -6183,7 +6281,10 @@ jwalk(QIODevice& in, jwk& w) {
             // records. Damaged, nothing is lost, but the archive is not whole: said as a header
             // read past (rhb), so -v fails to call it OK and writers wait for a repair or a salvage.
             std::array<quint8, 16> e;
-            if (raw != 0 || enc != 16 || !in.seek(pos + qint64(rechdr)) || rdful(in, e.data(), 16) != 16 || stratazip::Archiver::crcclc(e.data(), 16) != crc) ++w.rhb;
+            const bool pay = in.seek(pos + qint64(rechdr)) && rdful(in, e.data(), 16) == 16 && stratazip::Archiver::crcclc(e.data(), 16) == crc;
+            const int mks = int(raw == 0) + int(enc == 16) + int(pay);
+            if (mks < 2) { ++w.rhb; pos += qint64(rechdr) + qint64(enc); continue; }   // another record, its kind changed (endrec)
+            if (mks < 3) ++w.rhb;
             w.eor = pos; pos += qint64(rechdr) + 16; break;    // its payload is 16 bytes, whatever a damaged length says
         }
         pos += qint64(rechdr) + qint64(enc);
@@ -7045,15 +7146,21 @@ stratazip::Archiver::recdec(
             b.crc = rd32(&rh[9]);
             // a header that cannot be one (an unknown mode, a length past the file): a heavy record's
             // own recovery record covers its header too, so it is asked before the record is refused.
-            if (!in.isSequential() && (in.pos() + qint64(enclen) > in.size() || (b.mod == modsgh && (b.rawlen == 0 || b.rawlen > sghmax)) || !(b.mod == modrcv || b.mod == modprp || modsov(b.mod) || b.mod == modatc
+            if (!in.isSequential() && (in.pos() + qint64(enclen) > in.size() || (b.mod == modend && !endrec(in, in.pos() - qint64(rechdr), rh.data())) || (b.mod == modatc && atclst(in, in.pos() - qint64(rechdr))) || (b.mod == modsgh && (b.rawlen == 0 || b.rawlen > sghmax)) || !(b.mod == modrcv || b.mod == modprp || modsov(b.mod) || b.mod == modatc
                     || b.mod == modsgh || b.mod == modend || b.mod == modgrp || b.mod == modgrq || b.mod == moddfl || moddat(b.mod)))) {
                 const qint64 at = in.pos() - qint64(rechdr);
                 std::vector<quint8> mr;
-                if (hvymnd(in, at, mr) && mr.size() >= size_t(rechdr) && size_t(rd32(&mr[4])) + rechdr == mr.size()) {
+                if ((hvymnd(in, at, mr) || ((b.mod == modend || b.mod == modatc) && hvymnd(in, at, mr, true))) && mr.size() >= size_t(rechdr) && size_t(rd32(&mr[4])) + rechdr == mr.size()) {
                     b.rawlen = rd32(&mr[0]); enclen = rd32(&mr[4]); b.mod = mr[8]; b.crc = rd32(&mr[9]);
                     ++jstcpb;
                 }
                 if (!in.seek(at + qint64(rechdr))) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read the archive"; return res; }
+            }
+            if (b.mod == modend && !endrec(in, in.isSequential() ? 0 : in.pos() - qint64(rechdr), rh.data())) {   // its kind changed: data is a loss, and any other record is stepped over
+                const qint64 at = in.isSequential() ? 0 : in.pos() - qint64(rechdr), L = in.isSequential() ? -1 : rcvlen(in, at, in.size());
+                ++jstcpb;
+                if (L > 0 ? in.seek(at + L) : (in.isSequential() || in.seek(at + qint64(rechdr))) && b.rawlen == 0 && in.skip(enclen) == qint64(enclen)) continue;
+                res.cod_ = "arcdmgfal"; stratazip::cod::put(res, QString("block %1: bad record header: it reads as the archive's end, and is not one").arg(sum.cnt + bat.size())); return res;
             }
             if (b.mod == modrcv) {                        // for repair only: skipped
                 if (!in.isSequential()) {                 // by its heads, so a changed length or raw length in its header is stepped over (as the index does)
@@ -7250,7 +7357,7 @@ stratazip::Archiver::recdec(
             if (n == 0) break;
             if (n != qint64(rechdr)) { res.cod_ = "arctrnfal"; res.msg_ = "archive truncated after the end record"; return res; }
             qint64 left = qint64(rd32(&rh[4]));
-            if (rh[8] == sel::modsgr) left += 59;            // the digest's second copy, side by side
+            if (rh[8] == sel::modsgr || (rh[8] == modrcv && left == 46 && in.peek(4) == QByteArray("HSIG"))) left += 59;            // the digest's second copy, side by side
             else if (rh[8] != modrcv) break;                 // not ours to judge: -v and --info say what it is
             while (left > 0) {
                 const qint64 r = rdful(in, skp.data(), std::min<qint64>(left, qint64(skp.size())));
@@ -7371,6 +7478,10 @@ stratazip::Archiver::dirget(
         pos += qint64(rechdr);
         const quint32 rawlen = rd32(&r[0]), enclen = rd32(&r[4]), crc = rd32(&r[9]);
         const quint8 mod = r[8];
+        if (mod == modend && !endrec(in, pos - qint64(rechdr), r.data())) {
+            if (rawlen == 0 && skip(enclen)) continue;
+            res.cod_ = "arcdmgfal"; res.msg_ = "a record reads as the archive's end, and is not one"; return res;
+        }
         if (mod == modend) break;
         if (mod != modsgh) { if (!skip(enclen)) { res.cod_ = "arctrnfal"; res.msg_ = "archive truncated"; return res; } continue; }
         if (rawlen == 0 || rawlen > sghmax || enclen < 1 || enclen > sghmax + 64) { res.cod_ = "arcdmgfal"; res.msg_ = "bad segment header record"; return res; }
@@ -7652,7 +7763,13 @@ stratazip::Archiver::idxjrn(
         // a sealed record's raw length is inside it (version 2); one in clear is version 1's,
         // made before, which no longer opens (1.2 is unreleased).
         if ((mod == sel::modssh || mod == sel::modsrc) && rawlen != 0) return ek + "a sealed record of the first version (made by an early development build of 1.2): seal it again";
-        if (mod == modrcv) { pos += enclen; continue; }
+        if (mod == modrcv) {                                  // by its heads, so a changed length in its header is stepped over
+            const qint64 L = rcvlen(in, rat, cat);
+            std::vector<quint8> h1(30), h2(30);
+            const bool two = L > 0 && in.seek(rat + qint64(rechdr)) && rdful(in, h1.data(), 30) == 30 && in.seek(rat + L - 30 - 4 * qint64(h1[20] + h1[21])) && rdful(in, h2.data(), 30) == 30 && h1 == h2;
+            pos = two ? rat + L : pos + qint64(enclen);
+            continue;
+        }
         if (mod == modend || mod == modcmt || mod == sel::modsgr) return ek + "a record out of place";
         if (modsov(mod) && slvlst && slvbad) return ek + QString("a record of mode %1 (a later version's) in an entry whose bytes are not what its commit hashed: taken as a damaged mode byte").arg(mod);   //
         if (mod == modprp || modsov(mod)) {                   // properties that amend the base's; a later version's record
@@ -8281,14 +8398,21 @@ stratazip::Archiver::idxopn(
         quint32 rawlen = rd32(&r[0]), enclen = rd32(&r[4]), crc = rd32(&r[9]);
         quint8 mod = r[8];
         // a header that cannot be one: a heavy record's own recovery record covers it (as the decoder's reader)
-        if (pos + qint64(enclen) > in.size() || (mod == modsgh && (rawlen == 0 || rawlen > sghmax)) || !(mod == modend || mod == modprp || modsov(mod) || mod == modsgh || mod == modatc || mod == modrcv
+        if (pos + qint64(enclen) > in.size() || (mod == modend && !endrec(in, pos - qint64(rechdr), r.data())) || (mod == modatc && atclst(in, pos - qint64(rechdr))) || (mod == modsgh && (rawlen == 0 || rawlen > sghmax)) || !(mod == modend || mod == modprp || modsov(mod) || mod == modsgh || mod == modatc || mod == modrcv
                 || mod == modgrp || mod == modgrq || mod == moddfl || moddat(mod))) {
             std::vector<quint8> mr;
-            if (hvymnd(in, pos - qint64(rechdr), mr) && mr.size() >= size_t(rechdr) && size_t(rd32(&mr[4])) + rechdr == mr.size()) {
+            if ((hvymnd(in, pos - qint64(rechdr), mr) || ((mod == modend || mod == modatc) && hvymnd(in, pos - qint64(rechdr), mr, true))) && mr.size() >= size_t(rechdr) && size_t(rd32(&mr[4])) + rechdr == mr.size()) {
                 rawlen = rd32(&mr[0]); enclen = rd32(&mr[4]); mod = mr[8]; crc = rd32(&mr[9]);
                 ++x.hvm_; ++jstcpb;
             }
             if (!in.seek(pos)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read the archive"; return res; }
+        }
+        if (mod == modend && !endrec(in, pos - qint64(rechdr), r.data())) {   // its kind changed: data is a loss, and any other record is stepped over
+            const qint64 L = rcvlen(in, pos - qint64(rechdr), in.size());
+            ++jstcpb;
+            if (L > 0) { pos += L - qint64(rechdr); continue; }
+            if (rawlen == 0 && pos + qint64(enclen) <= in.size()) { pos += qint64(enclen); continue; }
+            res.cod_ = "arcdmgfal"; stratazip::cod::put(res, QString("the record at %1 reads as the archive's end, and is not one: its kind is damaged").arg(pos - qint64(rechdr))); return res;
         }
         if (mod == modend) break;
         if (mod == modprp || modsov(mod)) {                 // the archive's properties; a later version's record, stepped over
@@ -9434,6 +9558,7 @@ stratazip::Archiver::jrnrcv(
         if (!in.seek(p) || rdful(in, h.data(), qint64(rechdr)) != qint64(rechdr)) return -1;
         const quint32 enc = rd32(&h[4]);
         if (h[8] == modrcv && rd32(&h[0]) == 0) {
+            if (p + qint64(rechdr) + qint64(enc) > in.size()) return -1;   // before the buffer: a damaged length asked for gigabytes
             pl.resize(enc);
             if (rdful(in, pl.data(), qint64(enc)) != qint64(enc)) return -1;
             if (crcclc(pl.data(), pl.size()) != rd32(&h[9])) ++bad;
@@ -9564,9 +9689,11 @@ stratazip::Archiver::jrnent(
     }
     const jent& e0 = cfx ? ecx : e00;
     const jsrc& src0 = cfx ? scx : src00;
-    // --no-owners: the entry's members carry no owner.
+    // --no-owners: the entry's members carry no owner. R1e-2: nor in an archive that keeps them out, whoever writes
+    // (the sync, the drive, a merge, a seal): the one place every entry passes.
     jent eno;
-    if (nown_) {
+    const bool nwo = nownof(x.prp_), yow = yown_ && x.prp_.now_;
+    if (nwo) {
         eno = e0;
         auto strip = [](std::vector<jmbr>& v) { for (jmbr& j : v) { j.m_.own_ = false; j.m_.uid_ = j.m_.gid_ = 0; j.m_.usr_.clear(); j.m_.grp_.clear(); } };
         strip(eno.pln_);
@@ -9580,7 +9707,7 @@ stratazip::Archiver::jrnent(
     bool hpd = false;
     for (const auto& [p, ix] : x.byp_) if (x.ent_[ix].hpid_) { hpd = true; break; }
     if (hpd) {
-        epn = nown_ ? eno : e0;
+        epn = nwo ? eno : e0;
         std::set<QByteArray> in;
         for (jmbr& j : epn.pln_) {
             in.insert(j.m_.pth_);
@@ -9595,7 +9722,7 @@ stratazip::Archiver::jrnent(
             epn.pln_.push_back(std::move(c));
         }
     }
-    const jent& e1 = hpd ? epn : nown_ ? eno : e0;
+    const jent& e1 = hpd ? epn : nwo ? eno : e0;
     // the test hook's room (STRATAZIP_CELLS's "rom:<rule>"): a member .stz-tst/room in an entry that
     // writes the plain attic, its room registered under the rule (sgxput).
     jent eh;
@@ -9664,7 +9791,7 @@ stratazip::Archiver::jrnent(
     for (const QByteArray& i : stratazip::tst::env("STRATAZIP_OUTTIME").split(',')) { const int k = i.indexOf(':'); if (k > 0) otm.push_back({i.left(k).toULongLong(), i.mid(k + 1).toLongLong()}); }
     if (e.pln_.size() > sghmbr) { stratazip::cod::put(res, stratazip::cod::cer("jrnlimrfs", QString("a journal entry holds 1 to %1 members").arg(sghmbr))); return res; }
     // an entry with nothing in it only to close a spread recovery group (the drive gone quiet)
-    if (e.krc_.empty() && e.pln_.empty() && e.sel_.empty() && e.raw_.empty() && e.srh_.empty() && e.atc_.empty() && !(e.cls_ && x.rcv_) && !(e.upg_ && !x.nam())) { res.msg_ = "an empty journal entry"; return res; }   // --upgrade's entry is its amendment and its cells
+    if (e.krc_.empty() && e.pln_.empty() && e.sel_.empty() && e.raw_.empty() && e.srh_.empty() && e.atc_.empty() && !(e.cls_ && x.rcv_) && !(e.upg_ && !x.nam()) && !yow) { res.msg_ = "an empty journal entry"; return res; }   // --upgrade's entry is its amendment and its cells
     if (e.atc_.size() > sghmbr) { stratazip::cod::put(res, stratazip::cod::cer("jrnlimrfs", QString("an attic segment holds 1 to %1 members").arg(sghmbr))); return res; }
     // The entry checked against the tree before anything is written, on a copy of the index:
     // what it would be after, for the commit's counts. Key records first: their locks, and the
@@ -9921,7 +10048,8 @@ stratazip::Archiver::jrnent(
     ownof(e.pln_);
     for (const jsel& s : e.sel_) ownof(s.ent_);
     if (e.huse_) { np.use_ = e.use_; np.huse_ = true; }  // Decide Late: the record of use rides in the amendment
-    const bool amd = e.huse_ || np.ftr_[fmr] != x.prp_.ftr_[fmr] || np.ftr_[fmw] != x.prp_.ftr_[fmw] || np.ftr_[fmi] != x.prp_.ftr_[fmi];
+    if (yow) { np.now_ = false; np.nwa_ = true; }         // R1e-2: --owners
+    const bool amd = e.huse_ || yow || np.ftr_[fmr] != x.prp_.ftr_[fmr] || np.ftr_[fmw] != x.prp_.ftr_[fmw] || np.ftr_[fmi] != x.prp_.ftr_[fmi];
     if (amd) { np.has_ = true; if (!w.prop(np, false, true)) return undo(w.err); }
     {                                                     // the entry's cell record, its commit's cells (and the test hook's)
         std::vector<quint8> c;
@@ -10284,6 +10412,7 @@ stratazip::Archiver::arcinfo(
             if (want > o) { p.resize(want); if (rdful(in, p.data() + o, qint64(want - o)) != qint64(want - o)) { res.cod_ = "arctrnfal"; res.msg_ = "archive truncated"; return res; } }
         }
         if (enclen > p.size() && in.skip(enclen - p.size()) != qint64(enclen - p.size())) { res.cod_ = "arctrnfal"; res.msg_ = "archive truncated"; return res; }
+        if (mod == modend && int(rawlen == 0) + int(enclen == 16) + int(p.size() == 16 && crcclc(p.data(), 16) == rd32(&r[9])) < 2) continue;   // another record, its kind changed (endrec); the state line says the archive is damaged
         if (mod == modend) {
             etot = enclen >= 16 ? rd64(p.data()) : 0; ecnt = enclen >= 16 ? rd32(p.data() + 12) : 0;
             tail = QString("end: %1 bytes in %2 data blocks, checked by the CRC-32 of each and of the whole").arg(etot).arg(ecnt);
@@ -10379,6 +10508,7 @@ stratazip::Archiver::arcinfo(
                         .arg(pp.tim_ ? QDateTime::fromMSecsSinceEpoch(pp.tim_ / 1000000).toUTC().toString(Qt::ISODate) : QStringLiteral("(not said)"))
                         .arg(pp.rcv_ >= 0 ? pp.rcv_ : 0).arg(pp.enc_ == 1 ? "UTF-8" : "as bytes");
         if (pp.amd_) l += QString("; amended by %1 journal entr%2").arg(pp.amd_).arg(pp.amd_ == 1 ? "y" : "ies");
+        if (pp.now_) l += QStringLiteral("; owners kept out (--no-owners, when it was made or compacted; --owners with a sync or a compaction records them again)");   // R1e-2
         if (pp.unk_) l += QString("; %1 field(s) of a later version stepped over").arg(pp.unk_);
         if (!pp.ref_.empty()) {                           // the archives it is built on
             QStringList rl;
@@ -10555,6 +10685,7 @@ stratazip::Archiver::arcinfo(
             po["made_ns"] = double(pp.tim_);
             if (pp.rcv_ >= 0) po["recovery_percent"] = pp.rcv_;
             po["paths_utf8"] = pp.enc_ == 1;
+            po["owners_kept_out"] = pp.now_;                // R1e-2
             po["amendments"] = pp.amd_;
             po["unknown_fields"] = pp.unk_;
             if (!pp.ref_.empty()) {
@@ -10795,8 +10926,9 @@ stratazip::Archiver::prpld(
     if (!in.seek(0) || rdful(in, h.data(), 10) != 10 || arcfmt(h.data()) < 11) { in.seek(sav); return; }
     // The record at pos, if it is a whole properties record that parses.
     auto one = [&](qint64 pos, quint32 enc, quint32 crc) {
+        if (enc > prpmax || pos + qint64(rechdr) + qint64(enc) > len) return false;   // before the buffer: a damaged length asked for gigabytes
         std::vector<quint8> q(enc);
-        if (enc > prpmax || pos + qint64(rechdr) + qint64(enc) > len || !in.seek(pos + qint64(rechdr)) || rdful(in, q.data(), enc) != qint64(enc) || crcclc(q.data(), q.size()) != crc) return false;
+        if (!in.seek(pos + qint64(rechdr)) || rdful(in, q.data(), enc) != qint64(enc) || crcclc(q.data(), q.size()) != crc) return false;
         prp t;
         if (!prpget(q.data(), q.size(), t)) return false;
         const int bad = p.bad_;
@@ -10818,7 +10950,7 @@ stratazip::Archiver::prpld(
             if (mod == modprp && rd32(&r[0]) == 0 && one(pos, enc, crc)) { p.src_ = 1; in.seek(sav); return; }
             ++seen;                                       // the first copy damaged (or not there)
         }
-        if (mod == modend) break;
+        if (mod == modend && endrec(in, pos, r.data())) break;
         if (mod == modprp && n > 0) { last = pos; lenc = enc; lcrc = crc; }
         pos += qint64(rechdr) + qint64(enc);
     }
@@ -10852,6 +10984,7 @@ stratazip::Archiver::prpnew(
     if (futcmr() || celmax(p.cel_) == 3 || celmax(p.rcl_) == 3) p.ftr_[fmr] |= frcel;   // rules in cells
     p.rcv_ = rcv_;
     p.enc_ = 1;
+    p.now_ = nown_;                                      // R1e-2: made or compacted without owners: said, so later writers keep to it
     return p;
 }
 
@@ -11353,7 +11486,11 @@ stratazip::Archiver::arccmp(
     for (const isg& g : x.sgs_) if (g.hat_ >= x.bse_ && !g.srh_) sxo = false;
     // an archive of an older format is something to do: compaction makes it format 11.
     // --no-owners on an archive whose members carry owners is something to do: it is written again without them.
-    if ((x.cmt_.empty() || sxo) && !c.cut_ && c.lvl_ == own && x.fmt_ >= 11 && !(nown_ && (x.prp_.ftr_[fmi] & fiown)) && !(rus_ && !x.prp_.ref_.empty())) { c.non_ = true; c.new_ = c.old_; res.oky_ = true; return res; }
+    if (nown_)                                            // R1e-2: owners under a lock not open cannot be taken out: named
+        for (const idx::ilk& L : x.lks_) if (!L.opn_ && L.sgn_) c.nwl_ << ((L.flg_ & sel::krfhid) ? QStringLiteral("(name hidden)") : escnam(L.nam_));
+    bool any = false;                                     // R1e-2: an owner in a lock opened since: the plain header's bit does not know it
+    if (nown_) for (const ient& e : x.ent_) if (e.m_.own_) { any = true; break; }
+    if ((x.cmt_.empty() || sxo) && !c.cut_ && c.lvl_ == own && x.fmt_ >= 11 && !any && !(nown_ && (!x.prp_.now_ || (x.prp_.ftr_[fmi] & fiown))) && !(yown_ && x.prp_.now_) && !(rus_ && !x.prp_.ref_.empty())) { c.non_ = true; c.new_ = c.old_; res.oky_ = true; return res; }
 
     // R1a-3 (the eleventh pass, item 2): the signatures go with the bytes they covered. The last one is named here,
     // whose it was and how far it reached, for the caller to say where it does not sign the new archive.
@@ -11398,7 +11535,7 @@ stratazip::Archiver::arccmp(
     const bool cpy = c.lvl_ == own && !(rus_ && !x.prp_.ref_.empty());   // --resolve-refs codes every block again, none copied
     Archiver z(c.lvl_, int(x.blk_ / 1024), thr_, x.rcv_);
     z.all_ = all_;
-    z.nown_ = nown_;                                      // --compact --no-owners
+    z.nown_ = nownof(x.prp_);                             // --compact --no-owners; R1e-2: or the archive keeps them out
     z.grp_ = grp_;                                        //
     if (!rus_) z.rfs_ = rfs_;                             // the references carried, or, with --resolve-refs, none
     z.rfk_ = rfk_;
@@ -12383,6 +12520,13 @@ stratazip::Archiver::arcslv(
             v.lst_ << QString("the base's record at byte %1 has a damaged header: what it held is lost unless its own fields still say it").arg(pos);
             if (!known(mod) || mod == modend || mod == modcmt || mod == modsgh) { pos = nxt; continue; }
         }
+        if (mod == modend) {
+            std::array<quint8, rechdr> r; std::vector<quint8> mr;
+            if (f.seek(pos) && rdful(f, r.data(), qint64(rechdr)) == qint64(rechdr) && !endrec(f, pos, r.data())) {   // another record, its kind changed: what its own recovery record says it is, or lost
+                if ((hvymnd(f, pos, mr) || hvymnd(f, pos, mr, true)) && mr.size() == size_t(rechdr) + enc) { mod = mr[8]; raw = rd32(&mr[0]); crc = rd32(&mr[9]); }
+                else { if (raw) v.lst_ << QString("the base's record at byte %1 reads as the archive's end, and is not one: what it held is lost").arg(pos); pos = nxt; continue; }
+            }
+        }
         if (mod == modend) { bend = true; if (eor < 0) eor = pos; break; }
         if (mod == modcel && raw == 0 && enc <= (quint32(1) << 30)) {   // the base's cell record, its cells by their rule
             std::vector<quint8> q(enc);
@@ -12624,7 +12768,7 @@ stratazip::Archiver::arcslv(
     auto undo = [&](const QString& why) { t.close(); QFile::remove(tmp); stratazip::cod::put(res, why); return res; };
     Archiver z(lvl_, int(bkb), thr_, rcv_);
     z.all_ = all_;
-    z.nown_ = nown_;                                      //
+    z.nown_ = nownof(x.prp_);                             // R1e-2
     z.grp_ = grp_;                                        //
     if (!rus_) z.rfs_ = rfs_;                             // the references carried, or, with --resolve-refs, none
     z.rfk_ = rfk_;
@@ -12922,7 +13066,7 @@ stratazip::Archiver::arcrep(
             for (qint64 p = 10; p + 29 <= len;) {
                 std::array<quint8, 29> h;
                 if (!io.seek(p) || rdful(io, h.data(), 29) != 29) return true;
-                if (h[8] == modend || (rd32(&h[4]) == 16 && crcclc(&h[13], 16) == rd32(&h[9]))) { w.eor = p; break; }
+                if ((h[8] == modend && endrec(io, p, h.data())) || (rd32(&h[4]) == 16 && crcclc(&h[13], 16) == rd32(&h[9]))) { w.eor = p; break; }
                 qint64 L = qint64(rechdr) + qint64(rd32(&h[4]));
                 if (h[8] == modrcv) { const qint64 r = rcvlen(io, p, len); if (r > 0) L = r; }
                 if (p + L > len) return true;
@@ -13063,8 +13207,11 @@ stratazip::Archiver::arcrep(
             std::array<quint8, rechdr> r;
             const qint64 hl = qint64(c.hd.size()), ps = qint64(c.m) * qint64(c.s);
             // One head (before) only when the record header says so and the head is first.
+            // The second head, there, says two whatever a changed length says.
+            std::vector<quint8> h2(c.hd.size());
+            const bool two = io.seek(c.rs + qint64(rechdr) + hl + ps) && rdful(io, h2.data(), hl) == hl && std::equal(h2.begin(), h2.end(), c.hd.begin(), c.hd.end());
             const bool one = io.seek(c.rs) && rdful(io, r.data(), qint64(rechdr)) == qint64(rechdr) && rd32(&r[0]) == 0 && r[8] == modrcv
-                             && qint64(rd32(&r[4])) == hl + ps && c.par == c.rs + qint64(rechdr) + hl;
+                             && qint64(rd32(&r[4])) == hl + ps && c.par == c.rs + qint64(rechdr) + hl && !two;
             rcvshp sh; sh.k = c.k; sh.m = c.m; sh.s = c.s;
             if (put(c.rs, c.gst, c.glen, sh, one) < 0) return false;
             done.insert(c.rs);
@@ -13139,10 +13286,12 @@ stratazip::Archiver::arcrep(
             std::array<quint8, rechdr> r;
             if (pos + qint64(rechdr) > len || !io.seek(pos) || rdful(io, r.data(), qint64(rechdr)) != qint64(rechdr)) return true;
             const qint64 n = qint64(rechdr) + qint64(rd32(&r[4]));
-            if (rs0 >= 0 && !(r[8] == modrcv && rd32(&r[0]) == 0)) break;   // past the base's records: its digest's place
+            std::array<quint8, 4> mg{};
+            if (rs0 >= 0 && r[8] == modrcv && io.seek(pos + qint64(rechdr))) rdful(io, mg.data(), 4);
+            if (rs0 >= 0 && !(r[8] == modrcv && rd32(&r[0]) == 0 && std::memcmp(mg.data(), "HSIG", 4))) break;   // past the base's records: its digest's place (a copy whose kind reads 3 is the digest's still)
             if (pos + n > len) return true;
             if (rs0 >= 0) { pos += n; continue; }
-            if (r[8] == modend) rs0 = pos + n;
+            if (r[8] == modend && endrec(io, pos, r.data())) rs0 = pos + n;
             pos += n;
         }
         if (pos + 118 > len) return true;
@@ -14248,6 +14397,7 @@ stratazip::Archiver::dirdif(
         if (!same) { f.knd_ = dchg; ++d.chg_; if (f.tim_) ++d.tim_; out.push_back(f); return; }
         // Permission bits: a link's are not its own (0777 everywhere); an implicit directory has none.
         if (x->knd_ != mlnk && !A.imp.count(p) && !B.imp.count(p) && (x->mod_ & 07777) != (y->mod_ & 07777)) { f.knd_ = dprm; ++d.prm_; out.push_back(f); return; }
+        if (!nown_ && x->own_ && y->own_ && !ownsam(*x, *y)) { f.knd_ = dowr; ++d.owr_; out.push_back(f); return; }   // R1e-2: only where both sides know one
         ++d.sam_;
     };
     auto i = A.m.begin(), j = B.m.begin();
@@ -15414,10 +15564,13 @@ stratazip::Archiver::arcdig(
     quint32 raw, enc; quint8 mod;
     for (;;) {
         if (!hdr(pos, raw, enc, mod)) return 0;
+        std::array<quint8, rechdr> r{};
+        const bool end = mod == modend && in.seek(pos) && rdful(in, r.data(), qint64(rechdr)) == qint64(rechdr) && endrec(in, pos, r.data());
         pos += qint64(rechdr) + qint64(enc);
-        if (mod == modend) break;
+        if (end) break;
     }
-    while (hdr(pos, raw, enc, mod) && mod == modrcv) pos += qint64(rechdr) + qint64(enc);
+    auto sgn = [&](qint64 p) { char m[4]; return in.seek(p + qint64(rechdr)) && in.read(m, 4) == 4 && !std::memcmp(m, "HSIG", 4); };   // the digest's copy whose kind reads 3
+    while (hdr(pos, raw, enc, mod) && mod == modrcv && !sgn(pos)) pos += qint64(rechdr) + qint64(enc);
     auto one = [&](qint64 q, std::vector<quint8>& v) {
         std::array<quint8, rechdr> r;
         if (q + qint64(rechdr) > len || !in.seek(q) || rdful(in, r.data(), qint64(rechdr)) != qint64(rechdr)) return false;
@@ -15856,6 +16009,7 @@ stratazip::Archiver::arcall(
             f(w + ", a name", m.pth_);
             if (!m.lnk_.isEmpty()) f(w + ", a link's target", m.lnk_);
             if (!m.usr_.isEmpty()) f(w + ", an owner", m.usr_);
+            if (!m.grp_.isEmpty()) f(w + ", an owner's group", m.grp_);   // R1e-2: the group's name too, which this did not see
             if (!m.grp_.isEmpty()) f(w + ", a group", m.grp_);
             if (m.knd_ == mfil) f(w + ", a hash", arr(m.sha_));
             for (const cel& c : m.cel_) f(w + ", a member's cell", c.val_);
@@ -16511,6 +16665,7 @@ stratazip::Archiver::arcqck(
     auto needs = [](int m) { return m == 14 ? 10 : (m >= 15 && m <= 28) ? 11 : 0; };
     auto known = [](int m) { return (m >= 0 && m <= 28) || m == 0x7E || m == 0x7F || (m >= 0x40 && m <= 0x5F); };
     auto hok = [&](qint64 at) { return at + 13 <= n && at + 13 + qint64(u32(at + 4)) <= n; };
+    auto endr = [&](qint64 at) { return at + 29 <= n && int(u32(at) == 0) + int(u32(at + 4) == 16) + int(crc(at + 13, 16) == u32(at + 9)) >= 2; };   // an end record's marks (endrec)
     std::set<qint64> hlf;                                 // heavy records whose length came from their own recovery record
     // Every recovery record found by its head (as --repair finds them, lab/wlk.py --sums), its shards
     // checked by their CRCs: where the bytes changed, and whether the record can mend them. Done first,
@@ -16520,6 +16675,7 @@ stratazip::Archiver::arcqck(
     struct spn { qint64 a, z; int mod; };
     std::vector<spn> spans;                               // every record's payload, as the walk frames them
     std::vector<dmr> dmg;
+    std::map<qint64, quint8> wrt;                         // a changed byte's value as written, made again from a parity shard
     std::vector<std::pair<qint64, qint64>> rex;           // every recovery record's extent: a copy of a commit inside one is not that commit
     {
         static const QByteArray mg("HDRR");
@@ -16581,6 +16737,7 @@ stratazip::Archiver::arcqck(
                         qint64 e = q;
                         while (e + 1 < l && b[a0 + e + 1] != rec[size_t(e + 1)]) ++e;
                         dmg.push_back({a0 + q, a0 + e + 1, true, true, p - 13});
+                        for (qint64 w = q; w <= e; ++w) wrt[a0 + w] = rec[size_t(w)];
                         q = e;
                     }
                 }
@@ -16603,7 +16760,8 @@ stratazip::Archiver::arcqck(
         const qint64 hl = 26 + 4 * (k + m), sz = u32(p + 22);
         if (k < 1 || m < 1 || p + hl + 4 > n || crc(p, hl) != u32(p + hl)) return -1;
         const qint64 e2 = 2 * (hl + 4) + m * sz, e1 = hl + 4 + m * sz;
-        const qint64 e = (hok(at) && qint64(u32(at + 4)) == e1) ? e1 : e2;
+        const bool two = p + e2 <= n && std::memcmp(b + p, b + p + e1, size_t(hl + 4)) == 0;   // its head again at its end: whole, whatever a changed length says
+        const qint64 e = (!two && hok(at) && qint64(u32(at + 4)) == e1) ? e1 : e2;
         return p + e <= n ? 13 + e : -1;
     };
     // A recovery record whose header is damaged, passed by its head's length: true when it was one.
@@ -16845,7 +17003,7 @@ stratazip::Archiver::arcqck(
             eor = at; at += 29;
             break;
         }
-        if (!first && at + 29 <= n && b[at + 8] == 0x7F && u32(at + 4) != 16) {
+        if (!first && b[at + 8] == 0x7F && endr(at) && u32(at + 4) != 16) {
             const int mod = 0x7F;
             rep << QString("base: the end record at %1 is damaged (its length; the reader finds the base's end without it)").arg(at);
             mark(at, at + 29);
@@ -16855,7 +17013,8 @@ stratazip::Archiver::arcqck(
         }
         // a heavy record whose length is damaged past the file: its own recovery record's head gives it
         // (the reader asks that record then), so the walk goes on and the change is placed by it
-        if (!hok(at) && at + 13 <= n) {
+        const bool fend = !first && at + 13 <= n && b[at + 8] == 0x7F && !endr(at);   // it reads as the end and is not one: its kind changed
+        if ((!hok(at) || fend) && at + 13 <= n) {
             qint64 hl = 0;
             for (qint64 i = 0; (i = qint64(QByteArrayView(reinterpret_cast<const char*>(b), n).indexOf("HDRR", i))) >= 0 && i + 30 <= n; ++i) {
                 const int k = b[i + 20], m = b[i + 21];
@@ -16867,11 +17026,22 @@ stratazip::Archiver::arcqck(
             if (hl > 13 && at + hl <= n) {
                 rep << QString("base: a record at %1 whose length is damaged; its own recovery record gives it").arg(at);
                 hlf.insert(at);
-                spans.push_back({at + 13, at + hl, int(b[at + 8])});
+                spans.push_back({at + 13, at + hl, fend ? 6 : int(b[at + 8])});
                 first = false;
                 at += hl;
                 continue;
             }
+        }
+        if (fend && hok(at)) {
+            if (u32(at) == 0) rep << QString("base: the record at %1 reads as the end and is not one (its kind changed); it holds no data and is stepped over").arg(at);
+            else amb << QString("base: the record at %1 reads as the end and is not one (its kind changed)").arg(at);
+            at += 13 + qint64(u32(at + 4));
+            continue;
+        }
+        if (!first && hok(at) && b[at + 8] == 3 && u32(at) != 0) {   // no recovery record has a raw length: data, its kind changed
+            amb << QString("base: the record at %1 reads as a recovery record and is not one (its kind changed)").arg(at);
+            at += 13 + qint64(u32(at + 4));
+            continue;
         }
         if (!hok(at)) {                                   // where a recovery record places and mends the change, -v reads through it
             if (placed(10, std::min(n, at + 13)) == 1) amb << QString("base: the framing stops at %1, after a change the recovery records place and mend (a length changed misframes what follows); -v (which reads through the mend) decides").arg(at);
@@ -16888,7 +17058,7 @@ stratazip::Archiver::arcqck(
     }
     std::vector<std::array<quint64, 3>> commits;
     if (eor) {
-        for (;;) { if (rrskip(at, "base")) continue; if (hok(at) && b[at + 8] == 3) { at += record(at, "base"); continue; } break; }
+        for (;;) { if (rrskip(at, "base")) continue; if (hok(at) && b[at + 8] == 3 && (u32(at + 4) < 4 || std::memcmp(b + at + 13, "HSIG", 4) != 0)) { at += record(at, "base"); continue; } break; }   // a digest or signature whose kind changed to 3 is not one
         if (fmt >= 11 && dir) {
             qint64 prev = eor;
             quint64 num = 1;
@@ -16899,6 +17069,8 @@ stratazip::Archiver::arcqck(
                 qint64 p = at;
                 stratazip::cryprm::sha256ctx eh;
                 bool skipsha = false;
+                // this commit's record by its length, its CRC and its number, whatever its kind says (a changed kind of 3 is no recovery record)
+                auto cpy = [&](qint64 c) { return c + 93 <= n && u32(c) == 0 && u32(c + 4) == 80 && u64(c + 13) == num && crc(c + 13, 80) == u32(c + 9); };
                 // The walk stops in an entry (a record that does not frame): its commit sought by its
                 // number. Found, and the damage placed and mendable: --repair mends it, the walk goes on
                 // from the commit (its SHA-256 not checked here). Found otherwise, or a later commit
@@ -16910,7 +17082,7 @@ stratazip::Archiver::arcqck(
                     if (q >= 0) {
                         qint64 c2 = where + 93;
                         const qint64 rl = rrlen(c2);
-                        if (rl > 0) c2 += rl; else if (hok(c2) && b[c2 + 8] == 3) c2 += 13 + qint64(u32(c2 + 4));
+                        if (rl > 0) c2 += rl; else if (hok(c2) && b[c2 + 8] == 3 && !cpy(c2)) c2 += 13 + qint64(u32(c2 + 4));
                         if (c2 == q || findcmt(c2, num, 0) == c2) { p = where; return 0; }
                     }
                     if (q >= 0 && placed(s, q) == 1) { amb << QString("entry %1: a record at %2 does not frame; the recovery records place the change and mend it, so -v (which reads through the mend) decides (--repair)").arg(num).arg(where); p = q; skipsha = true; ++unf; return 0; }   //
@@ -16919,22 +17091,56 @@ stratazip::Archiver::arcqck(
                     else notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
                     return 1;
                 };
+                // the entry's bytes as written, for its SHA-256: a change the recovery records hold the byte of is mended
+                // here, so a second change they do not know still fails it
+                std::vector<std::pair<qint64, qint64>> hsd;   // what that SHA-256 covers: every record but the recovery records
+                auto addw = [&](qint64 a, qint64 l) {
+                    hsd.push_back({a, a + l});
+                    const auto w = wrt.lower_bound(a);
+                    if (w == wrt.end() || w->first >= a + l) { eh.add(b + a, size_t(l)); return; }
+                    std::vector<quint8> o(b + a, b + a + l);
+                    for (auto z = w; z != wrt.end() && z->first < a + l; ++z) o[size_t(z->first - a)] = z->second;
+                    eh.add(o.data(), o.size());
+                };
+                // Damage placed in what the SHA-256 covers, mendable but not known byte by byte: only then does a
+                // SHA-256 that fails say nothing new. A change in a recovery record explains nothing here.
+                auto vague = [&]() { return std::any_of(dmg.begin(), dmg.end(), [&](const dmr& d) {
+                    return !wrt.count(d.a) && std::any_of(hsd.begin(), hsd.end(), [&](const auto& h) { return d.a < h.second && d.z > h.first; }); }); };
                 bool stop = false;
                 for (;;) {
+                    // A record whose length or kind the recovery records know was changed: read as it was written
+                    // (they hold the byte), so the walk steps over it by its own length and judges nothing by the
+                    // changed one. -v reads through the mend, and says the same.
+                    if (p + 13 <= n) if (const auto w = wrt.lower_bound(p + 4); w != wrt.end() && w->first < p + 9) {
+                        auto asw = [&](qint64 a) { const auto z = wrt.find(a); return z == wrt.end() ? quint8(b[a]) : z->second; };
+                        const qint64 e = qint64(quint32(asw(p + 4)) | quint32(asw(p + 5)) << 8 | quint32(asw(p + 6)) << 16 | quint32(asw(p + 7)) << 24);
+                        const int mod = asw(p + 8);
+                        if (p + 13 + e <= n) {
+                            rep << QString("entry %1: the header of the record at %2 is changed; the recovery records place the change and mend it (-v reads through the mend)").arg(num).arg(p);
+                            if (mod == 0x7E) break;
+                            if (mod == 22) ++krm;
+                            spans.push_back({p + 13, p + 13 + e, mod});
+                            if (mod != 3) addw(p, 13 + e);
+                            p += 13 + e;
+                            continue;
+                        }
+                    }
                     if (rrskip(p, QString("entry %1").arg(num))) continue;
                     if (p + 13 <= n && b[p + 8] == 0x7E) break;
+                    // the commit's first copy with its kind changed: known by its length, its CRC and its number (its second follows)
+                    if (cpy(p)) break;
                     if (!hok(p)) { stop = stopped(p) != 0; break; }
                     const int mod = b[p + 8];
                     const qint64 l = record(p, QString("entry %1").arg(num));
                     if (!l) { bad.removeLast(); stop = stopped(p) != 0; break; }
-                    if (mod != 3) eh.add(b + p, size_t(l));
+                    if (mod != 3) addw(p, l);
                     p += l;
                 }
                 if (stop) break;
                 upto(p);
                 const qint64 c1 = p;
                 qint64 q = p + 93;
-                if (!rrskip(q, QString("entry %1").arg(num)) && hok(q) && b[q + 8] == 3) q += record(q, QString("entry %1").arg(num));
+                if (!rrskip(q, QString("entry %1").arg(num)) && hok(q) && b[q + 8] == 3 && !cpy(q)) q += record(q, QString("entry %1").arg(num));
                 const qint64 c2 = q;
                 auto cok = [&](qint64 c) { return c + 93 <= n && u32(c) == 0 && u32(c + 4) == 80 && b[c + 8] == 0x7E && crc(c + 13, 80) == u32(c + 9); };
                 const qint64 g = cok(c1) ? c1 + 13 : cok(c2) ? c2 + 13 : -1;
@@ -16949,7 +17155,7 @@ stratazip::Archiver::arcqck(
                 const bool shok = skipsha || std::memcmp(sha.data(), b + g + 48, 32) == 0;
                 const bool lnok = skipsha || qint64(cl) == p - s;
                 if (cn != num || qint64(cp) != prev || !lnok || !shok) {
-                    if (cn == num && qint64(cp) == prev && lnok && !shok && placed(s, p) == 1) rep << QString("entry %1: its SHA-256 does not hold, the change placed by the recovery records, which mend it (--repair)").arg(num);
+                    if (cn == num && qint64(cp) == prev && lnok && !shok && placed(s, p) == 1 && vague()) rep << QString("entry %1: its SHA-256 does not hold, the change placed by the recovery records, which mend it (--repair)").arg(num);
                     else {
                         bad << QString("entry %1: its commit does not hold (number %2, previous %3, length %4, SHA-256 %5)").arg(num).arg(cn).arg(cp).arg(cl).arg(shok ? "ok" : "wrong");
                         break;

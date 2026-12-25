@@ -41,6 +41,7 @@ inline constexpr tla sbj[] = {
     {"shd", "SHARD"},    {"cat", "CATALOG"},  {"rte", "ROUTE"},   {"srh", "SEARCH"},     // batch 5
     {"ref", "REFERENCE"}, {"ctl", "CONTROL"}, {"cmp", "COMPACTION"}, {"wtr", "WRITER"},
     {"cmd", "COMMAND"},                                                             // batch 6
+    {"own", "OWNER"},                                                               // R1e-2
 };
 // What about it.
 inline constexpr tla dtl[] = {
@@ -156,6 +157,7 @@ inline constexpr ent all[] = {
     {"mbrclsfal", "no member by that path where this version could look: a lock not open may hold it", "give the lock's password (-p) or key (--key); --locks lists them"},
     {"mbrdmgfal", "a file read from the archive is not what was archived: its bytes do not give its SHA-256 (nothing wrong is written; the drive refuses the read)", "-v says what else is damaged; --repair if the archive has recovery records"},
     {"mbrkndrfs", "the member named is a folder or a link where a file is needed", "--get a folder into a directory; a link is listed by --list"},
+    {"mbrkptwrn", "a mode or an owner given to one path on both sides of a merge, and not the same: a path has one, so the first copy's (or, in a sync both ways, the folder's) was kept, and the other is named", "set it again if the other was meant; the next sync records it"},
     {"mbrmisfal", "no member by that path in the archive (at the commit read)", "--list shows what it holds"},
     {"mbrmisrfs", "the member the command starts from is not in the archive: nothing done", "name a path --list shows"},
     {"mbrnewomt", "a member holds a field a later version wrote that this version must read to extract it faithfully: omitted, the rest extracted", "update StrataZip to extract it; --strict refuses instead"},
@@ -180,6 +182,7 @@ inline constexpr ent all[] = {
     {"outsamrfs", "the output named is the input itself, and the command writes a new file: nothing done", "give the new file another name"},
     {"outunwfal", "the output could not be written once writing had begun (the disk full, an I/O error, something in the way); what was written whole stays", "free space, fix the device or move what is in the way, then run it again"},
     {"outunwrfs", "the output cannot be written there (its permissions, or a folder in the way)", "check the folder's permissions"},
+    {"ownaddnte", "a one-way sync into an archive that held no owners records them now, user and group names included (for a sealed path, under the seal)", "nothing to do; if the names should not be in it, --compact <archive> --no-owners takes them out, and the archive then keeps them out"},
     {"pthkndrfs", "the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done", "name what is in it"},
     {"pthlngomt", "a path longer than the system lets a program open", "shorten the folders above it"},
     {"pthunsfal", "a path in the archive that would climb out of the output folder (.., an absolute path); nothing is written outside it", "the archive was made to mislead, or is damaged: -v and --list show it"},

@@ -75,7 +75,7 @@ inline constexpr cmd cmds[] = {
         "every file's SHA-256 as sha256sum writes it, from the archive's index, decoding nothing: for sha256sum -c."},
     {"D", "--diff", "<a> <b>", "list and look back",
         "what changed from a to b, each an archive or a folder, without unpacking: A added, D removed, M changed, T another kind, "
-        "P permissions only, ? perhaps under a lock not open; by size and time as the quick check, or with --hash by SHA-256; "
+        "P permissions only, O the owner only, ? perhaps under a lock not open; by size and time as the quick check, or with --hash by SHA-256; "
         "exit 0 the same, 1 not."},
     {"LG", "--log", "<archive> [path]", "list and look back",
         "every commit the archive holds: its number, time, what it added (+), changed (~) and deleted (-), its bytes, whether a "
@@ -106,6 +106,7 @@ inline constexpr cmd cmds[] = {
     {"U", "--umount", "<dir>", "the drive", "end a mount."},
     {"SY", "--sync", "<folder> <archive>", "sync",
         "the folder into the archive: one commit of what changed (the quick check, then the hash); a missing archive is made. "
+        "Each path's owner goes in with it, the user's and the group's name included (--no-owners: none). "
         "<archive> may be ssh://[user@]host[:port]/path: only the archive's tail crosses."},
     {"WA", "--watch", "<folder> <archive>", "sync", "--sync on every change, at most every --commit-interval seconds (30)."},
     {"MG", "--merge", "<a> <b>", "sync", "b's changes since their common commit fused into a."},
@@ -164,8 +165,11 @@ inline constexpr opt opts[] = {
     {"--from", "<archive>", "c:d", "the archive this one replaces, for speed: what has not changed is copied from it."},
     {"--exclude", "<glob>", "c:d c:s c:h SY WA", "leave out what matches a name or a path (a folder and all under it); repeatable."},
     {"--exclude-from", "<file>", "c:d c:s c:h SY WA", "the same, one glob a line."},
-    {"--no-owners", nullptr, "c:d c:s c:h SY WA MG C SAL s u O",
-        "no owners in what it writes. (-c records owners, and so does a --sync that makes the archive; what later syncs write has none.)"},
+    {"--no-owners", nullptr, "c:d c:s c:h SY WA MG C SAL s u O D",
+        "no owners in what it writes. (-c and a one-way sync record each path's owner, the user's and the group's name with it, and a "
+        "sync adds them to files archived without; what a sync both ways writes later has none.) An archive made or compacted with it "
+        "keeps owners out from then on, whoever writes it. With --diff, owners are not compared."},
+    {"--owners", nullptr, "SY WA C", "record owners again, in an archive that keeps them out."},
     {"--one-file-system", nullptr, "c:d c:s c:h SY WA", "enter no file system mounted inside the folder."},
     {"--cross-mounts", nullptr, "c:d c:s c:h SY WA", "enter network and FUSE mounts inside it too (else omitted, named)."},
     {"--group-alike", nullptr, "c:d c:h SY WA C SAL A",

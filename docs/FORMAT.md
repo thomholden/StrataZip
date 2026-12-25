@@ -140,6 +140,7 @@ below). The tags of 1.2:
 | 7 | 8 | when it was made (kept through compaction) |
 | 8 | 1 | how paths are encoded: 1, UTF-8 expected |
 | 10 | any | the references: a count (up to 255), then for each its content fingerprint (32: SHA-256 of `hhhssscordatzipv11 tree\n` and, in path order, each file's `F`, path, 0, size (8) and SHA-256, each link's `L`, path, 0, target, 0, the same at any level and through compaction) and its name (varint length, UTF-8) |
+| 11 | 1 | (1.3) **owners kept out**: 1, a writer records no owner (list tag 1, below) for what it writes, and gives none to what has none; 0, or no such field, it may. Written in the base by `--no-owners` when an archive is made or compacted, carried by 1.3's compactions, and set to 0 by an entry's amendment or a compaction with `--owners`. It says what was meant; members recorded with an owner before it keep theirs until a compaction. 1.2 does not know it: its drive records owners as before, and its compaction drops the field |
 | 9 | any | the record of use, in a journal entry's amendment only: a count, then for each data record read its segment and record numbers (in the order a reader meets them) and a temperature 0 to 65,535 (varints). No names, no times, no sealed segment. Optional: a reader may ignore it. |
 
 The two copies are the same bytes. A reader takes the first copy whose CRC passes and whose fields
@@ -152,7 +153,7 @@ has one copy; with recovery records its group mends it.
 
 **A journal entry may carry a properties record** (its first record) that amends the base's: a
 field present replaces the one before. 1.2 writes one when an entry is the first to write
-something a feature bit names, with the three feature words only, and when a drive mounted `--rw` commits after reading, with its record of use (tag 9; `--no-use-record` keeps none). A compaction folds the journal in and starts the record again.
+something a feature bit names, with the three feature words only, and when a drive mounted `--rw` commits after reading, with its record of use (tag 9; `--no-use-record` keeps none). 1.3 writes one with tag 11 as 0 for `--owners`. A compaction folds the journal in and starts the record again.
 
 ## The feature bits
 
@@ -481,7 +482,7 @@ protected in turn. The base's first group begins at the archive's start; an entr
 begins at the last recovery record before it (the base's last, or the entry before's last), so that
 record, the commit's second copy and the signature area before the entry are covered too. Only the
 journal's last recovery record, the last commit's second copy and what follows them lie in no group. Its payload carries
-its **head twice**, at its start and again at its end:
+its **head twice**, at its start and again at its end (which outweighs a record length that would leave the second out):
 
 | Field | Size | |
 |---|---|---|
@@ -628,7 +629,10 @@ member cells, with their rules (How format 11 grows, above). The tags below 128:
   its feature (varints).
 
 Owners and hard links are given back only when asked (`--same-owner`), or as root: a user
-name is looked up first, its number used when the machine has no such name. A special file
+name is looked up first, its number used when the machine has no such name. Two owners are the
+same by that rule: by name where both have one, whatever their numbers, else by number. A one-way
+sync (1.3) writes a member again, its content named by its SHA-256 and no data with it, when its
+owner alone is another, or was not known. A special file
 is made where its empty file was extracted; a device only as root (otherwise the empty file
 stays, counted as left out).
 

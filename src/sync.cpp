@@ -79,9 +79,11 @@ h256 shaof(const QByteArray& d) {
 // A path as the file system has it, without following a link; knd 0xFF: none of a file, a folder,
 // a link or a special file. a pipe, a socket or a device is an empty file whose list
 // says what it is (as -c keeps one); it is never opened (read from /dev/null).
-bool stt(const QByteArray& abs, Z::mbr& x) {
+// R1e-2: with own, its owner too (a one-way pass records owners, as -c does).
+bool stt(const QByteArray& abs, Z::mbr& x, bool own = false) {
     struct stat s;
     if (::lstat(abs.constData(), &s) != 0) return false;
+    if (own && !stratazip::tst::set("STRATAZIP_NOOWN")) Z::ownput(x, quint32(s.st_uid), quint32(s.st_gid));
     x.mod_ = quint32(s.st_mode & 07777);
     x.mtm_ = stratazip::plt::mtimns(s);
     x.siz_ = 0;
@@ -188,9 +190,10 @@ void fldset(const ftr& F, QStringList& l, int& n) {
 
 // R1a: each line ends with its code's tag; a file it cannot read is left out (named) too; a mount
 // inside the folder is entered or not by mnw (S::opt::mnw_), said into nt.
-QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList* lf = nullptr, QStringList* nt = nullptr, int mnw = 0) {
+QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList* lf = nullptr, QStringList* nt = nullptr, int mnw = 0, bool own = false) {
     out.clear();
     ex.lft.clear();
+    if (own) Z::ownfgt();                                   // R1e-2: a name given or changed since the last pass
     const QByteArray rb = nat(root);
     struct stat rs;
     if (::stat(rb.constData(), &rs) != 0 || !S_ISDIR(rs.st_mode)) return stratazip::cod::cer("srckndrfs", "not a folder: " + root);
@@ -227,7 +230,7 @@ QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList
                 continue;
             }
             fen f;
-            if (!stt(rb + "/" + rel, f.m)) {
+            if (!stt(rb + "/" + rel, f.m, own)) {
                 const int en = errno;
                 if (en != ENOENT) lft(rel, rel, QString("an entry it cannot look at (%1)").arg(stratazip::plt::errwhy(en, rb + "/" + rel)), en == ENAMETOOLONG ? "pthlngomt" : "filunromt");
                 continue;                                   // gone meanwhile: as if never seen
@@ -1256,6 +1259,7 @@ Z jzmak(const Z& z, arv& A, const S::opt& o) {
     const int lv = o.lvl_ ? o.lvl_ : Z::arclvl(A.f, A.x);
     Z j(std::min(9, std::max(1, lv)), 4096, o.thr_, 0);
     if (o.rng_) j.setrng(o.rng_);
+    j.setnown(z.getnown()); j.setyown(z.getyown());         // R1e-2: --no-owners, --owners
     j.setall(z.getall());                                   // R1a-3: --sync -F, dropped without a word past the first sync
     return j;
 }
@@ -1288,7 +1292,12 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         ftr F;
         int skp = 0;
         s.lft_.clear();
-        er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_);
+        // R1e-2: a one-way pass records owners, unless --no-owners, or the archive keeps them out. One that held none
+        // gets them now, names included: said (onw_), unless it was asked for (--owners).
+        const bool own = !z.nownof(A.x.prp_), yow = z.getyown() && A.x.prp_.now_;
+        bool non = own && !z.getyown() && !A.x.ent_.empty();
+        if (non) for (int T : A.trs) for (const auto& [p, i] : A.lay(T)) if (A.x.ent_[i].m_.own_) { non = false; break; }
+        er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_, own);
         if (!er.isEmpty()) return er;
         if (o.str_ && !s.lft_.isEmpty()) return stratazip::cod::cer("runstrrfs", QString("--strict, and %1 would be left out (named above); nothing committed").arg(s.lft_.size()));
         fldset(F, s.fld_, s.fln_);
@@ -1334,12 +1343,22 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             msr ms;
             QString tag;
             if (e && e->m_.knd_ == m.knd_) {
-                if (m.knd_ == Z::mdir) { if (e->m_.mod_ == m.mod_) continue; j.jk_ = Z::jwrt; tag = "M"; }
-                else if (m.knd_ == Z::mlnk) { if (e->m_.lnk_ == m.lnk_) continue; j.jk_ = Z::jwrt; tag = "M"; }
+                // R1e-2: its owner is another, or the archive has none for it; alone, a change of its own (no file data)
+                // (or this machine has a name for a number the archive has none for)
+                const bool ow = m.own_ && (!Z::ownsam(e->m_, m) || (e->m_.usr_.isEmpty() && !m.usr_.isEmpty()) || (e->m_.grp_.isEmpty() && !m.grp_.isEmpty()));
+                if (m.knd_ == Z::mdir) { if (e->m_.mod_ == m.mod_) { if (!ow) continue; tag = "O"; } else tag = "M"; j.jk_ = Z::jwrt; }
+                else if (m.knd_ == Z::mlnk) { if (e->m_.lnk_ == m.lnk_) { if (!ow) continue; tag = "O"; } else tag = "M"; j.jk_ = Z::jwrt; }
                 else {
                     if (e->m_.sha_ == m.sha_) {
-                        if (e->m_.mod_ == m.mod_ && e->m_.mtm_ == m.mtm_ && e->m_.spc_ == m.spc_ && e->m_.dev_ == m.dev_) continue;
-                        if (m.siz_ == 0) { j.jk_ = Z::jwrt; tag = "M"; ms.how = 1; }
+                        const bool st = e->m_.mod_ == m.mod_ && e->m_.mtm_ == m.mtm_ && e->m_.spc_ == m.spc_ && e->m_.dev_ == m.dev_;
+                        if (st && !ow) continue;
+                        j.m_.cel_ = e->m_.cel_;             // R1e-2: the same content at the same path: a later version's cells go with their member (sgxput writes the carry ones)
+                        if (st) {                           // the content, the mode and the time as they are: the member again, with its owner
+                            j.m_.hln_ = e->m_.hln_;         //   (and the hard link -c recorded: nothing was said of it)
+                            j.jk_ = m.siz_ ? Z::jsam : Z::jwrt; tag = "O";
+                            if (m.siz_) { j.ref_ = m.sha_; j.m_.ref_ = 1; } else ms.how = 1;
+                        }
+                        else if (m.siz_ == 0) { j.jk_ = Z::jwrt; tag = "M"; ms.how = 1; }
                         else { j.jk_ = Z::jsam; j.ref_ = m.sha_; j.m_.ref_ = 1; tag = "S"; }
                     } else if (m.siz_ && A.byc(T).count(shk(m.sha_))) {
                         j.jk_ = Z::jsam; j.ref_ = m.sha_; j.m_.ref_ = 1; tag = "S";
@@ -1367,8 +1386,9 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 }
             }
             if (ms.how == 1) { ms.abs = jn(dir, p); ms.st = m; }
-            if (tag == "A") ++s.add_; else if (tag == "S") ++s.sam_; else { ++s.chg_; if (tag == "P") ++s.pat_; }
+            if (tag == "A") ++s.add_; else if (tag == "S") ++s.sam_; else if (tag == "O") ++s.own_; else { ++s.chg_; if (tag == "P") ++s.pat_; }
             if (pln) pln->append(tag + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
+            if (non && j.m_.own_) ++s.onw_;
             b.add(T, std::move(j), std::move(ms));
         }
         // Tombstones: what each tree holds that the folder no longer has. A plain path a lock holds
@@ -1385,11 +1405,17 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 if (pln) pln->append("D " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
             }
         }
-        if (o.dry_ || b.size() == 0) { bsyset(dir, bad, s); return {}; }   // R1a: a busy file named even when it was the only change
+        if (o.dry_ || (b.size() == 0 && !yow)) { bsyset(dir, bad, s); return {}; }   // R1a: a busy file named even when it was the only change
         er = delgrd(fdel, A, o);
         if (!er.isEmpty()) return er;
         std::set<QByteArray> nb;
         Z::sgrun srn;
+        if (b.size() == 0) {                                // R1e-2: --owners, and nothing else to write: the entry that says it
+            Z::jcmt c;
+            const Z::rsl r = jz.jrnent(A.f, A.x, Z::jent{}, {}, &c);
+            if (!r.oky_) return stratazip::cod::txt(r);
+            s.cmt_ = c.num_; ++s.ncm_;
+        }
         er = commit(jz, A, b, o, s, nb, o.sgk_ ? &srn : nullptr);
         if (er.isEmpty()) { bsyset(dir, bad, s); return sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr); }
         if (nb.empty() || tryn >= 3) return er;
@@ -1513,7 +1539,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     for (const auto& [p, r] : crec) all.insert(p);
     Z::bcache cc(quint64(64) << 20);
     bld b;
-    struct fop {                                            // k: '>' write, 'x' remove, 'r' rename aside (to)
+    struct fop {                                            // k: '>' write, 'x' remove, 'r' rename aside (to), 'm' its mode alone
         char k; QByteArray p; const Z::ient* e = nullptr; QByteArray mem; Z::mbr mm; QByteArray to;
         fop(char k0, const QByteArray& p0, const Z::ient* e0 = nullptr) : k(k0), p(p0), e(e0) {}
     };
@@ -1523,10 +1549,11 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
     // The archive's member for a path, written from the folder's file.
     bool mny = false;                                       // R1e-1: a lock not known
-    auto toarc = [&](const QByteArray& p, const fen& f, int T, const Z::ient* old) {
+    auto toarc = [&](const QByteArray& p, const fen& f, int T, const Z::ient* old, int md = -1) {   // md: R1e-2: its mode there, where it is not the file's
         mny = mny || T < -1;
         if (!old) A.newp(p, T, s);
         Z::jmbr j; j.m_ = f.m; msr ms;
+        if (md >= 0) j.m_.mod_ = quint32(md);
         if (f.m.knd_ == Z::mfil && f.m.siz_ && A.byc(T).count(shk(f.m.sha_))) { j.jk_ = Z::jsam; j.ref_ = f.m.sha_; j.m_.ref_ = 1; ++s.sam_; }
         else {
             j.jk_ = Z::jwrt;
@@ -1589,6 +1616,35 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         }
         // Folders on both sides, only their modes apart: the folder's mode wins.
         if (f->m.knd_ == Z::mdir && e->m_.knd_ == Z::mdir) { toarc(p, *f, T, e); plan("M", p, T); agree(f->m); continue; }
+        // R1e-2: a file's content and its mode are two things, each settled on its own: what one side alone gave stands (a file
+        // set private there while it was edited here: the edit, private). Only two contents make a conflict; two modes, the
+        // folder's stays and the other is named.
+        const bool fls = f->m.knd_ == Z::mfil && e->m_.knd_ == Z::mfil && c && c->knd == Z::mfil && !f->m.spc_ && !e->m_.spc_;
+        const bool fmd = fls && f->m.mod_ != c->mod, emd = fls && e->m_.mod_ != c->mod;
+        auto con = [&](const Z::mbr& m) { return m.siz_ != c->siz || (m.siz_ && m.sha_ != c->sha); };   // another content than the two agreed on
+        auto modkpt = [&]() { if (fmd && emd && f->m.mod_ != e->m_.mod_) s.mkp_ << QString("%1 (mode %2 kept, the archive's was %3)").arg(Z::escnam(p)).arg(f->m.mod_, 0, 8).arg(e->m_.mod_, 0, 8); };
+        // the archive's version stays: into the folder, and written again where the mode is the folder's
+        auto arcstays = [&](quint32 md) {
+            Z::mbr m2 = e->m_; m2.mod_ = md;
+            if (md != e->m_.mod_) {
+                Z::jmbr j; j.m_ = m2; msr ms;
+                if (m2.siz_) { j.jk_ = Z::jsam; j.ref_ = m2.sha_; j.m_.ref_ = 1; } else { j.jk_ = Z::jwrt; ms.how = 2; }
+                b.add(T, std::move(j), std::move(ms));
+            }
+            fo.emplace_back('>', p, e); nc[p] = creof(m2, 0, tid); live.insert(p);
+        };
+        // the folder's stays: into the archive, and given the mode here where that is the archive's
+        auto dirstays = [&](quint32 md) {
+            toarc(p, *f, T, e, int(md));
+            Z::mbr m2 = f->m; m2.mod_ = md;
+            if (md != f->m.mod_) { fop w('m', p); w.mm = m2; fo.push_back(std::move(w)); }
+            agree(m2);
+        };
+        if (fls && !(con(f->m) && con(e->m_))) {
+            modkpt(); ++s.mrg_; plan("m", p, T);
+            if (con(e->m_)) arcstays(fmd ? f->m.mod_ : e->m_.mod_); else dirstays(fmd ? f->m.mod_ : e->m_.mod_);
+            continue;
+        }
         // Two texts with their base held: diff3.
         if (o.mrg_ && f->m.knd_ == Z::mfil && e->m_.knd_ == Z::mfil && c && c->knd == Z::mfil && f->m.siz_ <= (1 << 20) && e->m_.siz_ <= (1 << 20)) {
             // The base, read from the archive: the tree now, if it holds that content; the
@@ -1625,6 +1681,10 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                     QByteArray mo;
                     if (S::mrg3(bo, bf, ba, mo)) {
                         Z::mbr mm = f->m;
+                        // R1e-2: the mode the archive's side gave it since the two agreed (a file set private there while its
+                        // text was edited here had its mode dropped, and put back on both); both sides', the folder's stays, named
+                        if (e->m_.mod_ != c->mod && f->m.mod_ == c->mod) mm.mod_ = e->m_.mod_;
+                        else if (e->m_.mod_ != c->mod && e->m_.mod_ != f->m.mod_) s.mkp_ << QString("%1 (mode %2 kept, the archive's was %3)").arg(Z::escnam(p)).arg(f->m.mod_, 0, 8).arg(e->m_.mod_, 0, 8);
                         mm.siz_ = quint64(mo.size()); mm.sha_ = shaof(mo); mm.mtm_ = QDateTime::currentMSecsSinceEpoch() * 1000000;
                         Z::jmbr j; j.m_ = mm; msr ms;
                         if (mm.siz_ && A.byc(T).count(shk(mm.sha_))) { j.jk_ = Z::jsam; j.ref_ = mm.sha_; j.m_.ref_ = 1; }
@@ -1652,7 +1712,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             if (e->m_.knd_ == Z::mfil && e->m_.siz_) { Z::jmbr j; j.jk_ = Z::jsam; j.m_ = e->m_; j.m_.pth_ = cn; j.ref_ = e->m_.sha_; j.m_.ref_ = 1; b.add(T, std::move(j)); }
             else { Z::jmbr j; j.jk_ = Z::jwrt; j.m_ = e->m_; j.m_.pth_ = cn; b.add(T, std::move(j)); }
             fo.emplace_back('>', cn, e); nc[cn] = creof(e->m_, 0, tid); live.insert(cn);
-            toarc(p, *f, T, e); agree(f->m);
+            dirstays(emd && !fmd ? e->m_.mod_ : f->m.mod_);   // R1e-2: with the mode the other side alone gave
         } else {
             // the archive's version stays and comes into the folder; the folder's moved aside, and
             // sent to the archive under that name
@@ -1663,9 +1723,8 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             b.add(T, std::move(j), std::move(ms));
             fop r('r', p); r.to = cn; r.mm = f->m;
             fo.push_back(std::move(r));
-            fo.emplace_back('>', p, e);
             nc[cn] = creof(g.m, g.m.mtm_, tid); live.insert(cn);
-            nc[p] = creof(e->m_, 0, tid); live.insert(p);
+            arcstays(fmd && !emd ? f->m.mod_ : e->m_.mod_);
         }
     }
     // Folders deleted on one side: gone only if nothing will be left under them.
@@ -1783,6 +1842,11 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const fen* was = fi == F.end() ? nullptr : &fi->second;
         QString why;
         if (w.k == 'x') { rm.push_back(w); continue; }
+        if (w.k == 'm') {                                   // R1e-2: its mode alone
+            const QByteArray a2 = nat(jn(dir, w.p));
+            if (!still(a2, was) || ::chmod(a2.constData(), mode_t(w.mm.mod_ & 07777)) != 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); }
+            continue;
+        }
         if (const QString c = wx.clash(w.k == 'r' ? w.to : w.p); !c.isEmpty()) return done(stratazip::cod::cer("namfldfal", c));
         if (w.k == 'r') {
             const QByteArray a2 = nat(jn(dir, w.p)), t = nat(jn(dir, w.to));
@@ -2175,6 +2239,8 @@ S::newsay(
 ) {
     QStringList l;
     if (s.tsl_) l << QString("%1 new path(s) at the top sealed under %2").arg(s.tsl_).arg(s.tsn_);
+    if (s.onw_) l << stratazip::cod::cer("ownaddnte", QString("%1 path(s) get their owners recorded, user and group names included: the archive held none before. --compact --no-owners takes them out, and the archive then keeps them out").arg(s.onw_));   // R1e-2
+    if (!s.mkp_.isEmpty()) l << stratazip::cod::cer("mbrkptwrn", QString("%1 path(s) given a mode or an owner on both sides, and not the same: one kept: %2%3").arg(s.mkp_.size()).arg(s.mkp_.mid(0, 20).join("; ")).arg(s.mkp_.size() > 20 ? "; ..." : ""));   // R1e-2
     if (s.npl_) l << stratazip::cod::cer("pthplnwrn", QString("%1 new path(s) in clear: the archive has locks, and none is for them: %2%3. --list with no key shows all that is in clear; --seal puts it under a lock")
                                                    .arg(s.npl_).arg(s.npn_.join("; ")).arg(s.npl_ > s.npn_.size() ? "; ..." : ""));
     return l;
@@ -2219,8 +2285,9 @@ S::watch(
             lfl = s.fld_;
         }
         if (s.cmt_ || s.new_ || s.put_ || s.rmv_)
-            log(QString("pass (%1): %2; %3 new, %4 changed (%5 patched), %6 same data, %7 deleted%8; %9 bytes in, %10 s")
+            log(QString("pass (%1): %2; %3 new, %4 changed (%5 patched), %6 same data, %7 deleted%8%9; %10 bytes in, %11 s")
                 .arg(why).arg(s.new_ ? QStringLiteral("the archive made") : QString("commit #%1").arg(s.cmt_) + (s.icm_ ? QString(" (and #%1, the search index's)").arg(s.icm_) : QString())).arg(s.add_).arg(s.chg_).arg(s.pat_).arg(s.sam_).arg(s.del_)
+                .arg(s.own_ ? QString(", %1 by their owner alone").arg(s.own_) : QString())   // R1e-2
                 .arg(o.two_ ? QString("; into the folder %1 written, %2 removed, %3 merged, %4 conflicts").arg(s.put_).arg(s.rmv_).arg(s.mrg_).arg(s.cfl_) : QString())
                 .arg(s.byt_).arg(s.sec_, 0, 'f', 2));
         if (cev > 0 && now() - lcmp >= double(cev)) {
@@ -2570,7 +2637,7 @@ S::merge(
     Z::idx O;
     const Z::rsl ro = zr.idxopn(pv, O);
     if (!ro.oky_) { res.cod_ = "arcunrfal"; stratazip::cod::put(res, "the common commit: " + stratazip::cod::txt(ro)); return res; }
-    const Z jz = jzmak(z, A, o);
+    Z jz = jzmak(z, A, o);
     Z::bcache cc(quint64(64) << 20);
     bld bl;
     std::set<QByteArray> all;
@@ -2579,9 +2646,32 @@ S::merge(
     for (const auto& [p, i] : O.byp_) all.insert(p);
     std::set<QByteArray> used;
     auto planl = [&](const char* t, const QByteArray& p) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p)); };
+    // R1e-2: the second's --owners, which only its journal says
+    if (A.x.prp_.now_ && !B.x.prp_.now_) jz.setyown(true);
+    // R1e-2: whose owner a merged path has: the one a copy gave it since the common commit; both, and not the same: the
+    // first's, as with a folder's mode. A copy that has none for it (another version, a sync both ways, wrote it) says nothing.
+    auto ownnew = [](const Z::ient* n, const Z::ient* c) { return n && n->m_.own_ && (!c || !Z::ownsam(c->m_, n->m_)); };
+    auto ownkpt = [&](const Z::ient* a2, const Z::ient* b2, const Z::ient* c) {
+        if (ownnew(a2, c) && ownnew(b2, c) && !Z::ownsam(a2->m_, b2->m_))
+            ms.st_.mkp_ << QString("%1 (owner %2 kept, the second's was %3)").arg(Z::escnam(a2->m_.pth_), Z::ownstr(a2->m_), Z::ownstr(b2->m_));
+    };
+    auto ownmrg = [&](Z::mbr& m, const Z::ient* a2, const Z::ient* b2, const Z::ient* c) {
+        const Z::ient* w = ownnew(a2, c) ? a2 : ownnew(b2, c) ? b2 : a2 && a2->m_.own_ ? a2 : b2;
+        if (w) Z::owncpy(m, w->m_);
+        ownkpt(a2, b2, c);
+    };
+    // The mode by the same rule, where a path's two versions become one: what the second gave it, unless the first gave one too
+    auto modmrg = [&](const Z::ient* a2, const Z::ient* b2, const Z::ient* c) -> quint32 {
+        if (!c || b2->m_.mod_ == c->m_.mod_ || b2->m_.mod_ == a2->m_.mod_) return a2->m_.mod_;
+        if (a2->m_.mod_ == c->m_.mod_) return b2->m_.mod_;
+        ms.st_.mkp_ << QString("%1 (mode %2 kept, the second's was %3)").arg(Z::escnam(a2->m_.pth_)).arg(a2->m_.mod_, 0, 8).arg(b2->m_.mod_, 0, 8);
+        return a2->m_.mod_;
+    };
     // b's member written into a's tree T at path q.
-    auto put = [&](const Z::ient& be2, int T, const QByteArray& q) {
+    auto put = [&](const Z::ient& be2, int T, const QByteArray& q, const Z::ient* a2 = nullptr, const Z::ient* c2 = nullptr, int md = -1) {
         Z::jmbr j; j.m_ = be2.m_; j.m_.pth_ = q; msr m;
+        if (md >= 0) j.m_.mod_ = quint32(md);
+        if (a2) ownmrg(j.m_, a2, &be2, c2);               // R1e-2
         if (be2.m_.knd_ == Z::mfil && be2.m_.siz_ && A.byc(T).count(shk(be2.m_.sha_))) { j.jk_ = Z::jsam; j.ref_ = be2.m_.sha_; j.m_.ref_ = 1; ++ms.st_.sam_; }
         else { j.jk_ = Z::jwrt; if (be2.m_.knd_ == Z::mfil) { m.how = 3; m.ae = &be2; } }
         bl.add(T, std::move(j), std::move(m));
@@ -2592,6 +2682,25 @@ S::merge(
         const Z::ient* eo = O.find(p);
         auto fl = [](const Z::ient* n, const Z::ient* c) { if (!n) return c ? flw::del : flw::non; if (!c) return flw::nw; return samem(n->m_, c->m_) ? flw::unc : flw::chg; };
         const flw fa = fl(ea, eo), fb = fl(eb, eo);
+        // R1e-2: the second's owner for a path of which nothing else is to be taken: the first's file as it is, with that
+        // owner, unless the first gave it another itself
+        // (and its mode, md, where their texts turned out to be the first's)
+        auto owner = [&](bool md = false, bool nam = true) {   // nam: what both gave is named (not where both versions are kept)
+            if (!ea) return;
+            const quint32 mo = !md ? ea->m_.mod_ : nam ? modmrg(ea, eb, eo) : eo && ea->m_.mod_ == eo->m_.mod_ ? eb->m_.mod_ : ea->m_.mod_;
+            const bool ow = ownnew(eb, eo) && !ownnew(ea, eo) && !Z::ownsam(ea->m_, eb->m_);
+            if (!ow && nam) ownkpt(ea, eb, eo);
+            if (!ow && mo == ea->m_.mod_) return;
+            const int To = A.own(p);
+            Z::jmbr j; j.m_ = ea->m_; msr m;
+            j.m_.mod_ = mo;
+            if (ow) Z::owncpy(j.m_, eb->m_);
+            if (ea->m_.knd_ == Z::mfil && ea->m_.siz_) { j.jk_ = Z::jsam; j.ref_ = ea->m_.sha_; j.m_.ref_ = 1; }
+            else { j.jk_ = Z::jwrt; if (ea->m_.knd_ == Z::mfil) m.how = 2; }
+            bl.add(To, std::move(j), std::move(m));
+            if (mo == ea->m_.mod_) { ++ms.st_.own_; planl("O", p); } else { ++ms.st_.chg_; planl("M", p); }
+        };
+        if (fb == flw::unc) owner();
         if (fb == flw::unc || fb == flw::non) continue;
         int T = ea ? A.own(p) : -2;
         if (T == -2) { const int bt = B.own(p); T = bt >= 0 ? A.trkby(B.trkid(bt)) : A.trkof(p); }   // R1e-1: a path the second has in clear, under the first's lock that is for it
@@ -2603,11 +2712,18 @@ S::merge(
         if (fa == flw::unc || fa == flw::non || fa == flw::del) {
             if (fb == flw::del) { if (ea) { Z::jmbr d; d.jk_ = Z::jdel; d.m_.pth_ = p; d.m_.knd_ = ea->m_.knd_; bl.add(T, d); ++ms.st_.del_; planl("D", p); } continue; }
             if (!ea) A.newp(p, T, ms.st_);                  // R1e-1
-            put(*eb, T, p); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;
+            put(*eb, T, p, ea, eo); if (ea) ++ms.st_.chg_; else ++ms.st_.add_; planl(ea ? "M" : "A", p); continue;
         }
         if (fb == flw::del) continue;                       // a changed it, b deleted it: a change beats a deletion
-        if (samem(ea->m_, eb->m_)) { ++ms.st_.cnv_; continue; }
-        if (ea->m_.knd_ == Z::mdir && eb->m_.knd_ == Z::mdir) continue;   // folders apart in mode only: a's stays
+        if (samem(ea->m_, eb->m_)) { ++ms.st_.cnv_; owner(); continue; }
+        if (ea->m_.knd_ == Z::mdir && eb->m_.knd_ == Z::mdir) { owner(true); continue; }   // folders apart in mode only: a's stays
+        // R1e-2: a file's content and its mode, each on its own, as a sync both ways has it: only two contents make a conflict
+        const bool fls = ea->m_.knd_ == Z::mfil && eb->m_.knd_ == Z::mfil && eo && eo->m_.knd_ == Z::mfil && !ea->m_.spc_ && !eb->m_.spc_;
+        if (fls && (ea->m_.sha_ == eo->m_.sha_ || eb->m_.sha_ == eo->m_.sha_)) {
+            if (eb->m_.sha_ == eo->m_.sha_) owner(true);
+            else { const quint32 mo = modmrg(ea, eb, eo); put(*eb, T, p, ea, eo, int(mo)); ++ms.st_.chg_; planl("M", p); }
+            continue;
+        }
         if (o.mrg_ && ea->m_.knd_ == Z::mfil && eb->m_.knd_ == Z::mfil && eo && eo->m_.knd_ == Z::mfil && ea->m_.siz_ <= (1 << 20) && eb->m_.siz_ <= (1 << 20)) {
             QByteArray bo, ba, bb;
             Z::bcache oc(quint64(16) << 20);
@@ -2615,8 +2731,8 @@ S::merge(
                 && istxt(bo) && istxt(ba) && istxt(bb)) {
                 QByteArray mo;
                 if (mrg3(bo, ba, bb, mo)) {
-                    if (mo == ba) { ++ms.st_.cnv_; continue; }   // b's edits are in a already
-                    Z::jmbr j; j.m_ = ea->m_; j.m_.siz_ = quint64(mo.size()); j.m_.sha_ = shaof(mo); j.m_.mtm_ = std::max(ea->m_.mtm_, eb->m_.mtm_);
+                    if (mo == ba) { ++ms.st_.cnv_; owner(true); continue; }   // b's edits are in a already
+                    Z::jmbr j; j.m_ = ea->m_; ownmrg(j.m_, ea, eb, eo); j.m_.mod_ = modmrg(ea, eb, eo); j.m_.siz_ = quint64(mo.size()); j.m_.sha_ = shaof(mo); j.m_.mtm_ = std::max(ea->m_.mtm_, eb->m_.mtm_);
                     msr m;
                     if (j.m_.siz_ && A.byc(T).count(shk(j.m_.sha_))) { j.jk_ = Z::jsam; j.ref_ = j.m_.sha_; j.m_.ref_ = 1; }
                     else { j.jk_ = Z::jwrt; m.how = 2; m.mem = mo; }
@@ -2630,14 +2746,14 @@ S::merge(
         ++ms.st_.cfl_; planl("!", p);
         const bool bw = eb->m_.knd_ == Z::mdir ? true : ea->m_.knd_ == Z::mdir ? false : o.prf_ == 'a' ? false : o.prf_ == 'l' ? true : eb->m_.mtm_ > ea->m_.mtm_;
         auto tk = [&](const QByteArray& q) { return A.x.find(q) || B.x.find(q) || used.count(q); };
-        if (!bw) { const QByteArray cc2 = cflnam(p, "copy", tk); used.insert(cc2); put(*eb, T, cc2); ms.st_.cfn_ << QString("%1 (the second's as %2)").arg(Z::escnam(p), Z::escnam(cc2)); continue; }
+        if (!bw) { const QByteArray cc2 = cflnam(p, "copy", tk); used.insert(cc2); put(*eb, T, cc2); owner(fls, false); ms.st_.cfn_ << QString("%1 (the second's as %2)").arg(Z::escnam(p), Z::escnam(cc2)); continue; }
         const QByteArray cn = cflnam(p, "first", tk);
         ms.st_.cfn_ << QString("%1 (the first's as %2)").arg(Z::escnam(p), Z::escnam(cn));   // batch 4
         used.insert(cn);
         Z::jmbr j; j.m_ = ea->m_; j.m_.pth_ = cn;
         if (ea->m_.knd_ == Z::mfil && ea->m_.siz_) { j.jk_ = Z::jsam; j.ref_ = ea->m_.sha_; j.m_.ref_ = 1; } else j.jk_ = Z::jwrt;
         if (ea->m_.knd_ == Z::mfil && !ea->m_.siz_) { msr m; m.how = 2; bl.add(T, std::move(j), std::move(m)); } else bl.add(T, std::move(j));
-        put(*eb, T, p);
+        put(*eb, T, p, ea, eo, fls && eb->m_.mod_ == eo->m_.mod_ ? int(ea->m_.mod_) : -1);   // R1e-2: with the mode the first alone gave
     }
     // the second copy's replicas. A record b wrote after the common commit names b's trees;
     // rebased onto the common commit, which both copies hold, its agreement comes across: the
@@ -3002,7 +3118,7 @@ S::remote(
             const rsl mr = merge(z, cache, cache + ".mine", o, &g);
             if (!mr.oky_ && !mr.msg_.contains("not copies")) return fail(stratazip::cod::dft("rmtchgfal", "our earlier commits (kept in " + cache + ".mine) could not be merged: " + stratazip::cod::txt(mr)));
             QFile::remove(cache + ".mine");
-            rs.st_.mrg_ += g.st_.mrg_; rs.st_.cfl_ += g.st_.cfl_; rs.st_.cfn_ += g.st_.cfn_;
+            rs.st_.mrg_ += g.st_.mrg_; rs.st_.cfl_ += g.st_.cfl_; rs.st_.cfn_ += g.st_.cfn_; rs.st_.mkp_ += g.st_.mkp_;
         }
     }
     // R1a-3 (the tenth pass, item 8): commits the cache holds past the far end: an earlier run made them and was cut
@@ -3053,7 +3169,7 @@ S::remote(
         sts s2;
         const rsl r2 = sync(z, dir, cache, o, &s2, pln);
         if (!r2.oky_) return fail(stratazip::cod::txt(r2));
-        rs.st_.put_ += s2.put_; rs.st_.rmv_ += s2.rmv_; rs.st_.cfl_ += s2.cfl_; rs.st_.cfn_ += s2.cfn_; rs.st_.mrg_ += s2.mrg_ + g.st_.mrg_;
+        rs.st_.put_ += s2.put_; rs.st_.rmv_ += s2.rmv_; rs.st_.cfl_ += s2.cfl_; rs.st_.cfn_ += s2.cfn_; rs.st_.mrg_ += s2.mrg_ + g.st_.mrg_; rs.st_.mkp_ += g.st_.mkp_ + s2.mkp_;
     }
     io.put("Q");
     p.closeWriteChannel();

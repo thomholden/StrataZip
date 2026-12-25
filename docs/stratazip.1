@@ -41,9 +41,9 @@ list and look back:
                                  index, decoding nothing: for sha256sum \-c.
   \-\-diff <a> <b>                 what changed from a to b, each an archive or a folder, without
                                  unpacking: A added, D removed, M changed, T another kind, P
-                                 permissions only, ? perhaps under a lock not open; by size and time
-                                 as the quick check, or with \-\-hash by SHA\-256; exit 0 the same, 1
-                                 not.
+                                 permissions only, O the owner only, ? perhaps under a lock not
+                                 open; by size and time as the quick check, or with \-\-hash by
+                                 SHA\-256; exit 0 the same, 1 not.
   \-\-log <archive> [path]         every commit the archive holds: its number, time, what it added
                                  (+), changed (~) and deleted (\-), its bytes, whether a signature
                                  reaches it, the replica that made it, whether it is the search
@@ -84,7 +84,9 @@ the drive:
 
 sync:
   \-\-sync <folder> <archive>      the folder into the archive: one commit of what changed (the quick
-                                 check, then the hash); a missing archive is made. <archive> may be
+                                 check, then the hash); a missing archive is made. Each path's owner
+                                 goes in with it, the user's and the group's name included
+                                 (\-\-no\-owners: none). <archive> may be
                                  ssh://[user@]host[:port]/path: only the archive's tail crosses.
   \-\-watch <folder> <archive>     \-\-sync on every change, at most every \-\-commit\-interval seconds
                                  (30).
@@ -180,11 +182,16 @@ options, making an archive:
                                  \-\-to, \-c with \-\-shards, \-\-sync and \-\-watch.
   \-\-exclude\-from <file>          the same, one glob a line. With \-c of a folder, \-c of a folder
                                  given \-p or \-\-to, \-c with \-\-shards, \-\-sync and \-\-watch.
-  \-\-no\-owners                    no owners in what it writes. (\-c records owners, and so does a
-                                 \-\-sync that makes the archive; what later syncs write has none.)
-                                 With \-c of a folder, \-c of a folder given \-p or \-\-to, \-c with
-                                 \-\-shards, \-\-sync, \-\-watch, \-\-merge, \-\-compact, \-\-salvage, \-\-seal,
-                                 \-\-unseal and \-\-rotate.
+  \-\-no\-owners                    no owners in what it writes. (\-c and a one\-way sync record each
+                                 path's owner, the user's and the group's name with it, and a sync
+                                 adds them to files archived without; what a sync both ways writes
+                                 later has none.) An archive made or compacted with it keeps owners
+                                 out from then on, whoever writes it. With \-\-diff, owners are not
+                                 compared. With \-c of a folder, \-c of a folder given \-p or \-\-to, \-c
+                                 with \-\-shards, \-\-sync, \-\-watch, \-\-merge, \-\-compact, \-\-salvage,
+                                 \-\-seal, \-\-unseal, \-\-rotate and \-\-diff.
+  \-\-owners                       record owners again, in an archive that keeps them out. With
+                                 \-\-sync, \-\-watch and \-\-compact.
   \-\-one\-file\-system              enter no file system mounted inside the folder. With \-c of a
                                  folder, \-c of a folder given \-p or \-\-to, \-c with \-\-shards, \-\-sync
                                  and \-\-watch.

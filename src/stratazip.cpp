@@ -17639,7 +17639,7 @@ struct busgrd {
     busgrd(const quint8* b, qint64 n) {
         beg_ = b; end_ = b + n; hit_ = false;
         struct sigaction a{};
-        a.sa_sigaction = hnd; a.sa_flags = SA_SIGINFO; ::sigemptyset(&a.sa_mask);
+        a.sa_sigaction = hnd; a.sa_flags = SA_SIGINFO; sigemptyset(&a.sa_mask);     // no :: before it: a macro on a Mac
         on_ = ::sigaction(SIGBUS, &a, &old_) == 0;
     }
     ~busgrd() { if (on_) ::sigaction(SIGBUS, &old_, nullptr); beg_ = end_ = nullptr; }

@@ -23,6 +23,7 @@
 //
 // Skipped where FUSE does not mount. Run alone by --test-d2, and by -t. Signed.
 
+#include "platform.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -80,7 +81,7 @@ void down(QProcess& m, const QString& mp) {
     if (!m.waitForFinished(120000)) { m.kill(); m.waitForFinished(); }
 }
 
-QByteArray p8(const QString& s) { return QFile::encodeName(s); }
+QByteArray p8(const QString& s) { return stratazip::plt::enc(s); }
 
 bool wr(const QString& f, const QByteArray& b) { QFile q(f); return q.open(QIODevice::WriteOnly | QIODevice::Truncate) && q.write(b) == b.size(); }
 

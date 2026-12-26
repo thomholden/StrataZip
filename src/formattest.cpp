@@ -20,6 +20,7 @@
 #include "seal.h"
 #include "sha256.h"
 
+#include "platform.h"
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
@@ -353,14 +354,14 @@ run(const chkf& chk) {
         const QString o = t + "/own";
         QDir().mkpath(o);
         wrall(o + "/a", "linked\n");
-        if (::link(QFile::encodeName(o + "/a").constData(), QFile::encodeName(o + "/b").constData()) != 0) chk(false, "cannot make a hard link to test");
+        if (::link(stratazip::plt::enc(o + "/a").constData(), stratazip::plt::enc(o + "/b").constData()) != 0) chk(false, "cannot make a hard link to test");
         wrall(o + "/c", "c\n");
         const bool root = ::geteuid() == 0;
-        if (root && ::chown(QFile::encodeName(o + "/c").constData(), 1234, 4321) != 0) chk(false, "cannot chown to test");
+        if (root && ::chown(stratazip::plt::enc(o + "/c").constData(), 1234, 4321) != 0) chk(false, "cannot chown to test");
         run({"-q", "-c", o, t + "/own.stz"});
         const QByteArray i = info(t + "/own.stz");
-        auto ino = [](const QString& p) { struct stat s; return ::stat(QFile::encodeName(p).constData(), &s) == 0 ? quint64(s.st_ino) : 0; };
-        auto uid = [](const QString& p) { struct stat s; return ::stat(QFile::encodeName(p).constData(), &s) == 0 ? int(s.st_uid) : -1; };
+        auto ino = [](const QString& p) { struct stat s; return ::stat(stratazip::plt::enc(p).constData(), &s) == 0 ? quint64(s.st_ino) : 0; };
+        auto uid = [](const QString& p) { struct stat s; return ::stat(stratazip::plt::enc(p).constData(), &s) == 0 ? int(s.st_uid) : -1; };
         const out d0 = run({"-d", t + "/own.stz", t + "/own0"}), d1 = run({"-d", "--same-owner", t + "/own.stz", t + "/own1"}), d2 = run({"-d", "--no-hard-links", t + "/own.stz", t + "/own2"});
         const bool linked1 = ino(t + "/own1/a") == ino(t + "/own1/b"), linked0 = ino(t + "/own0/a") == ino(t + "/own0/b");
         const bool ok = i.contains("may-ignore: owners, hard links") && d0.rc == 0 && d1.rc == 0 && d2.rc == 0 && linked1 && linked0 && ino(t + "/own2/a") != ino(t + "/own2/b") && rdall(t + "/own2/b") == "linked\n" && uid(t + "/own0/c") == (root ? 1234 : int(::getuid()));

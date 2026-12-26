@@ -29,6 +29,7 @@
 #include "stratazip.h"
 #include "search.h"
 
+#include "platform.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -169,7 +170,7 @@ ref(const Z& z, QIODevice& in, const Z::idx& x, const S::bru& b, const QString& 
     std::set<QByteArray> sen;
     quint64 lsum = 0, ncut = 0;
     for (size_t k = 0; k < hb.size(); ++k) {
-        const QByteArray d = rdall(dir + "/" + QFile::decodeName(hb[k].pth_)).left(qsizetype(S::txtmax));
+        const QByteArray d = rdall(dir + "/" + stratazip::plt::dec(hb[k].pth_)).left(qsizetype(S::txtmax));
         const quint8* p = reinterpret_cast<const quint8*>(d.constData());
         for (const S::cut& c : S::psgcut(p, size_t(d.size()))) {
             ++ncut;
@@ -323,7 +324,7 @@ run(const chkf& chk) {
             std::set<QString> txs;
             const std::vector<std::string> qt = S::qtrm(q);
             for (const auto& g : pi) {
-                const QByteArray fb = rdall(dir + "/" + QFile::decodeName(g.pth_));
+                const QByteArray fb = rdall(dir + "/" + stratazip::plt::dec(g.pth_));
                 if (fb.mid(qsizetype(g.off_), qsizetype(g.len_)) != g.txt_.toUtf8()) { ok = false; why = "a passage that is not its file's bytes"; break; }
                 bool has = false;
                 const QByteArray u = g.txt_.toUtf8();

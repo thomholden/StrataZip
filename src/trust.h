@@ -24,6 +24,7 @@
 
 #include "state.h"
 
+#include "platform.h"
 #include <QByteArray>
 #include <QFile>
 #include <QString>
@@ -76,7 +77,7 @@ struct rcd {
 inline const QByteArray& boot() {
     static const QByteArray b = [] {
         QFile f(QStringLiteral("/proc/sys/kernel/random/boot_id"));
-        const QByteArray v = f.open(QIODevice::ReadOnly) ? f.read(64) : QByteArray();
+        const QByteArray v = stratazip::plt::opn(f, QIODevice::ReadOnly) ? f.read(64) : QByteArray();
         return v.isEmpty() ? QByteArray(16, '\0') : stratazip::stt::sha16("boot " + v);
     }();
     return b;
@@ -103,7 +104,7 @@ inline bool get(const QByteArray& a, rcd& r) {
     r = rcd();
     if (dir().isEmpty()) return false;
     QFile f(fil(a));
-    if (!f.open(QIODevice::ReadOnly) || f.size() > (qint64(256) << 20)) return false;
+    if (!stratazip::plt::opn(f, QIODevice::ReadOnly) || f.size() > (qint64(256) << 20)) return false;
     const QByteArray b = f.readAll();
     if (b.size() < dtl::hln + 12 || !b.startsWith(QByteArray("STZT\x01", 5))) return false;
     const qsizetype n = qsizetype(quint32(g64(b.mid(dtl::hln, 4)))), at = dtl::hln + 4;
@@ -129,22 +130,22 @@ inline void put(const rcd& r, bool bod) {
 #ifdef Q_OS_UNIX
     if (dir().isEmpty()) return;
     const QString f = fil(r.arc);
-    const QByteArray fn = QFile::encodeName(f), h = dtl::head(r);
+    const QByteArray fn = stratazip::plt::enc(f), h = dtl::head(r);
     if (!bod) {
         const int fd = ::open(fn.constData(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
         if (fd >= 0) { [[maybe_unused]] const ssize_t n = ::pwrite(fd, h.constData(), size_t(h.size()), 0); ::close(fd); }
         return;
     }
-    const QString d = QFileInfo(f).absolutePath();
-    if (!QFileInfo::exists(d)) { const mode_t m = ::umask(077); QDir().mkpath(d); ::umask(m); }
-    else if (!QFileInfo::exists(f))                         // a new one: those of files long gone go first
+    const QString d = stratazip::plt::abd(f);
+    if (!stratazip::plt::xst(d)) { const mode_t m = ::umask(077); stratazip::plt::mkp(d); ::umask(m); }
+    else if (!stratazip::plt::xst(f))                         // a new one: those of files long gone go first
         for (const QFileInfo& i : QDir(d).entryInfoList(QDir::Files)) {
             if (i.lastModified().daysTo(QDateTime::currentDateTime()) < 30) continue;
             QFile q(i.absoluteFilePath());
             QByteArray p;
-            if (q.open(QIODevice::ReadOnly) && q.seek(dtl::hln + 4)) p = q.read(qint64(std::min<quint64>(65536, stratazip::stt::dtl::g64(q.read(4).leftJustified(8, '\0')))));
+            if (stratazip::plt::opn(q, QIODevice::ReadOnly) && q.seek(dtl::hln + 4)) p = q.read(qint64(std::min<quint64>(65536, stratazip::stt::dtl::g64(q.read(4).leftJustified(8, '\0')))));
             q.close();
-            if (p.isEmpty() || !QFileInfo::exists(QFile::decodeName(p))) QFile::remove(i.absoluteFilePath());
+            if (p.isEmpty() || !stratazip::plt::xst(stratazip::plt::dec(p))) stratazip::plt::rmv(i.absoluteFilePath());
         }
     static std::atomic<int> nth{0};
     QByteArray b;
@@ -162,7 +163,7 @@ inline void put(const rcd& r, bool bod) {
     Q_UNUSED(r); Q_UNUSED(bod);
 #endif
 }
-inline void drop(const QByteArray& a) { if (!dir().isEmpty()) QFile::remove(fil(a)); }
+inline void drop(const QByteArray& a) { if (!dir().isEmpty()) stratazip::plt::rmv(fil(a)); }
 
 // The archives whose record this run took. One that then ends in a failure forgets them: what it met may be damage in the old
 // part, and the next command reads the whole and says what is wrong with it.

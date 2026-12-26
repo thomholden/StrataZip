@@ -81,12 +81,12 @@ inline int rel(const cnts& seen, const cnts& kept) {
 inline QString dir() {
     if (qEnvironmentVariableIsSet("STRATAZIP_STATE")) {
         const QString d = qEnvironmentVariable("STRATAZIP_STATE");
-        return d.isEmpty() || d == QLatin1String("off") ? QString() : QDir::cleanPath(QFileInfo(d).absoluteFilePath());
+        return d.isEmpty() || d == QLatin1String("off") ? QString() : QDir::cleanPath(stratazip::plt::abp(d));
     }
     return stratazip::tst::ses() ? QString() : stratazip::plt::statedir();
 }
 
-inline QByteArray pth(const QString& p) { return p.startsWith(QLatin1String("ssh://")) ? p.toUtf8() : QFile::encodeName(QDir::cleanPath(QFileInfo(p).absoluteFilePath())); }
+inline QByteArray pth(const QString& p) { return p.startsWith(QLatin1String("ssh://")) ? p.toUtf8() : stratazip::plt::enc(QDir::cleanPath(stratazip::plt::abp(p))); }
 inline QByteArray sha16(const QByteArray& k) {
     const auto h = stratazip::cryprm::sha256(reinterpret_cast<const quint8*>(k.constData()), size_t(k.size()));
     return QByteArray(reinterpret_cast<const char*>(h.data()), 16);
@@ -143,7 +143,7 @@ inline bool dec(const QByteArray& b, prg& p) {
 
 inline bool read(const QString& f, prg& p) {
     QFile q(f);
-    return q.open(QIODevice::ReadOnly) && q.size() <= (1 << 20) && dec(q.readAll(), p);
+    return stratazip::plt::opn(q, QIODevice::ReadOnly) && q.size() <= (1 << 20) && dec(q.readAll(), p);
 }
 inline bool get(const QString& d, const QString& a, prg& p) {
     if (dir().isEmpty()) return false;
@@ -154,22 +154,22 @@ inline bool get(const QString& d, const QString& a, prg& p) {
 inline bool putf(const QString& f, const prg& p, QString& why) {
     if (dir().isEmpty()) return true;
 #ifdef Q_OS_UNIX
-    const QByteArray ds = QFile::encodeName(QFileInfo(f).absolutePath());
-    if (!QFileInfo::exists(QFileInfo(f).absolutePath())) { const mode_t m = ::umask(077); QDir().mkpath(QFileInfo(f).absolutePath()); ::umask(m); }
+    const QByteArray ds = stratazip::plt::enc(stratazip::plt::abd(f));
+    if (!stratazip::plt::xst(stratazip::plt::abd(f))) { const mode_t m = ::umask(077); stratazip::plt::mkp(stratazip::plt::abd(f)); ::umask(m); }
     // A new record: those of what is long gone (its folder and its archive both, not written for half a year) go first.
-    if (const QFileInfo fi(f); !fi.exists())
+    if (const QFileInfo fi(stratazip::plt::abp(f)); !fi.exists())
         for (const QFileInfo& i : QDir(fi.absolutePath()).entryInfoList(QDir::Files)) {
             if (i.lastModified().daysTo(QDateTime::currentDateTime()) < 180) continue;
             prg q;
-            if (!read(i.absoluteFilePath(), q) || ((q.dir.isEmpty() || !QFileInfo::exists(QFile::decodeName(q.dir))) && !QFileInfo::exists(QFile::decodeName(q.arc)) && !q.arc.startsWith("ssh://"))) QFile::remove(i.absoluteFilePath());
+            if (!read(i.absoluteFilePath(), q) || ((q.dir.isEmpty() || !stratazip::plt::xst(stratazip::plt::dec(q.dir))) && !stratazip::plt::xst(stratazip::plt::dec(q.arc)) && !q.arc.startsWith("ssh://"))) stratazip::plt::rmv(i.absoluteFilePath());
         }
-    const QByteArray t = QFile::encodeName(f) + "." + QByteArray::number(qint64(::getpid())), b = enc(p);
+    const QByteArray t = stratazip::plt::enc(f) + "." + QByteArray::number(qint64(::getpid())), b = enc(p);
     const int fd = ::open(t.constData(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     bool ok = fd >= 0 && ::write(fd, b.constData(), size_t(b.size())) == ssize_t(b.size());
     int en = errno;
     if (fd >= 0) ::close(fd);
-    if (ok && ::rename(t.constData(), QFile::encodeName(f).constData()) != 0) { ok = false; en = errno; }
-    if (!ok) { ::unlink(t.constData()); why = QFileInfo(f).absolutePath() + ": " + QString::fromLocal8Bit(std::strerror(en)); }
+    if (ok && ::rename(t.constData(), stratazip::plt::enc(f).constData()) != 0) { ok = false; en = errno; }
+    if (!ok) { ::unlink(t.constData()); why = stratazip::plt::abd(f) + ": " + QString::fromLocal8Bit(std::strerror(en)); }
     return ok;
 #else
     Q_UNUSED(f); Q_UNUSED(p); Q_UNUSED(why);
@@ -182,13 +182,13 @@ inline QString vfyfil(const QByteArray& a) { return dir() + "/checks/" + QString
 inline bool vfyget(const QByteArray& a, prg& p) { return !dir().isEmpty() && read(vfyfil(a), p) && p.arc == a; }
 // Whether damage that can be mended whole is mended as it is found, on this machine: said once, at a question, and kept.
 inline QString autfil() { return dir() + "/auto-repair-" + QString::fromLatin1(mach().toHex().left(16)); }
-inline bool autget() { return !dir().isEmpty() && QFileInfo::exists(autfil()); }
+inline bool autget() { return !dir().isEmpty() && stratazip::plt::xst(autfil()); }
 inline bool autput(bool on) {
     if (dir().isEmpty()) return false;
-    if (!on) return QFile::remove(autfil());
-    QDir().mkpath(dir());
+    if (!on) return stratazip::plt::rmv(autfil());
+    stratazip::plt::mkp(dir());
     QFile f(autfil());
-    return f.open(QIODevice::WriteOnly) && f.write("always\n") == 7 && f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    return stratazip::plt::opn(f, QIODevice::WriteOnly) && f.write("always\n") == 7 && f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 }
 inline void vfyput(const QByteArray& a, const QByteArray& err) {
     prg p;
@@ -248,7 +248,7 @@ inline void plcput(const QString& a) {
     Z::idx x;
     static const Z z;
     QString w;
-    if (dir().isEmpty() || !f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_ || !x.prp_.hid_ || x.dmg_) return;
+    if (dir().isEmpty() || !stratazip::plt::opn(f, QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_ || !x.prp_.hid_ || x.dmg_) return;
     put(plcof(a, f, x), w);
 }
 
@@ -256,7 +256,7 @@ inline void plcput(const QString& a) {
 inline std::vector<prg> all() {
     std::vector<prg> v;
     if (dir().isEmpty()) return v;
-    for (const QFileInfo& i : QDir(dir() + "/pairs").entryInfoList(QDir::Files, QDir::Name)) { prg p; if (!i.fileName().contains('.') && read(i.absoluteFilePath(), p) && !p.dir.isEmpty() && p.mch == mach()) v.push_back(std::move(p)); }
+    for (const QFileInfo& i : QDir(dir() + "/pairs").entryInfoList(QDir::Files, QDir::Name)) { prg p; if (!stratazip::plt::nam(i).contains('.') && read(i.absoluteFilePath(), p) && !p.dir.isEmpty() && p.mch == mach()) v.push_back(std::move(p)); }
     std::sort(v.begin(), v.end(), [](const prg& a, const prg& b) { return a.dir != b.dir ? a.dir < b.dir : a.arc < b.arc; });
     return v;
 }

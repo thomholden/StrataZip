@@ -1356,7 +1356,8 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `namfldnte` | NOTE-FOLDED-NAME | 0 | pairs of names in the tree that a file system ignoring case, Unicode form or trailing dots would take for one: the archive keeps both | rename one to keep both everywhere |
 | `namfldrfs` | REFUSED-FOLDED-NAME | 2 | two names in the archive that this folder's file system takes for one | extract into a folder on a file system that keeps both (ext4, a case-sensitive APFS volume) |
 | `namunsrfs` | REFUSED-UNSAFE-NAME | 2 | a name this command would write holds what it cannot keep (a line break): nothing done | rename it |
-| `namutfomt` | OMITTED-NOT-UTF8-NAME | 4 | a name that is not valid UTF-8, which this version cannot keep | rename it; paths as bytes come in a later version |
+| `namutfnte` | NOTE-NOT-UTF8-NAME | 0 | the archive now holds a name that is not valid UTF-8 (or begins with a byte order mark), kept as its bytes: StrataZip 1.2 and earlier refuse such an archive, for they would write the name out as another (said once) | nothing, unless an older StrataZip must read it: then --strict, and rename what it names |
+| `namutfomt` | OMITTED-NOT-UTF8-NAME | 4 | a name that is not valid UTF-8 (or begins with a byte order mark), left out with --strict or --format 9: an archive that holds it is one an older StrataZip refuses | rename it, or leave --strict out |
 | `optcmbusg` | USAGE-COMBINATION-OPTION | 2 | an option that does not go with this command, or with another option given: nothing done | the line says what it goes with |
 | `optmisusg` | USAGE-MISSING-OPTION | 2 | the command needs an option that was not given: nothing done | give it (the line names it) |
 | `optmnyusg` | USAGE-MANY-OPTION | 2 | an option given more times than the command takes it: nothing done | give it once (--diff takes --at twice: the old side's, then the new side's) |

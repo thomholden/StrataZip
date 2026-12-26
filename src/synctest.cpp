@@ -72,10 +72,10 @@ bool wrt(const QString& p, const QByteArray& d) {
 }
 QByteArray rd(const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("<none>"); }
 void bump(const QString& p, int sec) {                       // a time moved, content unchanged
-    struct stat s; if (::stat(QFile::encodeName(p).constData(), &s) != 0) return;
+    struct stat s; if (::stat(stratazip::plt::enc(p).constData(), &s) != 0) return;
     struct timespec ts[2] = {stratazip::plt::atims(s), stratazip::plt::mtims(s)};
     ts[1].tv_sec += sec;
-    ::utimensat(AT_FDCWD, QFile::encodeName(p).constData(), ts, 0);
+    ::utimensat(AT_FDCWD, stratazip::plt::enc(p).constData(), ts, 0);
 }
 
 // A folder's tree: path -> kind, content hash or link, mode. Our state folder left out.
@@ -85,12 +85,12 @@ std::map<QByteArray, QByteArray> man(const QString& root) {
     const QDir rd(root);
     while (it.hasNext()) {
         const QString a = it.next();
-        const QByteArray rel = QFile::encodeName(rd.relativeFilePath(a));
+        const QByteArray rel = stratazip::plt::enc(rd.relativeFilePath(a));
         if (rel == ".stratazip" || rel.startsWith(".stratazip/")) continue;
         const QFileInfo fi(a);
-        struct stat s; ::lstat(QFile::encodeName(a).constData(), &s);
+        struct stat s; ::lstat(stratazip::plt::enc(a).constData(), &s);
         QByteArray v;
-        if (S_ISLNK(s.st_mode)) { char b[4096]; const ssize_t n = ::readlink(QFile::encodeName(a).constData(), b, sizeof b); v = "L" + QByteArray(b, n > 0 ? int(n) : 0); }
+        if (S_ISLNK(s.st_mode)) { char b[4096]; const ssize_t n = ::readlink(stratazip::plt::enc(a).constData(), b, sizeof b); v = "L" + QByteArray(b, n > 0 ? int(n) : 0); }
         else if (fi.isDir()) v = "D" + QByteArray::number(s.st_mode & 07777, 8);
         else { QFile f(a); if (!f.open(QIODevice::ReadOnly)) { m[rel] = "unreadable"; continue; } v = "F" + QByteArray::number(s.st_mode & 07777, 8) + QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex(); }
         m[rel] = v;

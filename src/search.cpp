@@ -43,6 +43,7 @@
 #include "search.h"
 #include "codes.h"                 // R1a: the codes (cod::put)
 
+#include "platform.h"
 #include <QChar>
 #include <QDir>
 #include <QElapsedTimer>
@@ -811,7 +812,7 @@ S::upd(
 ) {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + f.errorString()); return res; }
+    if (!stratazip::plt::opn(f, QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + f.errorString()); return res; }
     if (!Z::jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     Z::idx x;
     res = z.idxopn(f, x);
@@ -965,8 +966,8 @@ S::upd(
                 bool got = false;
                 const quint64 want2 = std::min<quint64>(m.siz_, txtmax);
                 if (!o.root_.isEmpty()) {                  // the folder the archive was made from: used only if it is the archive's content
-                    QFile df(o.root_ + "/" + QFile::decodeName(n.p));
-                    if (df.size() == qint64(m.siz_) && df.open(QIODevice::ReadOnly)) {
+                    QFile df(o.root_ + "/" + stratazip::plt::dec(n.p));
+                    if (stratazip::plt::opn(df, QIODevice::ReadOnly) && df.size() == qint64(m.siz_)) {
                         cryprm::sha256ctx hc;
                         std::vector<quint8> bf(size_t(1) << 20);
                         quint64 tot = 0;
@@ -984,7 +985,7 @@ S::upd(
                 }
                 if (!got) {
                     const QString e = dirred(z, in, xi, xi.ent_[n.i], want2, v, cch);
-                    if (!e.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(n.p) + ": " + e); return res; }
+                    if (!e.isEmpty()) { stratazip::cod::put(res, stratazip::plt::dec(n.p) + ": " + e); return res; }
                     st.byt_ += v.size();
                 }
                 ++st.red_;
@@ -1313,7 +1314,7 @@ S::brumak(
     for (const auto& [p, i] : x.byp_) {
         if (!isfil(x, i)) continue;
         const QString e = dirred(z, in, x, x.ent_[i], std::min<quint64>(x.ent_[i].m_.siz_, txtmax), v, cch);
-        if (!e.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(p) + ": " + e); return res; }
+        if (!e.isEmpty()) { stratazip::cod::put(res, stratazip::plt::dec(p) + ": " + e); return res; }
         bru::bdc d;
         d.pth_ = p; d.tre_ = treof(x, p, i); d.siz_ = x.ent_[i].m_.siz_; d.sha_ = x.ent_[i].m_.sha_;
         d.w_ = dcwmak(v.data(), v.size());
@@ -1666,7 +1667,7 @@ S::psgqry(
         const Z::ient* e = x.find(hs[k].pth_);
         if (!e) continue;
         const QString er = dirred(z, in, x, *e, std::min<quint64>(e->m_.siz_, txtmax), v, cch);
-        if (!er.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(hs[k].pth_) + ": " + er); return res; }
+        if (!er.isEmpty()) { stratazip::cod::put(res, stratazip::plt::dec(hs[k].pth_) + ": " + er); return res; }
         ++pt.fil_;
         pt.byt_ += v.size();
         const int bmo = u16txt(v);                         // R1d: cut as the text it is; its places said in the file's own bytes, below

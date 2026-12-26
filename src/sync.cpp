@@ -64,8 +64,8 @@ namespace {
 // Small things
 // ==============================================================================
 
-QByteArray nat(const QString& s) { return QFile::encodeName(s); }
-QString jn(const QString& root, const QByteArray& rel) { return rel.isEmpty() ? root : root + "/" + QFile::decodeName(rel); }
+QByteArray nat(const QString& s) { return stratazip::plt::enc(s); }
+QString jn(const QString& root, const QByteArray& rel) { return rel.isEmpty() ? root : root + "/" + stratazip::plt::dec(rel); }
 QByteArray shk(const h256& h) { return QByteArray(reinterpret_cast<const char*>(h.data()), 32); }
 QByteArray parent(const QByteArray& p) { const int i = p.lastIndexOf('/'); return i < 0 ? QByteArray() : p.left(i); }
 QByteArray namof(const QByteArray& p) { const int i = p.lastIndexOf('/'); return i < 0 ? p : p.mid(i + 1); }
@@ -137,8 +137,8 @@ struct exs {
         if (nm.contains(".stz-tmp-") || nm.endsWith(".stz-compact") || nm.endsWith(".stz-stage") || nm.endsWith(".stz-sync")) return true;
         if (!arc.isEmpty() && parent(rel) == parent(arc) && nm.startsWith("." + namof(arc) + ".")) return true;   // its temporary names
         if (rx.empty()) return false;
-        const QString r = QFile::decodeName(rel), n = QFile::decodeName(nm);
-        for (const auto& x : rx) if (x.match(n).hasMatch() || x.match(r).hasMatch()) return true;
+        const QString r = stratazip::plt::dec(rel), n = stratazip::plt::dec(nm);
+        for (const auto& x : rx) if (x.match(stratazip::plt::rgx(n)).hasMatch() || x.match(stratazip::plt::rgx(r)).hasMatch()) return true;
         return false;
     }
     // A path of the archive left alone: it, or a folder above it, excluded.
@@ -155,12 +155,12 @@ struct exs {
 
 exs exsmak(const QString& root, const QString& arc, const QStringList& pat) {
     exs e;
-    for (const QString& p : pat) e.rx.emplace_back(QRegularExpression::wildcardToRegularExpression(p));
+    for (const QString& p : pat) e.rx.emplace_back(QRegularExpression::wildcardToRegularExpression(stratazip::plt::rgx(p)));
     // nothing reads or writes <dir>/.stratazip now. One a build left (its sync state, its
     // store of bases) is left alone, neither synced nor removed; a folder of the user's by that name
     // is the user's.
-    e.ost = QFileInfo::exists(root + "/.stratazip/sync") || QFileInfo(root + "/.stratazip/obj").isDir();
-    const QString ra = QFileInfo(root).canonicalFilePath(), aa = QFileInfo(QFileInfo(arc).absolutePath()).canonicalFilePath() + "/" + QFileInfo(arc).fileName();
+    e.ost = stratazip::plt::xst(root + "/.stratazip/sync") || stratazip::plt::isd(root + "/.stratazip/obj");
+    const QString ra = stratazip::plt::cnp(root), aa = stratazip::plt::cnp(stratazip::plt::abd(arc)) + "/" + QFileInfo(arc).fileName();
     if (!ra.isEmpty() && aa.startsWith(ra + "/")) e.arc = nat(aa.mid(ra.size() + 1));
     return e;
 }
@@ -194,7 +194,7 @@ void fldset(const ftr& F, QStringList& l, int& n) {
 
 // R1a: each line ends with its code's tag; a file it cannot read is left out (named) too; a mount
 // inside the folder is entered or not by mnw (S::opt::mnw_), said into nt.
-QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList* lf = nullptr, QStringList* nt = nullptr, int mnw = 0, bool own = false, bool hln = false) {
+QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList* lf = nullptr, QStringList* nt = nullptr, int mnw = 0, bool own = false, bool hln = false, bool byt = true) {
     out.clear();
     ex.lft.clear();
     if (own) Z::ownfgt();                                   // R1e-2: a name given or changed since the last pass
@@ -226,10 +226,10 @@ QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList
                 if (ex.swp && nm.contains(".stz-tmp-")) ::unlink((rb + "/" + rel).constData());
                 continue;
             }
-            if (nat(QFile::decodeName(nm)) != nm) {
+            if (!byt && !stratazip::plt::utf(nm)) {                 // --strict, and an archive that holds no such name yet
                 struct stat ls;
                 const bool isd = ::lstat((rb + "/" + rel).constData(), &ls) == 0 && S_ISDIR(ls.st_mode);
-                lft(rel, rel + (isd ? "/" : ""), (nm.startsWith("\xEF\xBB\xBF") ? QStringLiteral("a name that begins with a byte order mark, which it cannot keep") : QStringLiteral("a name that is not UTF-8"))
+                lft(rel, rel + (isd ? "/" : ""), (nm.startsWith("\xEF\xBB\xBF") ? QStringLiteral("a name that begins with a byte order mark; an archive that holds it is one an older StrataZip refuses") : QStringLiteral("a name that is not UTF-8; an archive that holds it is one an older StrataZip refuses"))
                                               + (isd ? QStringLiteral(" (a folder: none of it synced)") : QString()), "namutfomt");
                 continue;
             }
@@ -283,7 +283,7 @@ void hshall(const QString& root, ftr& t, const std::vector<QByteArray>& who, std
     QtConcurrent::blockingMap(&pol, ix, [&](size_t i) {
         fen& f = *v[i];
         QFile q(rdpath(jn(root, f.m.pth_), f.m));
-        if (!q.open(QIODevice::ReadOnly)) return;
+        if (!stratazip::plt::opn(q, QIODevice::ReadOnly)) return;
         stratazip::cryprm::sha256ctx c;
         std::vector<char> b(size_t(1) << 20);
         quint64 n = 0;
@@ -407,12 +407,12 @@ QString arcrd(const Z& z, QIODevice& f, const Z::idx& x, const Z::ient& e, Z::bc
         d.clear();
         const Z::rsl r = z.dirread(f, x, e, q, std::min<quint64>(e.m_.siz_ - q, quint64(4) << 20), d, c);
         if (!r.oky_) return stratazip::cod::txt(r);
-        if (d.empty()) return stratazip::cod::cer("arcunrfal", "a short read of " + QString::fromUtf8(e.m_.pth_));
+        if (d.empty()) return stratazip::cod::cer("arcunrfal", "a short read of " + Z::escnam(e.m_.pth_));
         h.add(d.data(), d.size());
-        if (!sink(d.data(), d.size())) return stratazip::cod::cer("outunwfal", "cannot write " + QString::fromUtf8(e.m_.pth_));
+        if (!sink(d.data(), d.size())) return stratazip::cod::cer("outunwfal", "cannot write " + Z::escnam(e.m_.pth_));
         q += d.size();
     }
-    if (h.fin() != e.m_.sha_) return stratazip::cod::cer("mbrdmgfal", QString::fromUtf8(e.m_.pth_) + ": its content is not its SHA-256");
+    if (h.fin() != e.m_.sha_) return stratazip::cod::cer("mbrdmgfal", Z::escnam(e.m_.pth_) + ": its content is not its SHA-256");
     return {};
 }
 
@@ -558,7 +558,7 @@ QString commit(const Z& jz, arv& A, bld& b, const S::opt& o, S::sts& s, std::set
                     Z::mbr now;
                     if (!stt(nat(ms.abs), now) || !samestat(now, ms.st)) { bad.insert(j.m_.pth_); return -1; }
                     q = std::make_unique<QFile>(ms.abs);
-                    if (!q->open(QIODevice::ReadOnly)) { bad.insert(j.m_.pth_); return -1; }
+                    if (!stratazip::plt::opn(*q, QIODevice::ReadOnly)) { bad.insert(j.m_.pth_); return -1; }
                 }
                 if (!q->seek(qint64(off))) { bad.insert(j.m_.pth_); return -1; }
                 got = q->read(reinterpret_cast<char*>(out), qint64(len));
@@ -602,7 +602,7 @@ QString commit(const Z& jz, arv& A, bld& b, const S::opt& o, S::sts& s, std::set
             if (j.jk_ != Z::jwrt) return 0;
             if (ms.how == 1) {
                 QFile q(rdpath(ms.abs, ms.st));
-                if (!q.open(QIODevice::ReadOnly)) { bad.insert(j.m_.pth_); return -1; }
+                if (!stratazip::plt::opn(q, QIODevice::ReadOnly)) { bad.insert(j.m_.pth_); return -1; }
                 qint64 got = 0;
                 while (got < want) { const qint64 r = q.read(reinterpret_cast<char*>(out) + got, want - got); if (r <= 0) break; got += r; }
                 return got;
@@ -674,8 +674,8 @@ bool ctmok(qint64 c) { return c <= (QDateTime::currentMSecsSinceEpoch() + 864000
 QString whochk(arv& A, const S::opt& o, S::sts& s) {
     const S::wid& w = o.who_;
     if (!w.set_) return {};
-    if (A.x.dmg_) return Z::jrnbad(A.x, A.f.fileName());     // its last commits are past damage: that is what is wrong, not that it went back
-    const QString arc = A.f.fileName();
+    if (A.x.dmg_) return Z::jrnbad(A.x, stratazip::plt::nam(A.f));     // its last commits are past damage: that is what is wrong, not that it went back
+    const QString arc = stratazip::plt::nam(A.f);
     const QByteArray sd = S::sid(A.f, A.x);
     if (w.hid_ ? !A.x.prp_.hid_ || std::memcmp(w.id_.data(), A.x.prp_.id_.data(), 16) != 0 : !A.x.prp_.hid_ && sd != w.sid_)   // one with no id gets it when it is compacted
         return stratazip::cod::cer("arcrplrfs", w.mem_ ? QString("another archive stands at %1 than the one this folder synced with on %2: nothing was written into it. Put the right one back (or mount its disk), or --new to go on with this one").arg(arc, memday(w.mem_))
@@ -724,8 +724,8 @@ QString chggrd(const Z& z, arv& A, const QString& dir, const std::vector<std::pa
     for (size_t k = 0; k < n; ++k) {
         if (trn + (n - k) <= n / 2) return {};             // most of them can no longer be
         const auto& [p, e] = chg[k * chg.size() / n];
-        QFile f(QFile::decodeName(nat(jn(dir, p))));
-        if (!f.open(QIODevice::ReadOnly)) continue;
+        QFile f(jn(dir, p));
+        if (!stratazip::plt::opn(f, QIODevice::ReadOnly)) continue;
         const QByteArray b = f.read(qint64(cap));
         if (!nzbyt(reinterpret_cast<const quint8*>(b.constData()), size_t(b.size()))) continue;
         std::vector<quint8> d;
@@ -751,7 +751,7 @@ QString delgrd(int del, const arv& A, const S::opt& o) {
 // joined (a run costs 16 bytes of header); the old content read through the index.
 bool patrun(const Z& z, arv& A, const Z::ient& old, const QString& abs, quint64 nsz, Z::bcache& c, std::vector<Z::jrun>& run, quint64& rb, h256& nsh) {
     QFile q(abs);
-    if (!q.open(QIODevice::ReadOnly)) return false;
+    if (!stratazip::plt::opn(q, QIODevice::ReadOnly)) return false;
     stratazip::cryprm::sha256ctx h;
     const quint64 osz = old.m_.siz_, cmn = std::min(osz, nsz), gap = 64;
     std::vector<quint8> od;
@@ -990,7 +990,7 @@ QByteArray repid(const Z::idx& x, const QString& dir, const QString& name) {
     h.add(x.prp_.id_.data(), 16);
     if (!name.isEmpty()) { const QByteArray n = "name:" + name.toUtf8(); h.add(n.constData(), size_t(n.size())); }
     else {
-        const QByteArray m = machid(), d = nat(QFileInfo(dir).canonicalFilePath().isEmpty() ? QFileInfo(dir).absoluteFilePath() : QFileInfo(dir).canonicalFilePath());
+        const QByteArray m = machid(), d = nat(stratazip::plt::cnp(dir).isEmpty() ? stratazip::plt::abp(dir) : stratazip::plt::cnp(dir));
         h.add(m.constData(), size_t(m.size()));
         h.add("", 1);
         h.add(d.constData(), size_t(d.size()));
@@ -1064,7 +1064,7 @@ QString viewof(const Z& zr, QIODevice& f, const Z::idx& x, quint64 num, tvw& v) 
     const qint64 at = cendx(x, size_t(num));
     if (treesame(x, at)) { v.x = &x; return {}; }
     v.pv = std::make_unique<pfx>(f, at);
-    if (!v.pv->open(QIODevice::ReadOnly)) return stratazip::cod::cer("arcunrfal", "cannot read the archive as it stood");
+    if (!stratazip::plt::opn(*v.pv, QIODevice::ReadOnly)) return stratazip::cod::cer("arcunrfal", "cannot read the archive as it stood");
     v.own = std::make_unique<Z::idx>();
     const Z::rsl r = zr.idxopn(*v.pv, *v.own);
     if (!r.oky_) return stratazip::cod::dft("arcunrfal", "the archive at commit #" + QString::number(num) + ": " + stratazip::cod::txt(r));
@@ -1298,20 +1298,20 @@ QByteArray tmpnam(const QByteArray& abs) {
 bool mkparents(const QString& root, const QByteArray& rel) {
     const QByteArray p = parent(rel);
     if (p.isEmpty()) return true;
-    return QDir().mkpath(jn(root, p));
+    return stratazip::plt::mkp(jn(root, p));
 }
 
 // A file, link or folder of the archive written at rel: through a temporary name and a rename. 0
 // done, 1 left (the target changed since the scan), -1 an error (why).
 int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArray& rel, const Z::ient& e, const fen* was, bool fsy, const QByteArray* mem, quint64& pby, QString& why) {
     const QByteArray abs = nat(jn(root, rel));
-    if (!mkparents(root, rel)) { why = stratazip::cod::cer("outunwfal", "cannot make the folders above " + QString::fromUtf8(rel)); return -1; }
+    if (!mkparents(root, rel)) { why = stratazip::cod::cer("outunwfal", "cannot make the folders above " + Z::escnam(rel)); return -1; }
     if (e.m_.knd_ == Z::mdir) {
         Z::mbr w = e.m_;
         w.mod_ |= 0700;                                    // its own permissions once what goes in it is in (two()'s last step): a read-only folder's would keep it out
         if (was && was->m.knd_ == Z::mdir) { setmt(abs, w); return 0; }
         if (!still(abs, was)) return 1;
-        if (was && ::unlink(abs.constData()) != 0) { why = stratazip::cod::cer("outunwfal", "cannot replace " + QString::fromUtf8(rel)); return -1; }
+        if (was && ::unlink(abs.constData()) != 0) { why = stratazip::cod::cer("outunwfal", "cannot replace " + Z::escnam(rel)); return -1; }
         if (::mkdir(abs.constData(), mode_t(e.m_.mod_ & 07777) | 0700) != 0 && errno != EEXIST) { why = stratazip::cod::cer("outunwfal", "cannot make " + QString::fromUtf8(rel)); return -1; }
         setmt(abs, w);
         return 0;
@@ -1325,7 +1325,7 @@ int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArr
         // root), the empty file it is kept as, below, as -d does
     } else {
         const int fd = ::open(tmp.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (fd < 0) { why = stratazip::cod::cer("outunwfal", "cannot write beside " + QString::fromUtf8(rel)); return -1; }
+        if (fd < 0) { why = stratazip::cod::cer("outunwfal", "cannot write beside " + Z::escnam(rel)); return -1; }
         bool ok = true;
         auto put = [&](const quint8* p, size_t n) {
             for (size_t w = 0; w < n;) { const ssize_t k = ::write(fd, p + w, n - w); if (k <= 0) { ok = false; return false; } w += size_t(k); }
@@ -1341,7 +1341,7 @@ int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArr
         }
         if (ok && fsy) ok = fsyncfd(fd);
         ::close(fd);
-        if (!ok) { ::unlink(tmp.constData()); if (why.isEmpty()) why = stratazip::cod::cer("outunwfal", "cannot write " + QString::fromUtf8(rel)); return -1; }
+        if (!ok) { ::unlink(tmp.constData()); if (why.isEmpty()) why = stratazip::cod::cer("outunwfal", "cannot write " + Z::escnam(rel)); return -1; }
     }
     setmt(tmp, e.m_);
     // checked again just before it replaces anything (Unison's rule): a target changed meanwhile is
@@ -1371,10 +1371,10 @@ int rement(const QString& root, const QByteArray& rel, const fen& was) {
 // first pass writes the tree as an entry and compacts it.
 QString mkempty(const Z& z, const QString& arc) {
     const QString td = QDir::tempPath() + "/stz-snc-empty-" + QString::number(QRandomGenerator::global()->generate(), 16);
-    if (!QDir().mkpath(td)) return stratazip::cod::cer("arcunwrfs", "cannot make " + td);
-    QSaveFile o(arc);
+    if (!stratazip::plt::mkp(td)) return stratazip::cod::cer("arcunwrfs", "cannot make " + td);
+    stratazip::plt::sav o(arc);
     QString why;
-    if (!o.open(QIODevice::WriteOnly)) why = stratazip::cod::cer("arcunwrfs", "cannot write " + arc + ": " + stratazip::plt::qtwhy(o));
+    if (!stratazip::plt::opn(o, QIODevice::WriteOnly)) why = stratazip::cod::cer("arcunwrfs", "cannot write " + arc + ": " + stratazip::plt::qtwhy(o));
     else {
         const Z::rsl r = z.direnc(td, o);
         if (!r.oky_) { why = r.msg_; o.cancelWriting(); }
@@ -1387,7 +1387,7 @@ QString mkempty(const Z& z, const QString& arc) {
 // The archive opened for a pass (read and write, locked; or read only for a plan) and indexed.
 QString arcopn(const Z& z, const QString& arc, bool rw, arv& A) {
     A.f.setFileName(arc);
-    if (!A.f.open(rw ? QIODevice::ReadWrite | QIODevice::ExistingOnly : QIODevice::OpenMode(QIODevice::ReadOnly))) return stratazip::cod::cer(rw ? "arcunwrfs" : "arcunrrfs", "cannot open " + arc + ": " + stratazip::plt::qtwhy(A.f));
+    if (!stratazip::plt::opn(A.f, rw ? QIODevice::ReadWrite | QIODevice::ExistingOnly : QIODevice::OpenMode(QIODevice::ReadOnly))) return stratazip::cod::cer(rw ? "arcunwrfs" : "arcunrrfs", "cannot open " + arc + ": " + stratazip::plt::qtwhy(A.f));
     if (Z::arckind(A.f) != 2) return stratazip::cod::cer("arckndrfs", arc + " is not a directory archive");
     if (rw && !Z::jrnlck(A.f)) return stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)");
     Z::rsl r;
@@ -1429,7 +1429,7 @@ struct exl {
     std::vector<QByteArray>     was, nxt;                   // remembered; and after this pass
     bool                        chg = false;                // something to write
     std::vector<atw>            w;
-    QStringList all() const { QStringList l; for (const QByteArray& p : nxt) l << QString::fromUtf8(p); return l; }
+    QStringList all() const { QStringList l; for (const QByteArray& p : nxt) l << stratazip::plt::dec(p); return l; }
 };
 bool exchas(const std::vector<QByteArray>& v, const QByteArray& p) { return std::find(v.begin(), v.end(), p) != v.end(); }
 
@@ -1477,9 +1477,9 @@ QString excset(const arv& A, const S::opt& o, S::sts& s, exl& L) {
     if (shut) return excshut(A);
     L.nxt = L.was;
     s.exa_.clear(); s.exr_.clear(); s.exb_ = false;
-    for (const QString& p : o.exc_) if (const QByteArray b = p.toUtf8(); !exchas(L.nxt, b)) { L.nxt.push_back(b); s.exa_ << p; }
+    for (const QString& p : o.exc_) if (const QByteArray b = nat(p); !exchas(L.nxt, b)) { L.nxt.push_back(b); s.exa_ << p; }
     for (const QString& p : o.nex_) {
-        const QByteArray b = p.toUtf8();
+        const QByteArray b = nat(p);
         if (!exchas(L.was, b)) {
             QStringList l;
             for (const QByteArray& q : L.was) l << Z::escnam(q);
@@ -1539,7 +1539,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const bool own = !z.nownof(A.x.prp_), yow = z.getyown() && A.x.prp_.now_;
         bool non = own && !z.getyown() && !A.x.ent_.empty();
         if (non) for (int T : A.trs) for (const auto& [p, i] : A.lay(T)) if (A.x.ent_[i].m_.own_) { non = false; break; }
-        er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_, own, true);
+        er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_, own, true, !o.str_ || (A.x.prp_.ftr_[0] & Z::frbyt));
         if (!er.isEmpty()) return er;
         if (o.str_ && !s.lft_.isEmpty()) return stratazip::cod::cer("runstrrfs", QString("--strict, and %1 would be left out (named above); nothing committed").arg(s.lft_.size()));
         fldset(F, s.fld_, s.fln_);
@@ -1656,7 +1656,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             if (ms.how == 1) { ms.abs = jn(dir, p); ms.st = m; }
             if (e && e->m_.knd_ == Z::mfil && m.knd_ == Z::mfil && e->m_.siz_ && m.siz_ && e->m_.sha_ != m.sha_) cgd.push_back({p, e});
             if (tag == "A") ++s.add_; else if (tag == "S") ++s.sam_; else if (tag == "O") ++s.own_; else if (tag == "H") ++s.hln_; else { ++s.chg_; if (tag == "P") ++s.pat_; }
-            if (pln) pln->append(tag + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
+            if (pln) pln->append(tag + " " + Z::escnam(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
             if (non && j.m_.own_) ++s.onw_;
             b.add(T, std::move(j), std::move(ms));
         }
@@ -1671,7 +1671,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 if (d.m_.knd_ == Z::mfil) ++fdel;
                 b.add(T, d);
                 ++s.del_;
-                if (pln) pln->append("D " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
+                if (pln) pln->append("D " + Z::escnam(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
             }
         }
         if (o.dry_) {                                       // R1c: the plan says too that the run would be refused
@@ -1800,7 +1800,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     ftr F;
     int skp = 0;
     s.lft_.clear();
-    er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_);
+    er = scan(dir, ex, F, skp, &s.lft_, &s.nte_, o.mnw_, false, false, !o.str_ || (A.x.prp_.ftr_[0] & Z::frbyt));
     if (!er.isEmpty()) return er;
     fldset(F, s.fld_, s.fln_);
     s.nod_ = int(F.size());
@@ -1833,7 +1833,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     std::vector<fop> fo;
     std::map<QByteArray, cre> nc;                           // the new context (folder times filled after)
     std::set<QByteArray> keep;                              // paths left out this pass: their context kept
-    auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
+    auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + Z::escnam(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
     // The archive's member for a path, written from the folder's file.
     bool mny = false;                                       // R1e-1: a lock not known
     std::vector<std::pair<QByteArray, const Z::ient*>> cgd; // R1c: files whose content changed here, for the guard
@@ -2023,7 +2023,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             if (hb) {
                 QByteArray ba, bf;
                 QFile q(rdpath(jn(dir, p), f->m));
-                const bool rd = q.open(QIODevice::ReadOnly) && (bf = q.readAll()).size() == qint64(f->m.siz_) && shaof(bf) == f->m.sha_;
+                const bool rd = stratazip::plt::opn(q, QIODevice::ReadOnly) && (bf = q.readAll()).size() == qint64(f->m.siz_) && shaof(bf) == f->m.sha_;
                 if (rd && arcall(jz, A.f, A.x, *e, cc, ba).isEmpty()
                     && S::istxt(bo) && S::istxt(ba) && S::istxt(bf)) {
                     QByteArray mo;
@@ -2101,7 +2101,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     if (!er.isEmpty()) return er;                           //   the plan says so too
     if (o.dry_) return {};
     // What the archive may not take is refused before the folder is given anything: "nothing done" is said of both.
-    if (!fo.empty()) if (const QString b = Z::jrnbad(A.x, A.f.fileName()); !b.isEmpty()) return b;
+    if (!fo.empty()) if (const QString b = Z::jrnbad(A.x, stratazip::plt::nam(A.f)); !b.isEmpty()) return b;
     // The new context: what both now hold; a path left out keeps what the last context said of it.
     auto ctxN = [&]() {
         std::map<QByteArray, cre> N = nc;
@@ -2119,7 +2119,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         for (const auto& [p, c] : N) { const int T = c.trk.isEmpty() ? -1 : A.trkby(c.trk); if (T != -3) ag[T][p] = c; }
         rep np;
         np.nam = rid;
-        np.lab = (o.rpn_.isEmpty() ? QFileInfo(dir).absoluteFilePath() : o.rpn_).toUtf8();
+        np.lab = (o.rpn_.isEmpty() ? stratazip::plt::abp(dir) : o.rpn_).toUtf8();
         np.mch = QSysInfo::machineHostName().toUtf8();
         np.gen = A.x.prp_.gen_;
         np.num = num;
@@ -2275,7 +2275,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (rement(dir, w.p, fi->second) != 0) {
             // R1f: a folder that holds only what is left out: it stays for that, and that is no change made meanwhile
             int in = 0, no = 0;
-            if (fi->second.m.knd_ == Z::mdir) for (const QString& n : QDir(jn(dir, w.p)).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot)) { const QByteArray q = w.p + "/" + nat(n); ++(ex.hit(q) || kpd.count(q) ? in : no); }
+            if (fi->second.m.knd_ == Z::mdir) for (const QByteArray& n : stratazip::plt::lst(nat(jn(dir, w.p)))) { const QByteArray q = w.p + "/" + n; ++(ex.hit(q) || kpd.count(q) ? in : no); }
             if (in && !no) { ++s.exd_; kpd.insert(w.p); } else ++s.skp_;
             if (s.rmv_) --s.rmv_;
             keep.insert(w.p);
@@ -2361,9 +2361,9 @@ S::repinf(
     QJsonArray ja;                                        // the same, for --info --json
     QFile f0(arc);
     Z::idx x;
-    if (!f0.open(QIODevice::ReadOnly)) return l;
+    if (!stratazip::plt::opn(f0, QIODevice::ReadOnly)) return l;
     Z::lim f(f0, lim < 0 ? f0.size() : lim);             // --at
-    if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return l;
+    if (!stratazip::plt::opn(f, QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return l;
     int nrep = 0, nbas = 0, nlr = 0;
     quint64 bby = 0;
     for (const auto& [p, i] : x.atl_.byp_) {
@@ -2503,9 +2503,9 @@ S::unit(
     ,const QStringList&                                         extra
 ) {
     auto q = [](const QString& a) { QString b = a; b.replace('\\', "\\\\").replace('"', "\\\""); return a.contains(' ') || a.contains('"') ? "\"" + b + "\"" : b; };
-    QStringList cmd{q(QFileInfo(exe).absoluteFilePath()), "--watch"};
+    QStringList cmd{q(stratazip::plt::abp(exe)), "--watch"};
     for (const QString& e : extra) cmd << q(e);
-    cmd << q(QFileInfo(dir).absoluteFilePath()) << q(QFileInfo(arc).absoluteFilePath());
+    cmd << q(stratazip::plt::abp(dir)) << q(stratazip::plt::abp(arc));
     return QString(
         "# StrataZip: %1 kept in %2 as it changes\n"
         "# Save as ~/.config/systemd/user/stratazip-watch-<name>.service, then:\n"
@@ -2525,7 +2525,7 @@ S::unit(
         "TimeoutStopSec=300\n"
         "\n"
         "[Install]\n"
-        "WantedBy=default.target\n").arg(QFileInfo(dir).absoluteFilePath(), QFileInfo(arc).absoluteFilePath(), cmd.join(' '));
+        "WantedBy=default.target\n").arg(stratazip::plt::abp(dir), stratazip::plt::abp(arc), cmd.join(' '));
 }
 
 Z::rsl
@@ -2544,16 +2544,16 @@ S::sync(
     st.bgn_ = QDateTime::currentMSecsSinceEpoch() * 1000000;
     const double t0 = now();
     // two ways: a folder not there yet is made (it is to receive the archive's tree)
-    if (o.two_ && !o.dry_ && !QFileInfo::exists(dir) && !QDir().mkpath(dir)) { res.cod_ = "outunwrfs"; stratazip::cod::put(res, "cannot make " + dir); return res; }
-    if (!QFileInfo(dir).isDir()) { res.cod_ = "srckndrfs"; stratazip::cod::put(res, "not a folder: " + dir); return res; }
+    if (o.two_ && !o.dry_ && !stratazip::plt::xst(dir) && !stratazip::plt::mkp(dir)) { res.cod_ = "outunwrfs"; stratazip::cod::put(res, "cannot make " + dir); return res; }
+    if (!stratazip::plt::isd(dir)) { res.cod_ = "srckndrfs"; stratazip::cod::put(res, "not a folder: " + dir); return res; }
     // A missing archive is made: from the folder at once when nothing in it is left out, else an
     // empty base the pass then fills (and compacts).
-    if (o.who_.set_ && !QFileInfo::exists(arc)) {             // R1c: a watch's archive: never made afresh in its place
+    if (o.who_.set_ && !stratazip::plt::xst(arc)) {             // R1c: a watch's archive: never made afresh in its place
         res.cod_ = "arcmisrfs"; stratazip::cod::put(res, arc + " is not there any more (moved or deleted, or its disk is not mounted): no new archive is made in its place"
             + (o.who_.mem_ ? QString(". This folder last synced with it on %1, at commit #%2: put it back, or --new to make a new one").arg(memday(o.who_.mem_)).arg(o.who_.cmt_) : QString())); return res;
     }
     struct bse { bool w_ = Z::tldbse(); ~bse() { Z::tldbse() = w_; } } bse_;   // put back as it was
-    if (!QFileInfo::exists(arc)) {
+    if (!stratazip::plt::xst(arc)) {
         Z::tldbse() = true;                                 // what the run says is said of the archive it makes
         if (!o.nex_.isEmpty()) { stratazip::cod::put(res, stratazip::cod::cer("excmisrfs", "--no-exclude " + o.nex_.front() + ": " + arc + " is not there yet, and remembers nothing")); return res; }
         Z zn = z;                                         // R1f: made remembering what was left out of it
@@ -2565,9 +2565,9 @@ S::sync(
         if (o.dry_) {
             if (pln) {
                 ftr F; int skp = 0;
-                const QString e = scan(dir, exsmak(dir, arc, o.exc_), F, skp, &st.lft_, &st.nte_, o.mnw_);
+                const QString e = scan(dir, exsmak(dir, arc, o.exc_), F, skp, &st.lft_, &st.nte_, o.mnw_, false, false, !o.str_);
                 if (!e.isEmpty()) { stratazip::cod::put(res, e); return res; }
-                for (const auto& [p, f] : F) pln->append("A " + QString::fromUtf8(p));
+                for (const auto& [p, f] : F) pln->append("A " + Z::escnam(p));
                 st.add_ = int(F.size());
             }
             exsay();
@@ -2577,7 +2577,7 @@ S::sync(
         const exs ex = exsmak(dir, arc, o.exc_);
         ftr F; int skp = 0;
         QStringList lf0;
-        QString e = scan(dir, ex, F, skp, &lf0, nullptr, o.mnw_);
+        QString e = scan(dir, ex, F, skp, &lf0, nullptr, o.mnw_, false, false, !o.str_);
         if (!e.isEmpty()) { stratazip::cod::put(res, e); return res; }
         if (o.str_ && !lf0.isEmpty()) { st.lft_ = lf0; stratazip::cod::put(res, stratazip::cod::cer("runstrrfs", QString("--strict, and %1 would be left out (named above); no archive made").arg(lf0.size()))); return res; }
         // direnc takes the whole folder: only when the scan left nothing out
@@ -2603,8 +2603,8 @@ S::sync(
         // (1.2.1: and nothing it cannot keep; else the pass below says what it left out)
         const bool whole = all == int(F.size()) + skp && lf0.isEmpty();
         if (whole) {
-            QSaveFile f(arc);
-            if (!f.open(QIODevice::WriteOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot write " + arc + ": " + stratazip::plt::qtwhy(f)); return res; }
+            stratazip::plt::sav f(arc);
+            if (!stratazip::plt::opn(f, QIODevice::WriteOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot write " + arc + ": " + stratazip::plt::qtwhy(f)); return res; }
             Z::dsts d;
             const Z::rsl r = zn.direnc(dir, f, QString(), &d);
             if (!r.oky_) { f.cancelWriting(); stratazip::cod::put(res, r.msg_); res.cod_ = r.cod_; return res; }
@@ -2612,7 +2612,7 @@ S::sync(
             st.add_ = d.fil_ + d.dir_ + d.lnk_;
             st.byt_ = d.byt_;
             fldset(F, st.fld_, st.fln_);                    // batch 4: the names that fold, said when the archive is made too (M1a-2 missed this path)
-            if (pln) for (const auto& [p, f2] : F) pln->append("A " + QString::fromUtf8(p));
+            if (pln) for (const auto& [p, f2] : F) pln->append("A " + Z::escnam(p));
         } else {
             e = mkempty(zn, arc);
             if (!e.isEmpty()) { stratazip::cod::put(res, e); return res; }
@@ -2682,7 +2682,7 @@ S::newsay(
     if (s.npl_) l << stratazip::cod::cer("pthplnwrn", QString("%1 new path(s) in clear: the archive has locks, and none is for them: %2%3. --list with no key shows all that is in clear; --seal puts it under a lock")
                                                    .arg(s.npl_).arg(s.npn_.join("; ")).arg(s.npl_ > s.npn_.size() ? "; ..." : ""));
     // R1f: once, when it changes
-    auto nms = [](const QStringList& v) { QStringList n; for (const QString& p : v.mid(0, 20)) n << Z::escnam(p.toUtf8()); return n.join(", ") + (v.size() > 20 ? QString(" and %1 more").arg(v.size() - 20) : QString()); };
+    auto nms = [](const QStringList& v) { QStringList n; for (const QString& p : v.mid(0, 20)) n << Z::escnam(stratazip::plt::enc(p)); return n.join(", ") + (v.size() > 20 ? QString(" and %1 more").arg(v.size() - 20) : QString()); };
     if (!s.exa_.isEmpty()) l << stratazip::cod::cer("excchgnte", "the archive remembers to leave out " + nms(s.exa_) + ": every later sync of it keeps to that, from any folder (--info lists them, --no-exclude <glob> takes one back). What is in the archive already stays");
     if (!s.exr_.isEmpty()) l << stratazip::cod::cer("excchgnte", "the archive no longer leaves out " + nms(s.exr_));
     if (s.exb_) l << stratazip::cod::cer("exclimwrn", "the exclusions given are too long a list for the archive to remember (32 KiB is the most): this pass kept to them, and a later one does only if they are given again");
@@ -2790,10 +2790,10 @@ S::memlst(
     std::vector<mst> v;
     for (stratazip::stt::prg& p : stratazip::stt::all()) {
         mst m;
-        const QString a = QFile::decodeName(p.arc), d = QFile::decodeName(p.dir);
+        const QString a = stratazip::plt::dec(p.arc), d = stratazip::plt::dec(p.dir);
         m.cmt_ = p.cmt;
         if (p.arc.startsWith("ssh://")) m.st_ = QStringLiteral("far, not looked at");
-        else if (!QFileInfo::exists(a)) m.st_ = QStringLiteral("not there");
+        else if (!stratazip::plt::xst(a)) m.st_ = QStringLiteral("not there");
         else {
             arv A;
             opt o;
@@ -2865,7 +2865,7 @@ S::verify(
     QString e = z.arcsnd(arc);
     if (e.isEmpty()) {
         stratazip::stt::vfyput(a, {});
-        said << QString("%1: checked, whole: all of its %2 bytes against its hashes, %3 s").arg(arc).arg(QFileInfo(arc).size()).arg(now() - t0, 0, 'f', 1);
+        said << QString("%1: checked, whole: all of its %2 bytes against its hashes, %3 s").arg(arc).arg(stratazip::plt::siz(arc)).arg(now() - t0, 0, 'f', 1);
         if (o.kep_ > 0) for (const QString& g : Z::dmgold(arc, o.kep_)) said << "removed, its time up: " + g;
         return;
     }
@@ -2899,10 +2899,10 @@ S::watch(
     std::signal(SIGTERM, onsig);
     // R1f: with what the archive remembers, so a folder it leaves out is not watched; a pass that learns more says so
     QStringList exn = o.exc_;
-    if (QFileInfo::exists(arc)) {
+    if (stratazip::plt::xst(arc)) {
         arv A;
         bool shut = false;
-        if (arcopn(z, arc, false, A).isEmpty()) { z.clmrd(A.f, A.x); for (const QByteArray& p : excrd(A.x, shut)) if (!exn.contains(QString::fromUtf8(p))) exn << QString::fromUtf8(p); }
+        if (arcopn(z, arc, false, A).isEmpty()) { z.clmrd(A.f, A.x); for (const QByteArray& p : excrd(A.x, shut)) if (!exn.contains(stratazip::plt::dec(p))) exn << stratazip::plt::dec(p); }
     }
     exs ex = exsmak(dir, arc, exn);
     double lcmp = now(), lvfy = -1e18, lvdn = 0;            // when a verify was last asked for, and done where the machine keeps no memory
@@ -3009,7 +3009,7 @@ S::watch(
     }
 #endif
     if (pol) {
-        if (!pass("start") && (fin() || !QFileInfo::exists(arc))) return fst();
+        if (!pass("start") && (fin() || !stratazip::plt::xst(arc))) return fst();
         const int pev = std::max(ivl, 2);
         log(QString("watching %1 into %2 by polling%3: a pass every %4 s%5").arg(dir, arc)
             .arg(o.pol_ ? QString() : inf ? QStringLiteral(" (inotify could not be started)") : QString(" (%1 has no inotify)").arg(QString::fromLatin1(stratazip::plt::osname()))).arg(pev)
@@ -3030,17 +3030,17 @@ S::watch(
         if (!wm.mis || wms) return;
         wms = true;
         QFile lf(QStringLiteral("/proc/sys/fs/inotify/max_user_watches"));
-        const QString lm = lf.open(QIODevice::ReadOnly) ? QString::fromLatin1(lf.readAll()).trimmed() : QString();
+        const QString lm = stratazip::plt::opn(lf, QIODevice::ReadOnly) ? QString::fromLatin1(lf.readAll()).trimmed() : QString();
         log(stratazip::cod::cer("wchlimwrn", QString("%1 of %2 folders are not watched (%3): a change in them is found by the pass every %4 s, or with the next change elsewhere").arg(wm.mis).arg(wm.all)
             .arg(wm.why == ENOSPC ? QString("the system lets a user watch %1 in all: fs.inotify.max_user_watches raises it").arg(lm.isEmpty() ? QStringLiteral("so many") : lm) : QString::fromLocal8Bit(std::strerror(wm.why))).arg(std::max(ivl, o.two_ ? 60 : o.reg_))));
     };
     wm = addw(fd, dir, ex);
-    if (!pass("start") && (fin() || !QFileInfo::exists(arc))) { ::close(fd); return fst(); }
+    if (!pass("start") && (fin() || !stratazip::plt::xst(arc))) { ::close(fd); return fst(); }
     wm = addw(fd, dir, ex);
     wsy();
     int afd = -1;
     if (o.two_) {
-        afd = inotify_add_watch(fd, nat(QFileInfo(arc).absolutePath()).constData(), IN_CLOSE_WRITE | IN_MODIFY | IN_MOVED_TO | IN_CREATE);
+        afd = inotify_add_watch(fd, nat(stratazip::plt::abd(arc)).constData(), IN_CLOSE_WRITE | IN_MODIFY | IN_MOVED_TO | IN_CREATE);
     }
     log(QString("watching %1 into %2; a commit when it goes quiet, at most every %3 s%4").arg(dir, arc).arg(ivl)
         .arg(cev > 0 ? QString("; compacted every %1 s").arg(cev) : QString()));
@@ -3065,7 +3065,7 @@ S::watch(
             }
         }
         const double t = now();
-        if (awy() && t - last >= 1 && QFileInfo::exists(arc)) { pend = true; ev = 0; last = 0; }   // R1c: back
+        if (awy() && t - last >= 1 && stratazip::plt::xst(arc)) { pend = true; ev = 0; last = 0; }   // R1c: back
         if ((pend && t - ev > 0.5 && t - last >= double(ivl)) || t - last > std::max(ivl, o.two_ ? 60 : o.reg_)) {
             pend = false;
             pass(t - ev > double(ivl) + 1 && !awy() ? "interval" : "changes");
@@ -3241,15 +3241,15 @@ S::forks(
     ,const QString&                                             arc
 ) {
     QStringList r;
-    const QFileInfo ai(arc);
+    const QFileInfo ai(stratazip::plt::abp(arc));
     const QString base = ai.completeBaseName(), suf = ai.suffix();
     const QDir d(ai.absolutePath());
     // the copies a sync service makes are looked for first, and the archive opened only if there
     // are any (it was opened, whole, before every sync); each open from the commit index (the id is the base's).
     QStringList cd;
     for (const QFileInfo& fi : d.entryInfoList(QDir::Files | QDir::Hidden)) {
-        const QString n = fi.fileName();
-        if (n == ai.fileName() || !n.startsWith(base) || n.contains(".stz-") || (!suf.isEmpty() && !n.endsWith("." + suf))) continue;
+        const QString n = stratazip::plt::nam(fi);
+        if (n == stratazip::plt::nam(ai) || !n.startsWith(base) || n.contains(".stz-") || (!suf.isEmpty() && !n.endsWith("." + suf))) continue;
         const QString mid = n.mid(base.size(), n.size() - base.size() - (suf.isEmpty() ? 0 : suf.size() + 1));
         static const QRegularExpression cp(R"(^(\s*\(.*conflict.*\)|\.sync-conflict-.*|\s*\(\d+\)|.*conflicted copy.*)$)", QRegularExpression::CaseInsensitiveOption);
         if (cp.match(mid).hasMatch()) cd << fi.absoluteFilePath();
@@ -3258,12 +3258,12 @@ S::forks(
     Z::ckpon on;
     QFile af(arc);
     Z::idx ax;
-    if (!af.open(QIODevice::ReadOnly) || !z.idxopn(af, ax).oky_) return r;
+    if (!stratazip::plt::opn(af, QIODevice::ReadOnly) || !z.idxopn(af, ax).oky_) return r;
     const QByteArray sd = sid(af, ax);
     for (const QString& c : cd) {
         QFile f(c);
         Z::idx x;
-        if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) continue;
+        if (!stratazip::plt::opn(f, QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) continue;
         if (sid(f, x) == sd) r << c;
     }
     return r;
@@ -3333,7 +3333,7 @@ S::merge(
     for (const auto& L : B.x.lks_) if (A.x.lkof(L.id_) < 0) { res.cod_ = "lckaddrfs"; stratazip::cod::put(res, "the second copy made a lock (" + QString::fromUtf8(L.nam_) + ") the first does not have: not merged by this version"); return res; }
     // The context: a as it stood at the common commit.
     pfx pv(A.f, ae);
-    if (!pv.open(QIODevice::ReadOnly)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read the common commit"; return res; }
+    if (!stratazip::plt::opn(pv, QIODevice::ReadOnly)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read the common commit"; return res; }
     Z::idx O;
     const Z::rsl ro = zr.idxopn(pv, O);
     if (!ro.oky_) { res.cod_ = "arcunrfal"; stratazip::cod::put(res, "the common commit: " + stratazip::cod::txt(ro)); return res; }
@@ -3373,7 +3373,7 @@ S::merge(
     for (const auto& [p, i] : B.x.byp_) all.insert(p);
     for (const auto& [p, i] : O.byp_) all.insert(p);
     std::set<QByteArray> used;
-    auto planl = [&](const char* t, const QByteArray& p) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p)); };
+    auto planl = [&](const char* t, const QByteArray& p) { if (pln) pln->append(QString(t) + " " + Z::escnam(p)); };
     // R1e-2: the second's --owners, which only its journal says
     if (A.x.prp_.now_ && !B.x.prp_.now_) jz.setyown(true);
     // R1e-2: whose owner a merged path has: the one a copy gave it since the common commit; both, and not the same: the
@@ -3640,7 +3640,7 @@ QByteArray infof(const Z& z, const QString& arc) {
     QByteArray r("I");
     QFile f(arc);
     Z::idx x;
-    if (!f.open(QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return r + QByteArray(16, 0) + le64(0) + le64(0) + QByteArray(32, 0) + QByteArray(16, 0) + le64(0);
+    if (!stratazip::plt::opn(f, QIODevice::ReadOnly) || Z::arckind(f) != 2 || !z.idxopn(f, x).oky_) return r + QByteArray(16, 0) + le64(0) + le64(0) + QByteArray(32, 0) + QByteArray(16, 0) + le64(0);
     r += S::sid(f, x) + le64(quint64(x.end_)) + le64(x.cmt_.size());
     r += x.cmt_.empty() ? QByteArray(32, 0) : shk(x.cmt_.back().sha_);
     // the archive's id and generation, which name the client's cache
@@ -3662,7 +3662,7 @@ void cachegc(const QString& cdir, const QByteArray& id, quint64 gen) {
     for (const QString& n : QDir(cdir).entryList({pre + "*.stz"}, QDir::Files)) {
         bool ok = false;
         const quint64 g = n.mid(pre.size(), n.size() - pre.size() - 4).toULongLong(&ok);
-        if (ok && g < gen) QFile::remove(cdir + "/" + n);
+        if (ok && g < gen) stratazip::plt::rmv(cdir + "/" + n);
     }
 }
 
@@ -3684,7 +3684,7 @@ S::serve(
             const quint64 from = rd64(f.constData() + 1);
             QFile a(arc);
             Z::idx x;
-            if (!a.open(QIODevice::ReadOnly) || !z.idxopn(a, x).oky_ || from > quint64(x.end_) || !a.seek(qint64(from))) { fput(out, "X" + stratazip::cod::cer("arcunrfal", "cannot read the archive from there").toUtf8()); continue; }
+            if (!stratazip::plt::opn(a, QIODevice::ReadOnly) || !z.idxopn(a, x).oky_ || from > quint64(x.end_) || !a.seek(qint64(from))) { fput(out, "X" + stratazip::cod::cer("arcunrfal", "cannot read the archive from there").toUtf8()); continue; }
             for (qint64 p = qint64(from); p < x.end_;) {
                 const QByteArray d = a.read(std::min<qint64>(qint64(4) << 20, x.end_ - p));
                 if (d.isEmpty()) { fput(out, "X" + stratazip::cod::cer("arcunrfal", "a short read").toUtf8()); break; }
@@ -3702,23 +3702,23 @@ S::serve(
             bool ok = true;
             while ((ok = fget(in, g)) && g[0] == 'D') dat += g.mid(1);
             if (!ok || g[0] != 'E') return 1;
-            if (exp == 0 && !QFileInfo::exists(arc)) {
+            if (exp == 0 && !stratazip::plt::xst(arc)) {
                 // nothing here yet: the whole archive sent, written beside and renamed in once it reads
-                const QString tmp = QFileInfo(arc).absolutePath() + "/." + QFileInfo(arc).fileName() + ".stz-sync";
+                const QString tmp = stratazip::plt::abd(arc) + "/." + QFileInfo(arc).fileName() + ".stz-sync";
                 QFile t(tmp);
                 Z::idx x;
-                if (!t.open(QIODevice::WriteOnly | QIODevice::Truncate) || t.write(dat) != dat.size() || !fsyncf(t)) { QFile::remove(tmp); fput(out, "X" + stratazip::cod::cer("arcunwfal", "cannot write " + tmp).toUtf8()); continue; }
+                if (!stratazip::plt::opn(t, QIODevice::WriteOnly | QIODevice::Truncate) || t.write(dat) != dat.size() || !fsyncf(t)) { stratazip::plt::rmv(tmp); fput(out, "X" + stratazip::cod::cer("arcunwfal", "cannot write " + tmp).toUtf8()); continue; }
                 t.close();
-                if (!t.open(QIODevice::ReadOnly) || Z::arckind(t) != 2 || !z.idxopn(t, x).oky_ || x.end_ != dat.size()) { t.close(); QFile::remove(tmp); fput(out, "X" + stratazip::cod::cer("rmtdmgfal", "what was sent is not a whole archive").toUtf8()); continue; }
+                if (!stratazip::plt::opn(t, QIODevice::ReadOnly) || Z::arckind(t) != 2 || !z.idxopn(t, x).oky_ || x.end_ != dat.size()) { t.close(); stratazip::plt::rmv(tmp); fput(out, "X" + stratazip::cod::cer("rmtdmgfal", "what was sent is not a whole archive").toUtf8()); continue; }
                 Z::prvraw(t, nullptr);                      // R1b-2
                 t.close();
-                if (QFileInfo::exists(arc) || ::rename(nat(tmp).constData(), nat(arc).constData()) != 0) { QFile::remove(tmp); fput(out, "M" + le64(0)); continue; }
+                if (stratazip::plt::xst(arc) || ::rename(nat(tmp).constData(), nat(arc).constData()) != 0) { stratazip::plt::rmv(tmp); fput(out, "M" + le64(0)); continue; }
                 fput(out, "K" + le64(quint64(x.end_)));
                 continue;
             }
             QFile a(arc);
             Z::idx x;
-            if (!QFileInfo::exists(arc) || !a.open(QIODevice::ReadWrite)) { fput(out, "X" + stratazip::cod::cer("arcunwrfs", "cannot open the archive for writing").toUtf8()); continue; }
+            if (!stratazip::plt::xst(arc) || !stratazip::plt::opn(a, QIODevice::ReadWrite)) { fput(out, "X" + stratazip::cod::cer("arcunwrfs", "cannot open the archive for writing").toUtf8()); continue; }
             if (!Z::jrnlck(a)) { fput(out, "X" + stratazip::cod::cer("arcbsyrfs", "another writer holds the archive; try again").toUtf8()); continue; }
             if (Z::arckind(a) != 2) { fput(out, "X" + stratazip::cod::cer("arckndrfs", "the archive is not a directory archive").toUtf8()); continue; }
             if (const Z::rsl ri = z.idxopn(a, x); !ri.oky_) { fput(out, "X" + stratazip::cod::dft("arcdmgfal", "cannot index the archive: " + stratazip::cod::txt(ri)).toUtf8()); continue; }
@@ -3787,15 +3787,15 @@ S::remote(
     qint64 rend = qint64(rd64(f.constData() + 17));
     // The cache.
     const QString cdir = qEnvironmentVariableIsSet("STRATAZIP_CACHE") ? qEnvironmentVariable("STRATAZIP_CACHE") : stratazip::plt::cachedir();   // M1a: ~/.cache/stratazip; a Mac's ~/Library/Caches/StrataZip
-    const bool cnw = !QFileInfo::exists(cdir);
-    QDir().mkpath(cdir);
-    if (cnw || !qEnvironmentVariableIsSet("STRATAZIP_CACHE")) QFile::setPermissions(cdir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);   // R1b-2: whole archives lie there
+    const bool cnw = !stratazip::plt::xst(cdir);
+    stratazip::plt::mkp(cdir);
+    if (cnw || !qEnvironmentVariableIsSet("STRATAZIP_CACHE")) stratazip::plt::spr(cdir, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);   // R1b-2: whole archives lie there
     // the far archive held to what this machine remembers of it, before anything is fetched or sent
     const wid& w0 = o.who_;
     if (w0.set_ && rend == 0) {
         const QString nr = cachenm(cdir, w0.hid_ ? QByteArray(reinterpret_cast<const char*>(w0.id_.data()), 16) : QByteArray(), w0.gen_, w0.sid_);
         return fail(stratazip::cod::cer("arcmisrfs", QString("%1 is not there any more (moved or deleted, or its disk is not mounted): no new archive is made in its place. This folder last synced with it on %2, at commit #%3.%4 --new makes a new one")
-            .arg(url, memday(w0.mem_)).arg(w0.cmt_).arg(QFileInfo::exists(nr) ? QString(" A whole copy of it as it was then is on this machine: %1. Copied to its place (scp), it goes on from there.").arg(nr) : QString())));
+            .arg(url, memday(w0.mem_)).arg(w0.cmt_).arg(stratazip::plt::xst(nr) ? QString(" A whole copy of it as it was then is on this machine: %1. Copied to its place (scp), it goes on from there.").arg(nr) : QString())));
     }
     const QString oth = QString("another archive stands at %1 than the one this folder synced with on %2: nothing was written into it. Put the right one back, or --new to go on with this one").arg(url, memday(w0.mem_));
     if (w0.set_ && w0.hid_ && rid.size() == 16 && rid != QByteArray(reinterpret_cast<const char*>(w0.id_.data()), 16)) return fail(stratazip::cod::cer("arcrplrfs", oth));
@@ -3806,12 +3806,12 @@ S::remote(
     if (rend == 0) {
         // no archive there yet: made here from the folder, then sent whole
         const QString tmp = cdir + "/new-" + QString::number(QRandomGenerator::global()->generate(), 16) + ".stz";
-        struct tmr { QString p; ~tmr() { if (!p.isEmpty()) QFile::remove(p); } } tr{tmp};   // R1c (the tenth pass, item 7): whatever stops this, the copy goes with it
+        struct tmr { QString p; ~tmr() { if (!p.isEmpty()) stratazip::plt::rmv(p); } } tr{tmp};   // R1c (the tenth pass, item 7): whatever stops this, the copy goes with it
         const rsl r = sync(z, dir, tmp, oi, &rs.st_, pln);
         if (!r.oky_) return fail(stratazip::cod::txt(r));
         QFile t(tmp);
         Z::idx x;
-        if (!t.open(QIODevice::ReadOnly) || !z.idxopn(t, x).oky_) return fail(stratazip::cod::cer("cchunrfal", "cannot read what was made"));
+        if (!stratazip::plt::opn(t, QIODevice::ReadOnly) || !z.idxopn(t, x).oky_) return fail(stratazip::cod::cer("cchunrfal", "cannot read what was made"));
         const QByteArray nsd = sid(t, x);
         const QByteArray nid = x.prp_.hid_ ? QByteArray(reinterpret_cast<const char*>(x.prp_.id_.data()), 16) : QByteArray();
         const quint64 ngen = x.prp_.gen_;
@@ -3826,17 +3826,17 @@ S::remote(
         if (f[0] != 'K') return fail(stratazip::cod::dft("rmtoldrfs", "the far side refused: " + QString::fromUtf8(f.mid(1))));
         t.close();
         rs.kpc_ = cachenm(cdir, nid, ngen, nsd);
-        if (QFile::rename(tmp, rs.kpc_)) tr.p.clear(); else rs.kpc_.clear();
+        if (stratazip::plt::rnm(tmp, rs.kpc_)) tr.p.clear(); else rs.kpc_.clear();
         io.put("Q"); p.closeWriteChannel(); p.waitForFinished(10000);
         res.oky_ = true;
         return res;
     }
     const QString cache = cachenm(cdir, rid, rgen, rsid);
-    if (!QFileInfo::exists(cache)) rs.kpc_ = cache;         // R1c: made below
+    if (!stratazip::plt::xst(cache)) rs.kpc_ = cache;         // R1c: made below
     // Fetch: from the cache's good end when it is a prefix of the far archive, else whole.
     auto fetch = [&](qint64 from) -> QString {
         QFile c(cache);
-        if (!c.open(QIODevice::ReadWrite)) return stratazip::cod::cer("cchunwfal", "cannot write the cache " + cache + ": " + stratazip::plt::qtwhy(c));
+        if (!stratazip::plt::opn(c, QIODevice::ReadWrite)) return stratazip::cod::cer("cchunwfal", "cannot write the cache " + cache + ": " + stratazip::plt::qtwhy(c));
         if (!c.resize(from) || !c.seek(from)) return stratazip::cod::cer("cchunwfal", "cannot write the cache");
         if (!io.put("G" + le64(quint64(from)))) return stratazip::cod::cer("rmtcnxfal", "the connection broke");
         for (;;) {
@@ -3853,7 +3853,7 @@ S::remote(
     auto cachest = [&](cst& c, quint64 k) -> bool {       // cnd: where commit k's entry ends in it
         arv X;
         X.f.setFileName(cache);
-        if (!X.f.open(QIODevice::ReadOnly) || Z::arckind(X.f) != 2 || !z.idxopn(X.f, X.x).oky_) return false;
+        if (!stratazip::plt::opn(X.f, QIODevice::ReadOnly) || Z::arckind(X.f) != 2 || !z.idxopn(X.f, X.x).oky_) return false;
         c.end = X.x.end_; c.sd = sid(X.f, X.x); c.cm = X.x.cmt_; c.lkn = int(X.x.lks_.size());
         c.cnd = k <= X.x.cmt_.size() ? cend(X, size_t(k)) : -1;
         return true;
@@ -3862,7 +3862,7 @@ S::remote(
     auto holds = [&](const cst& c) { return c.sd == rsid && c.cm.size() >= sncm && (sncm == 0 || shk(c.cm[sncm - 1].sha_) == slast) && c.cnd == rend; };
     {
         cst c;
-        const bool have = QFileInfo::exists(cache) && cachest(c, sncm) && c.sd == rsid;
+        const bool have = stratazip::plt::xst(cache) && cachest(c, sncm) && c.sd == rsid;
         if (have && holds(c)) {
             // nothing to fetch: the far archive is a prefix of ours
         } else if (have && c.end < rend) {
@@ -3873,17 +3873,17 @@ S::remote(
             cst d;
             if (!cachest(d, sncm) || !holds(d) || d.end != rend) {
                 QFile x(cache);
-                if (x.open(QIODevice::ReadWrite)) { x.resize(c.end); fsyncf(x); }
-                QFile::remove(cache + ".mine");
-                if (!QFile::rename(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot set the cache aside"));
+                if (stratazip::plt::opn(x, QIODevice::ReadWrite)) { x.resize(c.end); fsyncf(x); }
+                stratazip::plt::rmv(cache + ".mine");
+                if (!stratazip::plt::rnm(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot set the cache aside"));
                 rs.all_ = true;
                 e = fetch(0);
                 if (!e.isEmpty()) return fail(e);
             }
         } else {
             // none, another base, or diverged at or past the far end: whole, ours aside if it has commits
-            if (have && !c.cm.empty()) { QFile::remove(cache + ".mine"); if (!QFile::rename(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot set the cache aside")); }
-            else QFile::remove(cache);
+            if (have && !c.cm.empty()) { stratazip::plt::rmv(cache + ".mine"); if (!stratazip::plt::rnm(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot set the cache aside")); }
+            else stratazip::plt::rmv(cache);
             rs.all_ = true;
             const QString e = fetch(0);
             if (!e.isEmpty()) return fail(e);
@@ -3894,24 +3894,24 @@ S::remote(
             arv X;
             X.f.setFileName(cache);
             stratazip::stt::cnts cn;
-            if (X.f.open(QIODevice::ReadOnly) && z.idxopn(X.f, X.x).oky_) cn = cntof(X, size_t(sncm));
+            if (stratazip::plt::opn(X.f, QIODevice::ReadOnly) && z.idxopn(X.f, X.x).oky_) cn = cntof(X, size_t(sncm));
             X.f.close();
             const int r = !cn.empty() && !w0.cnt_.empty() ? stratazip::stt::rel(cn, w0.cnt_) : rgen < w0.gen_ || (rgen == w0.gen_ && sncm < w0.cmt_) ? -1 : 0;
             if (r < 0 && !o.old_) {
                 const QString nr = cachenm(cdir, w0.hid_ ? QByteArray(reinterpret_cast<const char*>(w0.id_.data()), 16) : QByteArray(), w0.gen_, w0.sid_);
                 return fail(stratazip::cod::cer("cmtoldrfs", QString("%1 went back: it had come to commit #%2 on %3, and %4. An older copy of it was put in its place; nothing was written into it. Put the newer one back%5, or --accept-older to go on from this one%6")
                     .arg(url).arg(w0.cmt_).arg(memday(w0.mem_)).arg(rgen < w0.gen_ ? QString("is as it was before %1 compaction(s), at commit #%2").arg(w0.gen_ - rgen).arg(sncm) : QString("ends at #%1").arg(sncm))
-                    .arg(QFileInfo::exists(nr) ? " (this machine's copy of it: " + nr + ")" : QString()).arg(nr == cache && d.cm.size() > sncm ? QString(": the %1 commit(s) it lacks are in this machine's copy, and go back with it").arg(d.cm.size() - sncm) : QString())));
+                    .arg(stratazip::plt::xst(nr) ? " (this machine's copy of it: " + nr + ")" : QString()).arg(nr == cache && d.cm.size() > sncm ? QString(": the %1 commit(s) it lacks are in this machine's copy, and go back with it").arg(d.cm.size() - sncm) : QString())));
             }
             if (r) oi.rhs_ = true;                          // the bound on change times is by what went in here
         }
-        if (QFileInfo::exists(cache + ".mine")) {
+        if (stratazip::plt::xst(cache + ".mine")) {
             // commits of ours the far side never got (an earlier run cut off): fused in before the
             // folder is looked at, so the folder's context finds them; if that fails, nothing more
             mgs g;
             const rsl mr = merge(z, cache, cache + ".mine", o, &g);
             if (!mr.oky_ && !mr.msg_.contains("not copies")) return fail(stratazip::cod::dft("rmtchgfal", "our earlier commits (kept in " + cache + ".mine) could not be merged: " + stratazip::cod::txt(mr)));
-            QFile::remove(cache + ".mine");
+            stratazip::plt::rmv(cache + ".mine");
             rs.st_.mrg_ += g.st_.mrg_; rs.st_.cfl_ += g.st_.cfl_; rs.st_.cfn_ += g.st_.cfn_; rs.st_.mkp_ += g.st_.mkp_;
         }
     }
@@ -3929,7 +3929,7 @@ S::remote(
         if (ce <= rend) break;
         ++rs.try_;
         QFile c(cache);
-        if (!c.open(QIODevice::ReadOnly)) return fail(stratazip::cod::cer("cchunrfal", "cannot read the cache"));
+        if (!stratazip::plt::opn(c, QIODevice::ReadOnly)) return fail(stratazip::cod::cer("cchunrfal", "cannot read the cache"));
         const QByteArray hdr = c.read(5);
         if (!io.put("P" + le64(quint64(rend)) + hdr) || !c.seek(rend)) return fail(stratazip::cod::cer("rmtcnxfal", "the connection broke"));
         for (qint64 q = rend; q < ce;) {
@@ -3944,8 +3944,8 @@ S::remote(
         if (f[0] != 'M') return fail(stratazip::cod::dft("rmtoldrfs", "the far side refused: " + QString::fromUtf8(f.mid(1))));
         // moved: ours aside, theirs fetched over the common prefix, ours merged in, and again
         const qint64 old = rend;
-        QFile::remove(cache + ".mine");
-        if (!QFile::copy(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot copy the cache"));
+        stratazip::plt::rmv(cache + ".mine");
+        if (!stratazip::plt::cpf(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot copy the cache"));
         const QString e = fetch(old);
         if (!e.isEmpty()) return fail(e);
         cst d;
@@ -3957,7 +3957,7 @@ S::remote(
         mgs g;
         const rsl mr = merge(z, cache, cache + ".mine", o, &g);
         if (!mr.oky_) return fail(stratazip::cod::dft("rmtchgfal", "merging with the far side's new commits: " + stratazip::cod::txt(mr)));
-        QFile::remove(cache + ".mine");
+        stratazip::plt::rmv(cache + ".mine");
         // the folder's context now names commits the far side has not; one more local pass, so
         // what the merge brought reaches the folder
         sts s2;

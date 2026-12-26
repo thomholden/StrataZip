@@ -21,7 +21,10 @@
 #define STRATAZIP_PLATFORM_H
 
 #include <QByteArray>
+#include <QByteArrayList>
+#include <QFile>
 #include <QIODevice>
+#include <QSaveFile>
 #include <QString>
 #include <QtGlobal>
 
@@ -56,6 +59,71 @@ bool                    dirid(const QByteArray& path, quint64& ino, quint64& dev
 // A device number's two halves, for messages.
 unsigned                devmaj(quint64 d);
 unsigned                devmin(quint64 d);
+
+// ---- a path's bytes ----
+// A path on Linux is any bytes but NUL (and / between names); a QString holds what is UTF-8. A byte that is none of a valid UTF-8 sequence
+// is held as the lone surrogate U+DC00 + the byte (U+DC80 to U+DCFF; as Python's file names, PEP 383), and enc gives it back; a byte order
+// mark a name begins with is kept. So enc(dec(b)) is b for any b. Every name that goes to the system goes by enc, and a file whose path
+// Qt cannot spell (odd) is opened by its bytes (opn): Qt's own functions see another name, or none. Where a path is valid UTF-8 both are
+// QFile's own, a Mac's forms with them.
+QByteArray              enc(const QString& s);
+QString                 dec(const QByteArray& b);
+bool                    odd(const QString& p);                          // a path Qt cannot spell: it holds such a byte, or is relative in a folder whose path does
+bool                    utf(const QByteArray& b);                       // valid UTF-8, and no byte order mark at the start of a name: what 1.2 can keep
+bool                    opn(QFile& f, QIODevice::OpenMode m);           // f.open(m), whatever its name is made of
+QString                 nam(const QFileDevice& f);                      // f's name: Qt forgets one opened by its bytes
+inline QString          nam(const QFile& f) { return nam(static_cast<const QFileDevice&>(f)); }
+template<class T> QString nam(const T& f) { return f.fileName(); }
+int                     knd(const QString& p);                          // what is there itself: 0 nothing, 1 a file (or another thing), 2 a folder, 3 a link
+QString                 shw(const QString& t);                          // a text for a person: a byte held as above shown as \\xNN
+QString                 rgx(const QString& t);                          // for a pattern and what it is held against: a lone surrogate is no UTF-16 an expression takes, so each such byte is U+F700 + it on both sides
+bool                    xst(const QString& p);                          // something is there (its link's target, as QFileInfo::exists)
+bool                    isd(const QString& p);                          //   a folder; isf a file; siz its size: as QFileInfo, a link followed
+bool                    isf(const QString& p);
+qint64                  siz(const QString& p);
+QString                 abp(const QString& p);                          // QFileInfo's absoluteFilePath, absolutePath and canonicalFilePath, in a folder of any name
+QString                 abd(const QString& p);
+QString                 cnp(const QString& p);
+bool                    rmv(const QString& p);                          // a file or link removed, as QFile::remove
+bool                    rnm(const QString& a, const QString& b);        // QFile's rename (never over what is there), copy, permissions
+bool                    cpf(const QString& a, const QString& b);
+QFileDevice::Permissions prm(const QString& p);
+bool                    spr(const QString& p, QFileDevice::Permissions m);
+template<class D> bool  opn(D& d, QIODevice::OpenMode m) { return d.open(m); }   // any other device: its own
+
+// QSaveFile, for a name of any bytes: Qt's own where Qt can spell it, else a file beside it, synced and renamed.
+class sav : public QIODevice {
+public:
+    sav() = default;
+    explicit sav(const QString& n) { setFileName(n); }
+    ~sav() override;
+    void                setFileName(const QString& n) { q_.setFileName(n); n_ = n; o_ = odd(n); }
+    QString             fileName() const { return n_; }
+    bool                open(OpenMode m) override;
+    bool                commit();
+    void                cancelWriting();
+    int                 handle() const { return o_ ? f_.handle() : q_.handle(); }
+    bool                setPermissions(QFileDevice::Permissions p) { return o_ ? f_.setPermissions(p) : q_.setPermissions(p); }
+    bool                isSequential() const override { return o_ ? false : q_.isSequential(); }
+    qint64              size() const override { return o_ ? f_.size() : q_.size(); }
+    bool                seek(qint64 p) override { return QIODevice::seek(p) && (o_ ? f_.seek(p) : q_.seek(p)); }
+    bool                flush() { return o_ ? f_.flush() : q_.flush(); }
+    QFileDevice*        dev() { return o_ ? static_cast<QFileDevice*>(&f_) : &q_; }
+protected:
+    qint64              readData(char*, qint64) override { return -1; }
+    qint64              writeData(const char* p, qint64 n) override;
+private:
+    QSaveFile           q_;
+    QFile               f_;
+    QString             n_;
+    QByteArray          t_;                                             // the odd one's temporary; empty: none
+    bool                o_ = false;
+    bool                x_ = false;                                     //   given up
+};
+QByteArrayList          lst(const QByteArray& dir);                     // the names in a folder, . and .. left out, in no order
+bool                    mkp(const QString& p);                          // a folder and those above it made, as QDir::mkpath
+
+QFileDevice*            dvc(QIODevice* d);                              // the file under a device, a sav's too; null: it is none
 
 // ---- the durable sync ----
 // A file's data (and what is needed to read it back) on the medium before this returns.

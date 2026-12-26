@@ -491,7 +491,7 @@ mends(const chkf& chk) {
     const QByteArray good = all(a);
     QByteArray bad = good;
     for (int i = 0; i < 8; ++i) bad[int(bad.size() / 3) + i] = 'X';
-    ok = ok && put(a, bad) && QFile::link(a, l) && ::link(QFile::encodeName(a).constData(), QFile::encodeName(h).constData()) == 0;
+    ok = ok && put(a, bad) && QFile::link(a, l) && ::link(stratazip::plt::enc(a).constData(), stratazip::plt::enc(h).constData()) == 0;
     QStringList w;
     for (const QString& n : {a, D + "/./a.stz", l, h})
         for (const QStringList& c : {QStringList{"--repair", a, n}, QStringList{"--repair", a, n, "--read-back"}, QStringList{"--get", a, "b", n}, QStringList{"--salvage", a, n}}) {
@@ -513,12 +513,12 @@ void
 privs(const chkf& chk) {
     QTemporaryDir td;
     const QString D = td.path(), t = D + "/t", a = D + "/a.stz", s = D + "/s.stz", o = D + "/o";
-    auto st = [](const QString& p) { struct stat x{}; ::stat(QFile::encodeName(p).constData(), &x); return x; };
+    auto st = [](const QString& p) { struct stat x{}; ::stat(stratazip::plt::enc(p).constData(), &x); return x; };
     auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
     const mode_t um = ::umask(022);
-    bool ok = put(t + "/a", "open\n") && put(t + "/b", QByteArray(1 << 20, '\0') + "end\n") && ::link(QFile::encodeName(t + "/a").constData(), QFile::encodeName(t + "/c").constData()) == 0;
+    bool ok = put(t + "/a", "open\n") && put(t + "/b", QByteArray(1 << 20, '\0') + "end\n") && ::link(stratazip::plt::enc(t + "/a").constData(), stratazip::plt::enc(t + "/c").constData()) == 0;
     ok = ok && run({"-c", t, a, "-q"}).rc == 0 && run({"--sync", t, s, "-q"}).rc == 0 && (st(a).st_mode & 0777) == 0644 && (st(s).st_mode & 0777) == 0644;
-    ok = ok && put(t + "/key", "k\n") && ::chmod(QFile::encodeName(t + "/key").constData(), 0600) == 0;
+    ok = ok && put(t + "/key", "k\n") && ::chmod(stratazip::plt::enc(t + "/key").constData(), 0600) == 0;
     const out r1 = run({"-c", t, a, "-q", "--replace"}), r2 = run({"--sync", t, s, "-q"});
     ok = ok && r1.rc == 0 && r2.rc == 0 && r1.e.contains("[arcprvnte]") && r2.e.contains("[arcprvnte]") && (st(a).st_mode & 0777) == 0600 && (st(s).st_mode & 0777) == 0600;
     ok = ok && run({"--get", a, "key", D + "/k"}).rc == 0 && (st(D + "/k").st_mode & 0777) == 0600;
@@ -556,11 +556,11 @@ knows(const chkf& chk) {
     chk(ok, "R1c: a sync that takes in most of a tree's files turned to noise at once is held (filchgrfs, the archive byte for byte as it was, -n says so too), and goes with --confirm-changes; noise that was noise, and text, pass");
     // --rehash: a file rewritten at its old size and time
     struct stat x{};
-    ok = ::stat(QFile::encodeName(t + "/n3").constData(), &x) == 0;
+    ok = ::stat(stratazip::plt::enc(t + "/n3").constData(), &x) == 0;
     QByteArray w = all(t + "/n3"); w[5] = 'Z';
     ok = ok && put(t + "/n3", w);
     const struct timespec tm[2] = {stratazip::plt::mtims(x), stratazip::plt::mtims(x)};
-    ok = ok && ::utimensat(AT_FDCWD, QFile::encodeName(t + "/n3").constData(), tm, 0) == 0;
+    ok = ok && ::utimensat(AT_FDCWD, stratazip::plt::enc(t + "/n3").constData(), tm, 0) == 0;
     ok = ok && run({"--sync", t, a, "-q", "--rehash"}).rc == 0 && run({"--get", a, "n3", D + "/g", "--replace"}).rc == 0 && all(D + "/g") == w;
     chk(ok, "R1c: --rehash reads a file whose size and time are as they were, and finds it changed");
     // the watch, in this process: with no folder watched by the kernel the regular pass finds a change; its archive gone, it
@@ -584,13 +584,13 @@ knows(const chkf& chk) {
     ok = ok && has("wchlimwrn") == 1;
 #endif
     chk(ok, "R1c: a watch the kernel does not tell (its limit reached) says so once, and finds a change by its regular pass");
-    ok = ::rename(QFile::encodeName(a).constData(), QFile::encodeName(D + "/aside").constData()) == 0 && put(t + "/later", "later\n") && til([&] { return has("arcmisrfs") > 0; });
+    ok = ::rename(stratazip::plt::enc(a).constData(), stratazip::plt::enc(D + "/aside").constData()) == 0 && put(t + "/later", "later\n") && til([&] { return has("arcmisrfs") > 0; });
     std::this_thread::sleep_for(std::chrono::milliseconds(1500));
     ok = ok && !QFileInfo::exists(a) && has("arcmisrfs") == 1;
-    ok = ok && ::rename(QFile::encodeName(D + "/aside").constData(), QFile::encodeName(a).constData()) == 0 && til([&] { return in("later"); });
+    ok = ok && ::rename(stratazip::plt::enc(D + "/aside").constData(), stratazip::plt::enc(a).constData()) == 0 && til([&] { return in("later"); });
     ok = ok && run({"-c", t, D + "/b.stz", "-q"}).rc == 0;
     const QByteArray b0 = all(D + "/b.stz");
-    ok = ok && ::rename(QFile::encodeName(D + "/b.stz").constData(), QFile::encodeName(a).constData()) == 0 && put(t + "/last", "last\n") && til([&] { return has("arcrplrfs") > 0; });
+    ok = ok && ::rename(stratazip::plt::enc(D + "/b.stz").constData(), stratazip::plt::enc(a).constData()) == 0 && put(t + "/last", "last\n") && til([&] { return has("arcrplrfs") > 0; });
     stp = true;
     th.join();
     stratazip::tst::del("STRATAZIP_NOWCH");

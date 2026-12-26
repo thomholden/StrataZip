@@ -400,6 +400,7 @@ public:
     static constexpr quint64                        frshd       = 4;                    // must-read: a shard catalog (its tree is in the shards it lists, its attic's .stz-shard/route)
     static constexpr quint64                        frcel       = 16;                   // must-read: rules in cells (decision 1): a must-read cell somewhere; 1.3 on refuses by its scope
     static constexpr quint64                        frhst       = 32;                   // must-read: history coded after itself: blocks after this archive's own earlier content (mode 28, version 3)
+    static constexpr quint64                        frbyt       = 64;                   // must-read: names as bytes (the maintainer, 26 December): a member's name that is not valid UTF-8, or begins with a byte order mark; 1.2 would write it out under another
     static constexpr quint64                        fwlck       = 1;                    // must-write: locks (key records, sealed segments)
     static constexpr quint64                        fwatc       = 2;                    // must-write: the attic (segments that are the archive's, not the tree's)
     static constexpr quint64                        fwsrh       = 4;                    // must-write: the search index (search segments)
@@ -407,7 +408,7 @@ public:
     static constexpr quint64                        fiown       = 1;                    // may-ignore: owners in the file lists' extension area
     static constexpr quint64                        fihln       = 2;                    // may-ignore: hard links in the file lists' extension area
     static constexpr quint64                        fispc       = 4;                    // may-ignore: special files (FIFOs, sockets, devices) in the extension area
-    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel | frhst, fwlck | fwatc | fwsrh | fwcmt, fiown | fihln | fispc};
+    static constexpr quint64                        ftrknw[3]   = {frjrn | frref | frshd | frpnd | frcel | frhst | frbyt, fwlck | fwatc | fwsrh | fwcmt, fiown | fihln | fispc};
     // (decision 1): the universal cell. Every tagged place holds cells: a tag, a
     // length, a value (varints). From tag 128 up, the tag's two low bits are its rule (celrul): 0 carry
     // (any writer copies it unchanged), 1 drop (a writer that rewrites what it describes leaves it

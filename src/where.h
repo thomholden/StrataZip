@@ -25,6 +25,7 @@
 #include "codes.h"
 #include "table.h"
 
+#include "platform.h"
 #include <QByteArray>
 #include <QDateTime>
 #include <QRegularExpression>
@@ -47,7 +48,8 @@ inline ans yn(bool b) { return b ? yes : no; }
 // * and ? stay within a name, ** crosses folders, [a-z] one of, [!a-z] none of. A pattern with no / is held against the name alone,
 // as --exclude's is.
 inline QRegularExpression
-glb(const QString& p) {
+glb(const QString& p0) {
+    const QString p = stratazip::plt::rgx(p0);                     // a name's bytes that are no UTF-8 (plt::dec), on both sides
     QString r = QStringLiteral("\\A(?:");
     for (int i = 0; i < p.size(); ++i) {
         const QChar c = p[i];
@@ -422,7 +424,7 @@ private:
             const bool nm = !v.contains('/');
             if (n == "path") l.f = [g, nm](const tbl& b, size_t i) {
                 const QByteArray& q = b.v[i].m_.pth_;
-                return yn(g.match(QString::fromUtf8(nm ? q.mid(q.lastIndexOf('/') + 1) : q)).hasMatch());
+                return yn(g.match(stratazip::plt::rgx(stratazip::plt::dec(nm ? q.mid(q.lastIndexOf('/') + 1) : q))).hasMatch());
             };
             else if (n == "writer") l.f = [g](const tbl& b, size_t i) {
                 const long k = b.v[i].fro_;
@@ -508,7 +510,7 @@ private:
         if (!eq) return form();
         std::set<QByteArray> h;
         if (t) {
-            const QByteArray q = v.toUtf8();
+            const QByteArray q = stratazip::plt::enc(v);
             bool any = false;
             for (size_t i = 0; i < t->v.size(); ++i) if (t->v[i].m_.pth_ == q) { any = true; if (t->hash(i)) h.insert(t->key(i)); }
             if (!any) return prob(stratazip::cod::cer("mbrmisfal", "no version of " + v + " in the archive"));

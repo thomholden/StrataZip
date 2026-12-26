@@ -15,6 +15,7 @@
 #include "seal.h"
 #include "testswitch.h"
 #include "codes.h"
+#include "platform.h"
 #include "sealprim.h"
 #include "sha256.h"
 #include "mldsa.h"
@@ -424,7 +425,7 @@ bool
 stratazip::sel::pwdget(const QString& pwfile, const char* prompt, bool twice, sbf& out, QString& err) {
     if (!pwfile.isEmpty()) {
         QFile f(pwfile);
-        if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + pwfile); return false; }
+        if (!stratazip::plt::opn(f, QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + pwfile); return false; }
         sbf b(4096);
         const qint64 n = f.readLine(reinterpret_cast<char*>(b.dat()), 4096);
         size_t l = n > 0 ? size_t(n) : 0;
@@ -463,7 +464,7 @@ stratazip::sel::pubget(const QString& arg, QByteArray& pub, QString& err) {
     QString t = arg;
     if (!arg.startsWith(QLatin1String(pubpfx)) && !arg.startsWith(QLatin1String(pub4pfx))) {
         QFile f(arg);
-        if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + arg); return false; }
+        if (!stratazip::plt::opn(f, QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + arg); return false; }
         t = QString::fromLatin1(f.readAll());
     }
     err = pubred(t, pub);
@@ -474,7 +475,7 @@ stratazip::sel::pubget(const QString& arg, QByteArray& pub, QString& err) {
 bool
 stratazip::sel::secget(const QString& path, const QString& pwfile, kys& ks, QString& err) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + path); return false; }
+    if (!stratazip::plt::opn(f, QIODevice::ReadOnly)) { err = stratazip::cod::cer("srcunrrfs", "cannot read " + path); return false; }
     const QByteArray fil = f.readAll();
     sbf pw;
     if (!pwdget(pwfile, "Password for the secret key: ", false, pw, err)) return false;

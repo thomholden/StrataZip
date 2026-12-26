@@ -276,6 +276,11 @@ that uses a feature it does not know, and says so; one whose history is coded af
   what its blocks need, up to about 900 MiB.
 - **The compaction summary names less where there is a lock.** It lists the most changed paths of the plain tree. A file moved into a folder that
   was then sealed was still listed under the name it had before. In an archive with a lock, only what the plain tree still holds is named.
+- **A name that is not UTF-8 is kept.** Linux lets a name be any bytes; one in Latin-1, from an old disk or a Windows share, was left out and named
+  since 1.2.1 (and left out without a word before). It goes in as its bytes now, through `-c`, `--sync`, the drive and the rest, and comes out as
+  it was; listings show the bytes as `\xe9`. The first one put into an archive is said: StrataZip 1.2 refuses an archive that holds one, for it would
+  write the name out as another. `--strict` and `--format 9` leave such names out, named. Archives and folders on the command line can have such names too.
+- **`--search` prints a name as the other listings do**, control characters escaped: one could make the terminal show another.
 - **An archive mended from another copy of it.** `--repair bad.stz mended.stz --with other.stz` takes what is damaged from a copy, a replica, the
   backup before it or one made since, given once or more. Only bytes the other archive proves by its own hashes are taken; the other may be
   damaged too, elsewhere. Of 3,000 pairs of small archives, both damaged at random in one to four places and one to three, 2,911 came back byte

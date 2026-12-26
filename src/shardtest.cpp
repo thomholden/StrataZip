@@ -47,6 +47,7 @@
 #include "testswitch.h"
 
 #include "testswitch.h"
+#include "platform.h"
 #include <QCoreApplication>
 #include "testswitch.h"
 #include <QDir>
@@ -143,7 +144,7 @@ std::map<QString, QByteArray> tree(const QString& d) {
 #include "testswitch.h"
         const QString r = QDir(d).relativeFilePath(f);
 #include "testswitch.h"
-        if (fi.isSymLink()) m[r] = "-> " + QByteArray::fromStdString(std::filesystem::read_symlink(QFile::encodeName(f).toStdString()).string());   // the link as written, not resolved
+        if (fi.isSymLink()) m[r] = "-> " + QByteArray::fromStdString(std::filesystem::read_symlink(stratazip::plt::enc(f).toStdString()).string());   // the link as written, not resolved
 #include "testswitch.h"
         else if (fi.isDir()) { if (QDir(f).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot | QDir::System)) m[r] = "/"; }
 #include "testswitch.h"

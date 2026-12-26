@@ -275,6 +275,28 @@ public:
         ,int*                                                       fix         = nullptr
         ,int*                                                       mnd         = nullptr
     );
+    // --with. What is damaged in io (a file it can write) taken from another archive that holds the same
+    // bytes: the same archive kept elsewhere (a copy, a replica, an older or a later state of it), at the same place; else any archive
+    // that holds the same record. Only from a part of it that its own hashes prove. reg: places mended, byt: bytes; how: what it is to io.
+    struct                                          twst { int reg_ = 0; quint64 byt_ = 0; QString how_; };
+    static rsl                                      arctwn(
+         QIODevice&                                                 io
+        ,const QString&                                             twin
+        ,twst&                                                      st
+    );
+    // goal 2. arcmnd: what is damaged in f, an open copy of an archive, mended there: from the recovery records, the
+    // commits' copies, then each archive of wth; oky_ when nothing is left that a check without a decoder finds. arc and out: its name and
+    // the copy's, for the words; chg: places changed. arcwhl: a file read back whole, as -v reads it: empty when it is.
+    // arcinp: an archive mended where it stands: a copy beside it, mended and read back whole, takes its name by one rename; the damaged one
+    // is kept beside it, named by the day (<archive>.damaged-2026-12-26), kep seconds (0: not kept). Not mended whole: nothing changes.
+    // Killed at any point, the name is a whole file, the damaged one or the mended, and the damaged one is never the only copy lost.
+    struct inps { bool non_ = false; QString say_, kpt_; QStringList gon_; };   // nothing damaged; what was mended; where the damaged one is; older ones removed
+    rsl                                             arcmnd(QFile& f, const QString& arc, const QString& out, const QStringList& wth, int& chg) const;
+    QString                                         arcwhl(const QString& p) const;
+    QString                                         arcsnd(const QString& arc) const;       // nothing of it changed since it was written: every byte against the base's digest and the commits' hashes, nothing decoded (an archive with no digest: read whole); empty, or what is damaged, with its code
+    rsl                                             arcinp(const QString& arcn, const QStringList& wth, qint64 kep, inps& s,
+                                                           const std::function<bool(const QString&)>& ask = {}) const;   // ask: put once the mended copy has been read back whole, with what was mended; no: nothing changes (non_ false, oky_ false, no code)
+    static QStringList                              dmgold(const QString& arc, qint64 kep);  // the kept ones whose time is up, removed: only for an archive just found whole
     // --salvage. What a repair cannot mend: a new archive at out (written beside it and
     // renamed in), holding every file of the last commit whose bytes can still be read, the
     // entries past damage applied in order where their own records are whole; lst: what was
@@ -1669,6 +1691,7 @@ public:
     // --read-back: run on a new archive's temporary name before it takes its own; a reason stops
     // the rename (the old archive stands). STRATAZIP_RBFLIP=<n> (a test switch) flips byte n of the
     // temporary first (n past its end: its last byte).
+    void                                            settwn(const QStringList& l) { twn_ = l; }   // --with, for --salvage
     void                                            setrbk(std::function<QString(const QString&)> f) { rbk_ = std::move(f); }
     QString                                         rbrun(const QString& tmp) const;
     // -v --quick: every record framed and every CRC that needs no decoder checked, the base's
@@ -1686,8 +1709,7 @@ public:
         ,QStringList&                                               nck
     );
     static rsl                                      arcqkb(                                 // the same over the archive's bytes in memory, or mapped
-         QIODevice&                                                 in
-        ,const quint8*                                              b
+         const quint8*                                              b
         ,qint64                                                     n
         ,QStringList&                                               out
         ,int&                                                       vrd
@@ -2041,6 +2063,7 @@ private:
     std::vector<QByteArray>                         exm_;                   // R1f: what this object writes as the archive's remembered exclusions (setexm)
     bool                                            exz_        = false;
     bool                                            exw_        = false;
+    QStringList                                     twn_;                   // the archives a salvage may take from
     std::function<QString(const QString&)>          rbk_;                   // --read-back
     mutable prp                                     pkp_;       // compaction's: the id, generation and time the new archive keeps (has_ set)
     // F8: what describes the archive (a file list, a journal entry's header) coded by level

@@ -134,6 +134,11 @@ public:
         // what the machine remembers, set aside by name
         bool                                                       new_        = false;   // --new: whatever archive is there, or none, is the folder's from now on
         bool                                                       old_        = false;   // --accept-older: an older copy of its archive is gone on from
+        //
+        qint64                                                     vfe_        = 0;       // --verify-every, s: the archive checked against its hashes when the last check is this old
+        bool                                                       aut_        = false;   // --auto-repair, or "always" said before: what can be mended whole is, in place, and the pass goes on
+        std::function<bool(const QString&)>                        ask_;                  //   else, someone at the terminal: asked, once it has been mended beside the archive and read back
+        qint64                                                     kep_        = qint64(30) * 86400;   // --keep-damaged: how long the damaged one is kept
     };
 
     // ---- What a pass did ----
@@ -262,6 +267,11 @@ public:
         ,const QString&                                             arc
         ,const QStringList&                                         extra
     );
+    // goals 2 and 4. syncm: sync, and with --auto-repair, where the archive's damage refused it or was read through, the archive mended in
+    // place and the pass made (again). verify: the check that is due, and the mending. Each line for the user goes to said, coded where it has a code;
+    // sta: the status an archive left damaged ends with (0 none).
+    static rsl                                      syncm(const Z& z, const QString& dir, const QString& arc, const opt& o, sts* s, QStringList* pln, QStringList& said, int& sta);
+    static void                                     verify(const Z& z, const QString& arc, const opt& o, bool now, QStringList& said, int& sta);
     // A duration as --compact-every takes it: 90, 90s, 30m, 12h, 7d. -1 if not one.
     static qint64                                   dursec(
          const QString&                                             s

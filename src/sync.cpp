@@ -2813,6 +2813,76 @@ S::memlst(
     return v;
 }
 
+// what mended it says, for a report or a watch's log.
+static QStringList mndsay(const QString& arc, const Z::inps& i, qint64 kep) {
+    QStringList l{arc + ": mended in place, and read back whole: " + i.say_ + (i.kpt_.isEmpty() ? QStringLiteral("; the damaged one is not kept") : "; the damaged one is kept as " + i.kpt_ + QString(", %1 day(s)").arg(kep / 86400))};
+    for (const QString& g : i.gon_) l << "removed, its time up: " + g;
+    return l;
+}
+S::rsl
+S::syncm(
+     const Z&                                                   z
+    ,const QString&                                             dir
+    ,const QString&                                             arc
+    ,const opt&                                                 o
+    ,sts*                                                       s
+    ,QStringList*                                               pln
+    ,QStringList&                                               said
+    ,int&                                                       sta
+) {
+    if ((!o.aut_ && !o.ask_) || o.dry_ || arc.startsWith("ssh://")) return sync(z, dir, arc, o, s, pln);
+    quint64 d0 = 0, d1 = 0; int c0 = 0, c1 = 0;
+    Z::jstget(d0, c0);
+    rsl r = sync(z, dir, arc, o, s, pln);
+    Z::jstget(d1, c1);
+    static const char* const dc[] = {"jrndmgrfs", "jrndmgfal", "arcdmgrpr", "arcdmgfal", "mbrdmgfal"};
+    const bool ref = !r.oky_ && r.cod_ && std::any_of(std::begin(dc), std::end(dc), [&](const char* c) { return !std::strcmp(c, r.cod_); });
+    if (!ref && !(r.oky_ && (c1 > c0 || d1 > d0))) return r;
+    Z::inps i;
+    const rsl m = z.arcinp(arc, {}, o.kep_, i, o.aut_ ? std::function<bool(const QString&)>() : o.ask_);
+    if (!m.oky_ && !m.cod_) return r;                      // answered no
+    if (!m.oky_) { sta = std::max(sta, 1); said << stratazip::cod::cer(m.cod_ ? m.cod_ : "arcirrfal", "not mended: " + stratazip::cod::cln(m.msg_)); return r; }
+    if (i.non_) return r;
+    said << mndsay(arc, i, o.kep_);
+    Z::jstclr();
+    stratazip::stt::vfyput(stratazip::stt::pth(arc), {});
+    return ref ? sync(z, dir, arc, o, s, pln) : r;
+}
+void
+S::verify(
+     const Z&                                                   z
+    ,const QString&                                             arc
+    ,const opt&                                                 o
+    ,bool                                                       now_
+    ,QStringList&                                               said
+    ,int&                                                       sta
+) {
+    const QByteArray a = stratazip::stt::pth(arc);
+    stratazip::stt::prg p;
+    const qint64 t = QDateTime::currentMSecsSinceEpoch() * 1000000;
+    if (!now_ && (o.vfe_ <= 0 || (stratazip::stt::vfyget(a, p) && p.tim > 0 && p.tim <= t && p.err.isEmpty() && t - p.tim < o.vfe_ * 1000000000))) return;
+    const double t0 = now();
+    QString e = z.arcsnd(arc);
+    if (e.isEmpty()) {
+        stratazip::stt::vfyput(a, {});
+        said << QString("%1: checked, whole: all of its %2 bytes against its hashes, %3 s").arg(arc).arg(QFileInfo(arc).size()).arg(now() - t0, 0, 'f', 1);
+        if (o.kep_ > 0) for (const QString& g : Z::dmgold(arc, o.kep_)) said << "removed, its time up: " + g;
+        return;
+    }
+    const char* c = stratazip::cod::cut(e);
+    if (c && !std::strcmp(c, "arcunrfal")) { sta = std::max(sta, 1); said << stratazip::cod::cer(c, "not checked: " + e); return; }
+    if (o.aut_ || o.ask_) {
+        Z::inps i;
+        const rsl m = z.arcinp(arc, {}, o.kep_, i, o.aut_ ? std::function<bool(const QString&)>() : o.ask_);
+        if (m.oky_) { stratazip::stt::vfyput(a, {}); if (!i.non_) said << mndsay(arc, i, o.kep_); return; }
+        e += m.cod_ ? "; not mended: " + stratazip::cod::cln(m.msg_) : QStringLiteral("; left as it is");
+        if (m.cod_ && !std::strcmp(m.cod_, "arcirrfal")) c = "arcirrfal";
+    } else e += "; --repair --in-place " + arc + " mends what can be mended and keeps the damaged one (--auto-repair: a sync does it as it finds it)";
+    stratazip::stt::vfyput(a, QByteArray(c) + " " + e.toUtf8());
+    sta = sta == 1 || stratazip::cod::status(c) != 3 ? 1 : 3;
+    said << stratazip::cod::cer(c, e);
+}
+
 int
 S::watch(
      const Z&                                                   z
@@ -2835,7 +2905,7 @@ S::watch(
         if (arcopn(z, arc, false, A).isEmpty()) { z.clmrd(A.f, A.x); for (const QByteArray& p : excrd(A.x, shut)) if (!exn.contains(QString::fromUtf8(p))) exn << QString::fromUtf8(p); }
     }
     exs ex = exsmak(dir, arc, exn);
-    double lcmp = now();
+    double lcmp = now(), lvfy = -1e18, lvdn = 0;            // when a verify was last asked for, and done where the machine keeps no memory
     int bad = 0;
     QStringList llf;                                        // 1.2.1: what the last pass left out, said when it changes
     QStringList lfl;                                        // M1a-2: the pairs of folding names last said
@@ -2851,7 +2921,10 @@ S::watch(
     // R1a-1's sweep, batch 4: a line that carries a code is said by it (the caller writes word, sentence, tag)
     auto pass = [&](const char* why) {
         sts s;
-        const rsl r = sync(z, dir, arc, po, &s);
+        QStringList md;
+        int ms = 0;
+        const rsl r = syncm(z, dir, arc, po, &s, nullptr, md, ms);
+        if (!(!r.oky_ && r.msg_ == lmg)) for (const QString& l : md) log(l);   //
         if (r.oky_) {
             po.rhs_ = false;
             if (s.rpl_) log(stratazip::cod::cer("arcrplwrn", "another version of " + arc + " was put in its place, written elsewhere, without the last commits made here: this goes on with that one, and what the folder holds went into it again"));
@@ -2884,6 +2957,15 @@ S::watch(
                 .arg((s.own_ ? QString(", %1 by their owner alone").arg(s.own_) : QString()) + (s.hln_ ? QString(", %1 by their hard links alone").arg(s.hln_) : QString()))   // R1e-2; R1b-2
                 .arg(o.two_ ? QString("; into the folder %1 written, %2 removed, %3 merged, %4 conflicts").arg(s.put_).arg(s.rmv_).arg(s.mrg_).arg(s.cfl_) : QString())
                 .arg(s.byt_).arg(s.sec_, 0, 'f', 2));
+        if (r.oky_ && o.vfe_ > 0 && now() - lvfy >= std::min(3600.0, double(o.vfe_))) {   // goal 4: asked at the start and every hour; the memory says when it is due
+            lvfy = now();
+            md.clear();
+            int vs = 0;
+            opt vo = o;
+            if (stratazip::stt::dir().isEmpty()) { if (lvdn > 0 && now() - lvdn < double(o.vfe_)) vo.vfe_ = 0; else lvdn = now(); }   // no memory: this watch's own clock
+            verify(z, arc, vo, false, md, vs);
+            for (const QString& l : md) log(l);
+        }
         if (cev > 0 && now() - lcmp >= double(cev)) {
             Z::cmps c;
             Z cz = z;

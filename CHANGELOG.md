@@ -276,6 +276,16 @@ that uses a feature it does not know, and says so; one whose history is coded af
   what its blocks need, up to about 900 MiB.
 - **The compaction summary names less where there is a lock.** It lists the most changed paths of the plain tree. A file moved into a folder that
   was then sealed was still listed under the name it had before. In an archive with a lock, only what the plain tree still holds is named.
+- **An archive mended from another copy of it.** `--repair bad.stz mended.stz --with other.stz` takes what is damaged from a copy, a replica, the
+  backup before it or one made since, given once or more. Only bytes the other archive proves by its own hashes are taken; the other may be
+  damaged too, elsewhere. Of 3,000 pairs of small archives, both damaged at random in one to four places and one to three, 2,911 came back byte
+  for byte, and the other 89 were said not to be whole. `--salvage --with` takes whole files by their SHA-256 from any archive that holds them.
+- **`--repair --in-place`** mends an archive under its own name: a copy is mended, read back whole, and takes the name by one rename. The
+  damaged one is kept beside it for 30 days (`--keep-damaged`). What cannot be mended whole is left as it was.
+- **A sync can look after its archive.** `--verify-every 7d` with `--sync` or `--watch` checks every byte of the archive against its hashes when
+  the last check is that old; `--auto-repair` mends what is found and goes on. Without it a sync at a terminal asks, once it has mended a copy
+  and read it back; "always" is remembered on this machine, and a timer or a script is never asked. `--status` says when each archive was last found whole
+  (`checked` and `damage` in its tables).
 - **`--repair` said "no damage found" of a damaged recovery record**, where `-v` said NEEDS REPAIR and named `--repair`: a byte changed in the
   first of the two heads of a long file list's own recovery record (also in every 1.2 release). No file was at risk; it makes the record again now.
 - **`-v --quick` on an archive that another program cuts shorter while it is read** (a sync service writing it in place, say) ended without a

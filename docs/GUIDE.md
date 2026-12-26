@@ -475,6 +475,7 @@ it cannot be reached, and StrataZip says so rather than cutting them:
   damaged byte comes back as the original; without them, damage is found and reported.
 - `--salvage <archive> <new>` writes a new archive of every file that can still be read,
   each checked by its SHA-256, and lists what was lost.
+- Both take `--with <another archive>`, a copy or a backup that holds the same (section 6).
 ```
 
 `--similar <path> <archive>` finds the files most like a given one.
@@ -512,6 +513,7 @@ blocks (`-b`, in KiB) mean a damaged block costs fewer files:
 $ stratazip -b 256 -c project plain.stz
 26 files, 0 directories, 0 links, 2095258 bytes; 0 stored once for more than one path; 3 segment(s) coded, 0 copied from the base, 0 file(s) not read again; 0 left out (not files, directories or links)
       LZMA-class   10 block(s):      2095258 ->       491732 bytes (23.5%)
+$ cp plain.stz copy.stz
 $ printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX' | dd of=plain.stz bs=1 seek=300000 conv=notrunc status=none
 $ stratazip -v plain.stz
 plain.stz: FAIL block 5 (bytes from 1081581): LZMA-class block corrupt [arcdmgfal]
@@ -522,6 +524,43 @@ lost: stratazip.cpp: its bytes cannot be read whole
 salvaged into rescued.stz: 24 file(s), 1292577 bytes, 24 member(s) in all, from 0 commit(s); 2 item(s) lost
 [exit 1]
 ```
+
+**From another copy.** Most archives have a twin somewhere: last night's backup, the copy on another
+machine, the one a sync service keeps. `--with` takes what is damaged from it, and only bytes that the
+twin can prove by its own hashes. It can be older or newer than the damaged one, and it can be damaged
+too, somewhere else: each mends the other. `--salvage --with` takes whole files, by their SHA-256, from
+any archive that holds them, however it was made.
+
+```
+$ stratazip --repair plain.stz whole.stz --with copy.stz
+1 place(s), 32 bytes, taken from copy.stz (the same archive, its base); nothing else is damaged
+read back: the repaired copy checks
+$ cmp whole.stz copy.stz
+```
+
+**In place.** `--repair --in-place` mends the archive under its own name. The copy it mends is read back
+whole before it takes the name, by one rename, so a crash leaves the damaged archive or the mended one.
+The damaged one is kept beside it, with the day in its name, for 30 days (`--keep-damaged 7d`, or `0` for
+not at all). What cannot be mended whole is left as it was.
+
+```
+$ stratazip --repair --in-place safe.stz
+safe.stz: mended in place, and read back whole: 1 damaged shard(s) rebuilt
+the damaged one is kept as safe.stz.damaged-2026-12-26 until 2027-01-26 (after that a later --in-place of this archive removes it; it can go sooner)
+```
+
+**On its own.** A disk can lose a byte in a file nobody opens for a year. `--sync` and `--watch` can look:
+
+```
+stratazip --sync ~/notes /backup/notes.stz -r 5 --verify-every 7d --auto-repair
+```
+
+Once a week every byte of the archive is checked against its own hashes, with nothing decoded: about as
+long as reading the file. `--auto-repair` mends what is found, as `--in-place` does. Without it, a sync
+at a terminal mends a copy, reads it back, and only then asks whether to put it in place: yes, no, or
+always, which this machine remembers (`--no-auto-repair` takes it back). A timer or a script is never
+asked: the sync says what is damaged and ends with status 3 or 1. `--status` says when each archive was
+last found whole.
 
 **The lesson:** for anything you cannot make again, add `-r 5`. It costs about 5% and turns a
 bad sector from lost files into a repair.
@@ -920,6 +959,29 @@ options, making an archive:
                                  that writes a new file refuses a name already taken (but for an
                                  empty file). An archive replaced takes its history with it: --sync
                                  adds to one. With -c, -d, --get, -x and --salvage.
+  --with <archive>               and what the archive cannot mend by itself taken from another that
+                                 holds the same: a copy of it, a replica, the backup before it, one
+                                 made from it (--from). Only bytes that archive's own hashes prove,
+                                 and the result read back whole; given again for each. With -x and
+                                 --salvage.
+  --in-place                     the archive mended where it stands (--repair --in-place <archive>):
+                                 a copy beside it is mended and read back whole, and takes its name
+                                 by one rename; the damaged one is kept as <archive>.damaged-<day>.
+                                 Where it cannot be mended whole, nothing changes. With -x.
+  --auto-repair                  an archive found damaged that can be mended whole is, as --repair
+                                 --in-place does it, and the sync goes on; the damaged one is kept.
+                                 What cannot be mended whole is left as it is, and said. Without it
+                                 a --sync at a terminal asks, once it has mended a copy and read it
+                                 back; "always" is remembered on this machine, and a timer or a
+                                 script is never asked. With --sync and --watch.
+  --no-auto-repair               not that, and an "always" said before is taken back. With --sync
+                                 and --watch.
+  --verify-every <time>          the archive checked when its last check is this old (7d): every
+                                 byte of it against its own hashes, nothing decoded. When that was
+                                 is remembered by this machine (--status says it). With --sync and
+                                 --watch.
+  --keep-damaged <time>          how long --in-place and --auto-repair keep the damaged one: 30d; 0
+                                 for not at all. With -x, --sync and --watch.
   --read-back                    the new archive read back and checked before it takes its name: on
                                  a failure the old one stands and the command says why. With -c of
                                  one file, -c of a folder, -c of a folder given -p or --to,

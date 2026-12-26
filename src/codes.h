@@ -344,6 +344,8 @@ inline const char* mac(const char* c, const QString& why) {
 // cln(): a text with every code marker taken out, for a line printed as it is (batch 3: a lock's
 // why, a signature's, in --locks, --verify-sig and the readers' lock lines).
 inline QString cln(QString t) { cut(t); return t; }
+// Damage a mend could undo (a failure's code), as opposed to a full disk or a wrong key.
+inline bool mndcod(const char* c) { return c && (!std::strcmp(c, "arcdmgfal") || !std::strcmp(c, "arctrnfal") || !std::strcmp(c, "mbrdmgfal") || !std::strcmp(c, "jrndmgfal")); }
 // The tag that closes a line: " [code]".
 inline QString tag(const char* c) { return QString(" [%1]").arg(QString::fromLatin1(c)); }
 

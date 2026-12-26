@@ -13236,6 +13236,12 @@ stratazip::Archiver::arcslv(
             int fx = 0, mn = 0;
             k0.arcrep(tf, &fx, &mn);
             if (fx) v.nts_ << QString("%1 damaged shard(s) rebuilt from recovery records before reading").arg(fx);
+            for (const QString& w : twn_) {               // what the records could not, from a twin
+                twst ts;
+                const rsl tr = arctwn(tf, w, ts);
+                if (!tr.oky_) { res = tr; res.oky_ = false; return res; }
+                if (ts.reg_) { v.nts_ << QString("%1 place(s), %2 bytes, taken from %3 before reading (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_); k0.arcrep(tf, &fx, &mn); }
+            }
             tf.flush();
         }
     }
@@ -13555,6 +13561,15 @@ stratazip::Archiver::arcslv(
         }
     }
 
+    // an archive given with --with: a file it holds, by its SHA-256, wherever it lies there and however it is coded.
+    struct twa { QFile f; idx x; bcache c{quint64(64) << 20}; };
+    std::vector<std::unique_ptr<twa>> tws;
+    for (const QString& w : twn_) {
+        auto q = std::make_unique<twa>();
+        q->f.setFileName(w);
+        if (q->f.open(QIODevice::ReadOnly) && idxopn(q->f, q->x).oky_) tws.push_back(std::move(q));
+    }
+    std::map<size_t, std::pair<twa*, size_t>> frt;          // a member's place in m -> the archive it comes from, and which of its members
     // Every file read and checked; those that pass, written afresh.
     bcache cch(quint64(256) << 20);
     std::vector<mbr> m;
@@ -13576,7 +13591,23 @@ stratazip::Archiver::arcslv(
                 ok = dirread(f, x, e, o, std::min<quint64>(quint64(4) << 20, y.siz_ - o), d, cch).oky_;
                 if (ok) hc.add(d.data(), d.size());
             }
-            if (!ok || hc.fin() != y.sha_) { v.lst_ << QFile::decodeName(y.pth_) + ": its bytes cannot be read whole"; continue; }
+            if (!ok || hc.fin() != y.sha_) {
+                bool got = false;
+                for (const auto& q : tws) {
+                    const auto w = q->x.byc_.find(key(y.sha_));
+                    if (got || w == q->x.byc_.end()) continue;
+                    cryprm::sha256ctx h2;
+                    got = true;
+                    for (quint64 o = 0; got && o < y.siz_; o += quint64(4) << 20) {
+                        std::vector<quint8> d;
+                        got = dirread(q->f, q->x, q->x.ent_[w->second], o, std::min<quint64>(quint64(4) << 20, y.siz_ - o), d, q->c).oky_;
+                        if (got) h2.add(d.data(), d.size());
+                    }
+                    got = got && h2.fin() == y.sha_;
+                    if (got) { frt[m.size()] = {q.get(), w->second}; v.nts_ << QFile::decodeName(y.pth_) + ": from " + q->f.fileName(); }
+                }
+                if (!got) { v.lst_ << QFile::decodeName(y.pth_) + ": its bytes cannot be read whole"; continue; }
+            }
             ++v.fil_; v.byt_ += y.siz_;
         } else if (y.knd_ == mfil) ++v.fil_;
         m.push_back(std::move(y));
@@ -13613,7 +13644,8 @@ stratazip::Archiver::arcslv(
     }
     const fsrc rs = [&](size_t i, quint64 off, quint8* p, qint64 n, QString& er) -> qint64 {
         std::vector<quint8> d;
-        const rsl r = dirread(f, x, *se[i], off, quint64(n), d, cch);
+        const auto w = frt.find(i);
+        const rsl r = w == frt.end() ? dirread(f, x, *se[i], off, quint64(n), d, cch) : dirread(w->second.first->f, w->second.first->x, w->second.first->x.ent_[w->second.second], off, quint64(n), d, w->second.first->c);
         if (!r.oky_) { er = QFile::decodeName(m[i].pth_) + ": " + r.msg_; return -1; }
         if (!d.empty()) std::memcpy(p, d.data(), d.size());
         return qint64(d.size());
@@ -13682,6 +13714,251 @@ stratazip::Archiver::arcslv(
     // what it is salvaged from says who may read it; and an older one stands until this has its name
     QFile::setPermissions(tmp, (QFile::permissions(arc) & QFile::permissions(tmp)) | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(out).constData()) != 0) { QFile::remove(tmp); res.cod_ = "outunwfal"; stratazip::cod::put(res, "cannot rename " + tmp + " to " + out); return res; }
+    res.oky_ = true;
+    return res;
+}
+
+// from a twin. An archive only grows, so two copies of one agree byte for byte up to the last commit both hold; an
+// archive made from another (--from), or compacted since, holds its segments' records as they were, elsewhere. Which bytes are right
+// is the twin's to prove: the base by its digest (or, without one, -v --quick finding nothing), each entry by its commit's SHA-256.
+// What neither proves alone, both may together: where they differ, each place is one's or the other's, and the hash says which.
+stratazip::Archiver::rsl
+stratazip::Archiver::arctwn(
+     QIODevice&                                                 io
+    ,const QString&                                             twin
+    ,twst&                                                      st
+) {
+    rsl res;
+    st = twst();
+    QFile t(twin);
+    if (!t.open(QIODevice::ReadOnly)) { res.cod_ = "srcunrrfs"; stratazip::cod::put(res, "cannot read " + twin + ": " + stratazip::plt::qtwhy(t)); return res; }
+    if (arckind(t) != 2) { res.cod_ = "arckndrfs"; res.msg_ = twin + " is not a directory archive"; return res; }
+    jwk w, v;                                              // the twin's walk, and io's
+    const QString we = jwalk(t, w);
+    const bool fr = jwalk(io, v).isEmpty();
+    if (!we.isEmpty() && !fr) { stratazip::cod::put(res, stratazip::cod::dft("arcunrfal", twin + ": " + we)); return res; }
+    if (!we.isEmpty()) w = jwk();
+    QString dw;
+    int dg = we.isEmpty() ? arcdig(t, dw) : 0;
+    if (dg <= 0) { QStringList o, k; int v = 0; dg = t.seek(0) && arcqck(t, o, v, k).oky_ && v == 0 ? 1 : dg < 0 ? -1 : 0; }
+    // The twin's proved parts, [from, to), and the records in them.
+    std::vector<std::pair<qint64, qint64>> prv;
+    if (dg > 0) prv.push_back({0, w.bse});
+    for (size_t k = 0; k < w.cmt.size(); ++k) {            // the entry, its commit's two copies and what lies before it (signatures)
+        const qint64 a = k ? cmtend(w.cmt[k - 1]) : w.bse, z = cmtend(w.cmt[k]);
+        if (!prv.empty() && prv.back().second == a) prv.back().second = z; else prv.push_back({a, z});
+    }
+    struct ntr { jcmt c; qint64 a, z; };                    // the twin's entries, each whole: those past damage of its own too, where their hashes hold
+    std::vector<ntr> ens;
+    for (size_t k = 0; k < w.cmt.size(); ++k) ens.push_back({w.cmt[k], k ? cmtend(w.cmt[k - 1]) : w.bse, cmtend(w.cmt[k])});
+    std::vector<quint8> hb(size_t(1) << 20);
+    auto ent = [&](QIODevice& d, qint64 at, const jcmt& c) -> bool {   // an entry as its commit hashed it: every record but the recovery ones
+        cryprm::sha256ctx h;
+        bool ok = c.at2_ > c.at_ && at > 0 && at < c.at_;
+        for (qint64 p = at; ok && p < c.at_;) {
+            std::array<quint8, rechdr> rh;
+            ok = d.seek(p) && rdful(d, rh.data(), qint64(rechdr)) == qint64(rechdr);
+            const qint64 n = qint64(rechdr) + qint64(rd32(&rh[4]));
+            ok = ok && p + n <= c.at_;
+            if (ok && rh[8] != modrcv) {
+                ok = d.seek(p);
+                for (qint64 l = n; ok && l > 0;) { const qint64 g = rdful(d, hb.data(), std::min<qint64>(l, qint64(hb.size()))); if (g <= 0) ok = false; else { h.add(hb.data(), size_t(g)); l -= g; } }
+            }
+            p += n;
+        }
+        return ok && h.fin() == c.sha_;
+    };
+    for (size_t k = 0; k < w.lst.size(); ++k) {
+        const jcmt& c = w.lst[k];
+        if (!ent(t, w.est2[k], c)) continue;
+        ens.push_back({c, w.est2[k], cmtend(c)});
+        prv.push_back({w.est2[k], cmtend(c)});
+    }
+    const qint64 len = io.size();
+    std::vector<quint8> a, b;
+    auto rd = [](QIODevice& d, qint64 at, qint64 n, std::vector<quint8>& v) { v.assign(size_t(n), 0); return d.seek(at) && rdful(d, v.data(), n) == n; };
+    // n bytes at q of io made those at p of the twin, where they differ.
+    auto lay = [&](qint64 q, qint64 p, qint64 n) -> bool {
+        for (qint64 o = 0; o < n;) {
+            const qint64 m = std::min<qint64>(n - o, qint64(1) << 20);
+            if (!rd(t, p + o, m, b)) return false;
+            const bool ok = rd(io, q + o, m, a);
+            for (qint64 i = 0; i < m;) {
+                if (ok && a[size_t(i)] == b[size_t(i)]) { ++i; continue; }
+                qint64 j = i + 1, eq = 0;                 // one place: up to 64 equal bytes in a row lie inside it
+                while (j < m && eq < 64) { eq = ok && a[size_t(j)] == b[size_t(j)] ? eq + 1 : 0; ++j; }
+                j -= eq;
+                if (!io.seek(q + o + i) || !wrful(io, &b[size_t(i)], size_t(j - i))) return false;
+                ++st.reg_; st.byt_ += quint64(j - i);
+                i = j;
+            }
+            o += m;
+        }
+        return true;
+    };
+    // Places where the two differ, each [q, q + its bytes) of io with the twin's bytes: tried one way and the other until jdg holds; if
+    // none does, io is left as it was. At most 12 places, and 64 GiB read.
+    struct plc { qint64 q; std::vector<quint8> x, y; };
+    auto dfr = [&](qint64 q, qint64 p, qint64 n, std::vector<plc>& o) -> bool {   // false: more than can be tried
+        for (qint64 u = 0; u < n; u += qint64(hb.size())) {
+            const qint64 m = std::min<qint64>(n - u, qint64(hb.size()));
+            if (!rd(t, p + u, m, b) || !rd(io, q + u, m, a)) return false;
+            for (qint64 i = 0; i < m;) {
+                if (a[size_t(i)] == b[size_t(i)]) { ++i; continue; }
+                qint64 j = i + 1, eq = 0;
+                while (j < m && eq < 16) { eq = a[size_t(j)] == b[size_t(j)] ? eq + 1 : 0; ++j; }
+                j -= eq;
+                if (o.size() == 12) return false;
+                o.push_back({q + u + i, std::vector<quint8>(a.begin() + i, a.begin() + j), std::vector<quint8>(b.begin() + i, b.begin() + j)});
+                i = j;
+            }
+        }
+        return true;
+    };
+    auto put = [&](qint64 q, const std::vector<quint8>& y) { return io.seek(q) && wrful(io, y.data(), y.size()); };
+    auto mix = [&](const std::vector<plc>& o, qint64 n, const std::function<bool()>& jdg) -> int {   // 1 made right, 0 not, -1 a write failed
+        if (o.empty() || (qint64(1) << o.size()) > (qint64(1) << 36) / std::max<qint64>(n, 1)) return 0;
+        quint32 on = 0;
+        for (quint32 g = 1; g < (quint32(1) << o.size()); ++g) {   // one place changed at a time (a Gray code)
+            size_t k = 0;
+            while (!(g >> k & 1)) ++k;
+            on ^= quint32(1) << k;
+            if (!put(o[k].q, on >> k & 1 ? o[k].y : o[k].x)) return -1;
+            if (!jdg()) continue;
+            for (size_t j = 0; j < o.size(); ++j) if (on >> j & 1) { ++st.reg_; st.byt_ += o[j].y.size(); }
+            return 1;
+        }
+        for (size_t j = 0; j < o.size(); ++j) if (on >> j & 1 && !put(o[j].q, o[j].x)) return -1;
+        return 0;
+    };
+    const rsl nwr = [&] { rsl x; x.cod_ = "outunwfal"; x.msg_ = "cannot write what the twin gives"; return x; }();
+    // The same archive: the last commit of the twin's that stands in io too, by either copy at its place; none, the base, where its end
+    // record stands there, or its properties say the same archive and the same number of compactions.
+    std::vector<ntr> all;                                  // every entry whose commit either has whole, where it lies: the two may have lost different ones
+    {
+        std::map<qint64, ntr> m;
+        auto add = [&](const jwk& j) {
+            for (size_t k = 0; k < j.cmt.size(); ++k) m.insert({j.cmt[k].at_, {j.cmt[k], k ? cmtend(j.cmt[k - 1]) : j.bse, cmtend(j.cmt[k])}});
+            for (size_t k = 0; k < j.lst.size(); ++k) m.insert({j.lst[k].at_, {j.lst[k], j.est2[k], cmtend(j.lst[k])}});
+        };
+        add(w); add(v);
+        for (const auto& [at, n] : m) all.push_back(n);
+    }
+    const qint64 bse = w.bse > 0 ? w.bse : v.bse, eor = w.bse > 0 ? w.eor : v.eor;
+    qint64 com = -1;
+    quint64 ck = 0;
+    for (size_t k = all.size(); k-- > 0 && com < 0;)
+        for (const qint64 x : {all[k].c.at_, all[k].c.at2_}) for (const qint64 y : {all[k].c.at_, all[k].c.at2_})
+            if (com < 0 && x > 0 && y > 0 && x + cmtrln <= t.size() && y + cmtrln <= len && rd(t, x, cmtrln, b) && rd(io, y, cmtrln, a) && a == b && a[8] == modcmt && crcclc(&a[rechdr], cmtlen) == rd32(&a[9])) { com = all[k].z; ck = all[k].c.num_; }
+    if (com < 0 && eor + 29 <= len) {
+        bool same = rd(t, eor, 29, b) && rd(io, eor, 29, a) && a == b;
+        if (!same) { prp x, y; prpld(io, x); prpld(t, y); same = x.has_ && y.has_ && x.hid_ && y.hid_ && x.id_ == y.id_ && x.gen_ == y.gen_; }
+        if (same) com = bse;
+    }
+    if (com > 0) {
+        // And the entries after it whose commit is what one of them lost: where io's own walk ends, and three quarters of what lies there is the same.
+        const bool stp = !fr || v.cmt.size() <= ck;
+        for (const ntr& e : all) {
+            if (!stp || e.a != com || e.z > len || e.z > t.size()) continue;
+            quint64 eq = 0, al = 0;
+            for (qint64 p = e.a; p < e.z; p += qint64(hb.size())) {
+                const qint64 n = std::min<qint64>(e.z - p, qint64(hb.size()));
+                if (!rd(t, p, n, b) || !rd(io, p, n, a)) break;
+                for (qint64 i = 0; i < n; ++i) eq += a[size_t(i)] == b[size_t(i)];
+                al += quint64(n);
+            }
+            if (!al || eq * 4 < al * 3) break;
+            com = e.z; ck = e.c.num_;
+        }
+        for (const auto& [x, z] : prv) {
+            const qint64 to = std::min({z, com, len});
+            if (x < w.bse) { if (x < to && !lay(x, x, std::min(to, w.bse) - x)) return nwr; }   // the base: its digest is over every byte
+            for (qint64 p = std::max(x, w.bse), n; p < to; p += n) {   // the journal: a recovery record, a signature, a commit's copy each by its own CRC, for the hashes pass over them
+                std::array<quint8, rechdr> h;
+                if (!rd(t, p, qint64(rechdr), b)) break;
+                std::memcpy(h.data(), b.data(), rechdr);
+                n = qint64(rechdr) + qint64(rd32(&h[4]));
+                if (h[8] == modrcv) if (const qint64 r = rcvlen(t, p, t.size()); r > 0) n = r;
+                if (p + n > to) break;
+                if ((h[8] == modrcv || h[8] == modcmt || h[8] == sel::modsgr) && (!rd(t, p + qint64(rechdr), n - qint64(rechdr), b) || crcclc(b.data(), b.size()) != rd32(&h[9]))) continue;
+                if (!lay(p, p, n)) return nwr;
+            }
+        }
+        // What neither proves alone: the base by its digest, an entry by its commit
+        std::vector<plc> o;
+        QString y;
+        if (dg <= 0 && bse <= len && bse <= t.size() && arcdig(io, y) <= 0 && dfr(0, 0, bse, o) && mix(o, bse, [&] { QString q; return arcdig(io, q) > 0; }) < 0) return nwr;
+        for (const ntr& e : all) {
+            if (e.z > com || e.z > len || e.z > t.size()) continue;
+            o.clear();
+            if (!ent(io, e.a, e.c)) {
+                const int m = dfr(e.a, e.a, e.c.at_ - e.a, o) ? mix(o, e.c.at_ - e.a, [&] { return ent(io, e.a, e.c); }) : 0;
+                if (m < 0) return nwr;
+                if (!m) continue;
+            }
+            const std::vector<quint8> pay = cmtput(e.c);   // and its commit, which both may not have: in its two places
+            std::vector<quint8> r;
+            le32put(r, 0); le32put(r, quint32(pay.size())); r.push_back(modcmt); le32put(r, crcclc(pay.data(), pay.size()));
+            r.insert(r.end(), pay.begin(), pay.end());
+            for (const qint64 q : {e.c.at_, e.c.at2_}) {
+                if (q <= 0 || !rd(io, q, cmtrln, a) || a == r) continue;
+                if (!put(q, r)) return nwr;
+                ++st.reg_; st.byt_ += r.size();
+            }
+        }
+        st.how_ = ck ? QString("the same archive, to commit #%1").arg(ck) : QStringLiteral("the same archive, its base");
+        res.oky_ = true;
+        return res;
+    }
+    if (prv.empty() && dg <= 0 && arcdig(io, dw) == 0 && dw.isEmpty()) { res.cod_ = "arcdmgfal"; res.msg_ = twin + " is damaged too, and proves none of its bytes"; return res; }
+    // Another archive: its records by their headers (a record's lengths, its kind and the CRC-32 of what it holds). Not its recovery
+    // records: each says where its group lies, in a head that ends with its own CRC, and a CRC over such a head is the same whatever
+    // the head says. --repair makes a damaged one again from its group. A twin whose base is not proved gives places to try, not bytes.
+    std::map<std::array<quint8, rechdr>, qint64> cat;
+    auto rec = [&](QIODevice& d, qint64 p, qint64 to, std::array<quint8, rechdr>& h) -> qint64 {   // a record at p, whole before to: its length
+        if (p + qint64(rechdr) > to || !d.seek(p) || rdful(d, h.data(), qint64(rechdr)) != qint64(rechdr)) return -1;
+        const quint8 m = h[8];
+        const qint64 n = qint64(rechdr) + qint64(rd32(&h[4]));
+        return p + n <= to && (m <= 28 || (m >= 0x40 && m <= 0x5F) || m >= 0x7E) ? n : -1;
+    };
+    std::vector<std::pair<qint64, qint64>> bys;           // the records' places and lengths, for one whose header is the damage
+    if (dg <= 0) prv.push_back({0, w.bse});
+    for (const auto& [x, z] : prv) {
+        std::array<quint8, rechdr> h;
+        for (qint64 p = x ? x : 10, n; (n = rec(t, p, z, h)) > 0; p += n) { if (h[8] == modrcv) continue; cat.emplace(h, p); if (h[8] != modcmt && h[8] != modend) bys.push_back({p, n}); }
+    }
+    std::vector<plc> o;
+    bool mny = false;                                      // more places than can be tried
+    auto giv = [&](qint64 q, qint64 p, qint64 n) { if (dg > 0 || p >= w.bse) return lay(q, p, n); mny = mny || !dfr(q, p, n, o); return true; };
+    auto span = [&](qint64 p, qint64 to) {                 // io's records from p to to
+        std::array<quint8, rechdr> h, h2;
+        while (p < to) {
+            qint64 n = rec(io, p, to, h);
+            const auto i = n > 0 ? cat.find(h) : cat.end();
+            if (i != cat.end()) { if (!giv(p, i->second, n)) return false; p += n; continue; }
+            if (n > 0 && (p + n == to || rec(io, p + n, to, h2) > 0)) { p += n; continue; }   // nothing the twin has, and the next one frames
+            // its header, perhaps: one of the twin's whose bytes lie here, most of them, and after which io frames again
+            qint64 q = -1;
+            for (const auto& [at, l] : bys) {
+                if (l < 64 || p + l > to || !(p + l == to || rec(io, p + l, to, h2) > 0) || !rd(io, p + qint64(rechdr), std::min<qint64>(l - qint64(rechdr), 4096), a) || !rd(t, at + qint64(rechdr), qint64(a.size()), b)) continue;
+                size_t eq = 0;
+                for (size_t k = 0; k < a.size(); ++k) eq += a[k] == b[k];
+                if (eq * 4 >= a.size() * 3) { q = at; n = l; break; }
+            }
+            if (q < 0) return true;                        // io's framing is lost here, and nothing of the twin's fits
+            if (!giv(p, q, n)) return false;
+            p += n;
+        }
+        return true;
+    };
+    bool ok = span(10, fr ? v.bse : len);
+    if (fr) {
+        for (size_t k = 0; ok && k < v.lst.size(); ++k) ok = span(v.est2[k], v.lst[k].at_);   // the entries out of reach past damage
+        if (v.dmg && v.dat > 0) ok = ok && span(v.dat, v.est2.empty() ? len : v.est2[0]);
+    }
+    if (!ok) return nwr;
+    if (!mny && !o.empty() && fr) { QString y; if (arcdig(io, y) <= 0 && mix(o, v.bse, [&] { QString q; return arcdig(io, q) > 0; }) < 0) return nwr; }
+    st.how_ = QStringLiteral("another archive that holds some of the same records");
     res.oky_ = true;
     return res;
 }
@@ -14188,6 +14465,236 @@ stratazip::Archiver::arcrep(
     if (rebuilt < lost) { res.cod_ = "arcirrfal"; stratazip::cod::put(res, QString("%1 of %2 damaged shards rebuilt%3; too much damage in some group").arg(rebuilt).arg(lost).arg(cmn ? QString(" (%1 by column)").arg(cmn) : QString()) + mtx); return res; }
     stratazip::cod::put(res, (lost ? QString("%1 damaged shard(s) rebuilt%2").arg(rebuilt).arg(cmn ? QString(" (%1 of them mended by column)").arg(cmn) : QString()) : QString("no damage found in the data")) + mtx);
     if (pdm && !rmd) stratazip::cod::put(res, res.msg_ + (QString("; %1 parity shard(s) damaged, not needed").arg(pdm)));
+    res.oky_ = true;
+    return res;
+}
+
+// goal 2: what --repair does to its copy, for --in-place and a sync's --auto-repair too.
+stratazip::Archiver::rsl
+stratazip::Archiver::arcmnd(
+     QFile&                                                     f
+    ,const QString&                                             arc
+    ,const QString&                                             out
+    ,const QStringList&                                         wth
+    ,int&                                                       chg
+) const {
+    chg = 0;
+    int fix = 0, mnd = 0;
+    rsl r = arcrep(f, &fix, &mnd);
+    // then from the archives given, one after another; and what they gave may bring a recovery record back into reach
+    QStringList tw;
+    for (const QString& w : wth) {
+        twst ts;
+        const rsl tr = arctwn(f, w, ts);
+        if (!tr.oky_) { chg = -1; return tr; }
+        tw << (ts.reg_ ? QString("%1 place(s), %2 bytes, taken from %3 (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_) : QString("%1 holds nothing that is damaged here (%2)").arg(w).arg(ts.how_));
+        if (ts.reg_) {
+            int f2 = 0, m2 = 0;
+            const rsl r2 = arcrep(f, &f2, &m2);
+            fix += f2 + 1; mnd += m2;
+            if (r2.oky_ || !r.oky_) r = r2;
+            if (r.oky_ && r.msg_.startsWith(QLatin1String("no damage found in the data"))) r.msg_ = QStringLiteral("nothing else is damaged");
+        }
+    }
+    if (!tw.isEmpty()) stratazip::cod::put(r, tw.join("; ") + "; " + stratazip::cod::txt(r));
+    // and what the copy is now: a journal that still cannot be walked to its end is said
+    // so, with the way on (--salvage).from the start (arckind peeks where the handle is,
+    // and the repair leaves it elsewhere, so this check never ran).
+    if (f.seek(0) && arckind(f) == 2) {
+        idx x;
+        jstclr();
+        if (idxopn(f, x).oky_ && x.dmg_) {
+            r.oky_ = false;
+            if (r.msg_.startsWith(QLatin1String("no damage found in the data")))   // nothing covered was damaged; the damage lies where no record reaches
+                r.msg_.replace(0, 27, QStringLiteral("nothing the recovery records cover is damaged (the damage lies where none reaches, as in an entry a crash left uncovered)"));
+            r.cod_ = "arcirrfal";                     // R1a batch 2: what --repair could not mend
+            stratazip::cod::put(r, r.msg_ + (QString("; the journal is still damaged at byte %1, %2 commit(s) out of reach: --salvage %3 <new archive> keeps every file that can still be read").arg(x.dat_).arg(x.dmg_).arg(out)));
+        }
+    }
+    // R1a-3: and what no recovery record covers is looked at, not passed over: an archive made without -r said "no
+    // damage found in the data", 0, while -v failed it. Every record framed and every CRC checked, nothing decoded.
+    if (r.oky_ && f.seek(0)) {
+        QStringList ql, qn;
+        int qv = 0;
+        const rsl qr = arcqck(f, ql, qv, qn);
+        QStringList w;                                // what the quick check found (what a later version must read is no damage)
+        if (qr.oky_ && (qv == 1 || qv == 4)) for (const QString& l : ql) if (!l.startsWith(QLatin1String("checked")) && !l.contains(QLatin1String("of a later version")) && (l.contains(QLatin1String("amage")) || l.contains(QLatin1String("BAD")) || l.contains(QLatin1String("CRC")))) w << l.trimmed();
+        if ((!qr.oky_ && stratazip::cod::mndcod(qr.cod_)) || !w.isEmpty()) {
+            r.oky_ = false;
+            r.cod_ = "arcirrfal";
+            stratazip::cod::put(r, (fix || mnd ? r.msg_ + "; but damage is left" : QStringLiteral("damage found")) + " where no recovery record reaches"
+                + ": " + (qr.oky_ ? w.mid(0, 3).join("; ") : stratazip::cod::cln(qr.msg_))
+                + "; -v " + out + " says whether a file is lost, --salvage keeps every file that still reads");
+        }
+    }
+    if (!r.oky_ && r.cod_ && !wth.isEmpty())            // whole files by their hash, where no record of the twin's is the one that was here
+        stratazip::cod::put(r, stratazip::cod::txt(r) + "; --salvage " + arc + " <new archive> --with " + wth.join(" --with ") + " takes whole files from there, by their SHA-256, however they are coded");
+    chg = fix + mnd;
+    return r;
+}
+
+// A file read back whole, as -v reads it, and no part of it from a copy or a recovery record.
+QString
+stratazip::Archiver::arcwhl(const QString& p) const {
+    QFile f(p);
+    if (!f.open(QIODevice::ReadOnly)) return stratazip::cod::cer("arcunrfal", "cannot read " + p);
+    rsl r;
+    if (arckind(f) == 2) {
+        dsts d;
+        jstclr();
+        r = dirdec(f, QString(), &d);
+        quint64 dmg = 0; int cpb = 0;
+        jstget(dmg, cpb);
+        if (r.oky_ && dmg) return stratazip::cod::cer("jrndmgfal", QString("its journal is damaged: %1 commit(s) out of reach").arg(dmg));
+        if (r.oky_ && cpb) return stratazip::cod::cer("arcdmgfal", QString("%1 record(s) read from a copy or a recovery record").arg(cpb));   // R1a batch 2: a new copy not whole fails
+    } else {
+        QBuffer sink;
+        sink.open(QIODevice::WriteOnly);
+        r = strdec(f, sink, [&](quint64) { sink.buffer().clear(); sink.seek(0); return true; });
+    }
+    if (!r.oky_) return stratazip::cod::txt(r);
+    QString dw;
+    const int dg = arcdig(f, dw);
+    if (dg != 0 && dg != 1) return stratazip::cod::cer("arcdmgfal", dw);
+    return {};
+}
+
+QString
+stratazip::Archiver::arcsnd(const QString& arc) const {
+    QFile f(arc);
+    if (!f.open(QIODevice::ReadOnly)) return stratazip::cod::cer("arcunrfal", "cannot open " + arc + ": " + stratazip::plt::qtwhy(f));
+    QStringList l, k, w;
+    int v = 0;
+    const rsl q = arcqck(f, l, v, k);
+    if (!q.oky_) return stratazip::cod::cer(q.cod_ && stratazip::cod::mndcod(q.cod_) ? q.cod_ : "arcdmgfal", arc + ": " + stratazip::cod::cln(q.msg_));
+    if (v == 0) {
+        QString y;
+        const int dg = arcdig(f, y);
+        if (dg == 1) return {};
+        if (dg == 0 && y.isEmpty()) { const QString e = arcwhl(arc); return e.isEmpty() ? e : stratazip::cod::cer("arcdmgfal", arc + ": " + stratazip::cod::cln(e)); }
+        return stratazip::cod::cer(dg == 2 ? "arcdmgrpr" : "arcdmgfal", arc + ": " + stratazip::cod::cln(y));
+    }
+    for (const QString& t : l) if (!t.trimmed().startsWith(QLatin1String("checked")) && !t.trimmed().startsWith(QLatin1String("not checked")) && (t.contains(QLatin1String("amage")) || t.contains(QLatin1String("BAD")) || t.contains(QLatin1String("CRC")) || t.contains(QLatin1String("not match")))) w << t.trimmed();
+    return stratazip::cod::cer(v == 3 ? "arcdmgrpr" : "arcdmgfal", arc + ": " + (w.isEmpty() ? QStringLiteral("damaged") : w.mid(0, 3).join("; ")) + (w.size() > 3 ? QString("; and %1 more").arg(w.size() - 3) : QString()));
+}
+
+namespace {
+// The in-place repair's crash points, for its checks only: STRATAZIP_INP_DIE=<n>: 1 locked, 2 the copy made, 3 mended, 4 read back, 5 the damaged
+// one's second name there, 6 the mended renamed over it, 7 the folder synced.
+void
+inpdie(int k) {
+#ifdef Q_OS_UNIX
+    static const int at = stratazip::tst::ival("STRATAZIP_INP_DIE");
+    if (at == k) ::kill(::getpid(), SIGKILL);
+#else
+    Q_UNUSED(k);
+#endif
+}
+void
+dirsyn(const QString& dir) {
+#ifdef Q_OS_UNIX
+    const int d = ::open(QFile::encodeName(dir).constData(), O_RDONLY | O_DIRECTORY);
+    if (d >= 0) { ::fsync(d); ::close(d); }
+#else
+    Q_UNUSED(dir);
+#endif
+}
+}
+
+QStringList
+stratazip::Archiver::dmgold(const QString& arc, qint64 kep) {
+    const QFileInfo a(lnkrl(arc));
+    static const QRegularExpression re(QStringLiteral("^\\.damaged-([0-9]{4}-[0-9]{2}-[0-9]{2})(?:\\.[0-9]+)?$"));
+    QStringList o;
+    for (const QFileInfo& i : QDir(a.absolutePath()).entryInfoList(QDir::Files | QDir::Hidden | QDir::NoSymLinks, QDir::Name)) {
+        if (!i.fileName().startsWith(a.fileName() + ".damaged-")) continue;
+        const auto m = re.match(i.fileName().mid(a.fileName().size()));
+        const QDate d = QDate::fromString(m.captured(1), Qt::ISODate);
+        if (!m.hasMatch() || !d.isValid() || d.startOfDay().secsTo(QDateTime::currentDateTime()) < kep + 86400) continue;   // its day whole, then kep
+        if (QFile::remove(i.filePath())) o << i.fileName();
+    }
+    return o;
+}
+
+stratazip::Archiver::rsl
+stratazip::Archiver::arcinp(
+     const QString&                                             arcn
+    ,const QStringList&                                         wth
+    ,qint64                                                     kep
+    ,inps&                                                      s
+    ,const std::function<bool(const QString&)>&                 ask
+) const {
+    rsl res;
+    s = inps();
+    const QString arc = lnkrl(arcn);
+    const QFileInfo fi(arc);
+    const QString dir = fi.absolutePath(), tmp = dir + "/." + fi.fileName() + ".stz-tmp-inp";   // one name: only the archive's lock holder makes it, so one that is there is a killed run's
+    QFile f(arc);
+    if (!f.open(QIODevice::ReadOnly)) { res.cod_ = "arcunrrfs"; stratazip::cod::put(res, "cannot open " + arc + ": " + stratazip::plt::qtwhy(f)); return res; }
+    if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
+    inpdie(1);
+    if (QFile::exists(tmp)) QFile::remove(tmp);
+    // Nothing damaged that a check without a decoder finds, and the base under its digest (or read whole, where it has none): left as it is.
+    if (arcsnd(arc).isEmpty()) { s.non_ = true; if (kep > 0) s.gon_ = dmgold(arc, kep); res.oky_ = true; return res; }
+    QFile::remove(tmp + "d");
+    if (!QFile::copy(arc, tmp)) { QFile::remove(tmp); res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot write a copy of " + arc + " beside it (no room, perhaps): nothing changed; --repair " + arc + " <out> writes it elsewhere"); return res; }
+    auto undo = [&](const char* c, const QString& why) { QFile::remove(tmp); res = rsl(); res.cod_ = c; stratazip::cod::put(res, why); return res; };
+    const QFileDevice::Permissions pm = QFile::permissions(arc);
+    QFile::setPermissions(tmp, (pm & (QFileDevice::ReadOwner | QFileDevice::WriteOwner)) | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    QFile t(tmp);
+    if (!t.open(QIODevice::ReadWrite)) return undo("arcunwrfs", "cannot write " + tmp + ": " + stratazip::plt::qtwhy(t));
+    inpdie(2);
+    int chg = 0;
+    const rsl r = arcmnd(t, arc, arc, wth, chg);
+    if (!r.oky_) { t.close(); QFile::remove(tmp); res = r; res.oky_ = false; if (!res.cod_) res.cod_ = "arcirrfal"; stratazip::cod::put(res, stratazip::cod::txt(r) + "; " + arc + " is left as it was"); return res; }
+#ifdef Q_OS_UNIX
+    { struct stat st; if (::fstat(f.handle(), &st) == 0) { if (::fchown(t.handle(), st.st_uid, st.st_gid) != 0) (void)0; ::fchmod(t.handle(), st.st_mode & 07777); } }
+#endif
+    if (!t.flush() || !fsyncd(t)) { const QString w = stratazip::plt::qtwhy(t); t.close(); return undo("arcunwfal", "cannot sync " + tmp + ": " + w + "; " + arc + " is left as it was"); }
+    t.close();
+    inpdie(3);
+    if (const QString w = arcwhl(tmp); !w.isEmpty()) return undo("arcirrfal", "mended as far as the recovery records" + QString(wth.isEmpty() ? "" : " and the archives given") + " go, " + arc + " does not read back whole: " + stratazip::cod::cln(w) + "; it is left as it was");
+    inpdie(4);
+    if (ask && !ask(stratazip::cod::txt(r))) { QFile::remove(tmp); res = rsl(); res.msg_ = "left as it is"; return res; }   // the lock is held meanwhile: no writer waits on a question for long, each is refused
+    if (kep > 0) {
+        const QString b = arc + ".damaged-" + QDate::currentDate().toString(Qt::ISODate);
+        for (int k = 1; k < 1000 && s.kpt_.isEmpty(); ++k) {
+            const QString n = k == 1 ? b : b + "." + QString::number(k);
+            if (QFileInfo(n).isSymLink()) continue;
+            if (QFileInfo::exists(n)) { if (samfil(arc, n)) { s.kpt_ = n; break; } continue; }   // a killed run's: the damaged archive's second name already
+#ifdef Q_OS_UNIX
+            if (::link(QFile::encodeName(arc).constData(), QFile::encodeName(n).constData()) == 0) { s.kpt_ = n; break; }
+            if (errno == EEXIST) continue;
+#endif
+            // a file system without hard links (exFAT, some mounts): a copy under a name of its own, whole before it has the name
+            const QString c = tmp + "d";
+            QFile::remove(c);
+            QFile q(c);
+            if (!QFile::copy(arc, c) || !q.open(QIODevice::ReadOnly) || !fsyncd(q)) { q.close(); QFile::remove(c); return undo("arcunwrfs", "cannot keep the damaged " + arc + " beside the mended one (no room, perhaps): nothing changed; --keep-damaged 0 keeps none, for the mended one is read back whole first"); }
+            q.close();
+            if (!QFile::rename(c, n)) { QFile::remove(c); return undo("arcunwrfs", "cannot keep the damaged " + arc + " as " + n + ": nothing changed"); }
+            s.kpt_ = n;
+        }
+        if (s.kpt_.isEmpty()) return undo("arcunwrfs", "a thousand damaged ones of today are kept beside " + arc + " already: nothing changed");
+        dirsyn(dir);
+    }
+    inpdie(5);
+#ifdef Q_OS_UNIX
+    if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(arc).constData()) != 0) {
+#else
+    if (!QFile::remove(arc) || !QFile::rename(tmp, arc)) {
+#endif
+        const QString w = QString::fromLocal8Bit(std::strerror(errno));
+        if (!s.kpt_.isEmpty()) QFile::remove(s.kpt_);     // its first name still stands
+        return undo("arcunwfal", "cannot rename " + tmp + " over " + arc + ": " + w + "; it is left as it was");
+    }
+    inpdie(6);
+    dirsyn(dir);
+    inpdie(7);
+    stratazip::stt::wrt().insert(arc);                          // its place is kept when the run ends
+    stratazip::stt::vfyput(stratazip::stt::pth(arc), {});             // read back whole just now
+    s.say_ = stratazip::cod::txt(r);
+    if (kep > 0) s.gon_ = dmgold(arc, kep);
     res.oky_ = true;
     return res;
 }
@@ -17662,20 +18169,19 @@ stratazip::Archiver::arcqck(
     auto* fd = qobject_cast<QFileDevice*>(&in);
     if (uchar* m = fd ? fd->map(0, n) : nullptr) {
         busgrd g(m, n);
-        res = arcqkb(in, m, n, out, vrd, nck);
+        res = arcqkb(m, n, out, vrd, nck);
         fd->unmap(m);
         if (g.cut()) { res = rsl(); res.cod_ = "arctrnfal"; res.msg_ = "the archive was cut shorter while it was read (or the disk or mount it is on failed)"; }
         return res;
     }
     if (!in.seek(0)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read"; return res; }
     const QByteArray own = in.readAll();
-    return arcqkb(in, reinterpret_cast<const quint8*>(own.constData()), own.size(), out, vrd, nck);
+    return arcqkb(reinterpret_cast<const quint8*>(own.constData()), own.size(), out, vrd, nck);
 }
 
 stratazip::Archiver::rsl
 stratazip::Archiver::arcqkb(
-     QIODevice&                                                 in
-    ,const quint8*                                              b
+     const quint8*                                              b
     ,qint64                                                     n
     ,QStringList&                                               out
     ,int&                                                       vrd

@@ -151,10 +151,9 @@ inline bool get(const QString& d, const QString& a, prg& p) {
     return read(fil(db, ab), p) && p.dir == db && p.arc == ab;
 }
 // Written beside and renamed, for its user alone. False with why where the memory cannot be written.
-inline bool put(const prg& p, QString& why) {
+inline bool putf(const QString& f, const prg& p, QString& why) {
     if (dir().isEmpty()) return true;
 #ifdef Q_OS_UNIX
-    const QString f = fil(p.dir, p.arc);
     const QByteArray ds = QFile::encodeName(QFileInfo(f).absolutePath());
     if (!QFileInfo::exists(QFileInfo(f).absolutePath())) { const mode_t m = ::umask(077); QDir().mkpath(QFileInfo(f).absolutePath()); ::umask(m); }
     // A new record: those of what is long gone (its folder and its archive both, not written for half a year) go first.
@@ -173,9 +172,31 @@ inline bool put(const prg& p, QString& why) {
     if (!ok) { ::unlink(t.constData()); why = QFileInfo(f).absolutePath() + ": " + QString::fromLocal8Bit(std::strerror(en)); }
     return ok;
 #else
-    Q_UNUSED(p); Q_UNUSED(why);
+    Q_UNUSED(f); Q_UNUSED(p); Q_UNUSED(why);
     return true;
 #endif
+}
+inline bool put(const prg& p, QString& why) { return putf(fil(p.dir, p.arc), p, why); }
+// goal 4: when an archive was last found whole (tim), and what the last check found since (err, ert): --verify-every
+inline QString vfyfil(const QByteArray& a) { return dir() + "/checks/" + QString::fromLatin1(sha16(mach() + a).toHex()); }
+inline bool vfyget(const QByteArray& a, prg& p) { return !dir().isEmpty() && read(vfyfil(a), p) && p.arc == a; }
+// Whether damage that can be mended whole is mended as it is found, on this machine: said once, at a question, and kept.
+inline QString autfil() { return dir() + "/auto-repair-" + QString::fromLatin1(mach().toHex().left(16)); }
+inline bool autget() { return !dir().isEmpty() && QFileInfo::exists(autfil()); }
+inline bool autput(bool on) {
+    if (dir().isEmpty()) return false;
+    if (!on) return QFile::remove(autfil());
+    QDir().mkpath(dir());
+    QFile f(autfil());
+    return f.open(QIODevice::WriteOnly) && f.write("always\n") == 7 && f.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+inline void vfyput(const QByteArray& a, const QByteArray& err) {
+    prg p;
+    QString w;
+    vfyget(a, p);
+    p.arc = a; p.id = "V"; p.err = err;
+    (err.isEmpty() ? p.tim : p.ert) = QDateTime::currentMSecsSinceEpoch() * 1000000;
+    putf(vfyfil(a), p, w);
 }
 // ---- an archive's place ----
 // Each writer's highest count in the archive's first n commits, by the writer's id. Empty where the archive names none (made by 1.2).

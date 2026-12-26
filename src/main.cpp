@@ -6573,9 +6573,7 @@ mndsrc(const QString& p, QFile& f) {
     i->second.o->seek(0);
     return *i->second.o;
 }
-// Damage a mend could undo (a failure's code), as opposed to a full disk or a wrong key.
-bool
-mndcod(const char* c) { return c && (!std::strcmp(c, "arcdmgfal") || !std::strcmp(c, "arctrnfal") || !std::strcmp(c, "mbrdmgfal") || !std::strcmp(c, "jrndmgfal")); }
+using stratazip::cod::mndcod;
 
 stratazip::tab::val lcknam(const Zc::idx& x, int li);
 const std::vector<QByteArray> sumcol = {"path", "size", "sha256", "escaped"};
@@ -8328,6 +8326,10 @@ mainrun(int argc, char* argv[]) {
     bool nhl = false;                                     // R1b-2: --no-hard-links
     bool rpl = false, ovw = false, skx = false;           // R1b: --replace, --overwrite, --skip-existing
     bool qck = false, nown = false, rbk = false;          // --quick, --no-owners, --read-back
+    bool nau = false;                                     // --no-auto-repair
+    bool inp = false;                                     // --in-place, --keep-damaged
+    QString kpd, vfe;
+    QStringList wth;                                      // --with
     bool yown = false;                                    // R1e-2: --owners
     int grpa = 0;                                         // --group-alike 1, --no-group-alike -1
     QStringList refs;                                     // --ref
@@ -8478,6 +8480,12 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--group-alike")             grpa = 1;                 // near-copies grouped tree-wide, at any level
         else if (a == "--no-group-alike")          grpa = -1;                //   never (the default at levels 7 to 10)
         else if (a == "--read-back")               rbk = true;               //
+        else if (a == "--in-place")                inp = true;               //
+        else if (a == "--auto-repair")             so.aut_ = true;
+        else if (a == "--no-auto-repair")          nau = true;
+        else if (a == "--verify-every" && i + 1 < arg.size()) vfe = arg[++i];
+        else if (a == "--keep-damaged" && i + 1 < arg.size()) kpd = arg[++i];
+        else if (a == "--with" && i + 1 < arg.size()) wth << arg[++i];        //
         else if (a == "--replace")                 rpl = true;               // R1b
         else if (a == "--no-hard-links")           nhl = true;               // R1b-2
         else if (a == "--overwrite")               ovw = true;               // R1b
@@ -8840,32 +8848,19 @@ mainrun(int argc, char* argv[]) {
         QByteArray v = stratazip::tst::env("STRATAZIP_P19");
         if (!v.split(',').contains("denlike")) stratazip::tst::put("STRATAZIP_P19", v.isEmpty() ? QByteArray("denlike") : v + ",denlike");   // a feature, not a test switch: works in every build
     }
+    qint64 kep = qint64(30) * 86400;                       // how long the damaged one is kept
+    if (!kpd.isEmpty() && (kep = kpd == "0" ? 0 : stratazip::Sync::dursec(kpd)) < 0) return say("optvalusg", "--keep-damaged takes 90, 90s, 30m, 12h or 7d, or 0: not " + stratazip::Archiver::escnam(kpd.toUtf8()));
+    so.kep_ = kep;
+    if (nau) { if (so.aut_) return say("optcmbusg", "--auto-repair and --no-auto-repair say the opposite: one of them"); stratazip::stt::autput(false); }
+    else if ((mod == "SY" || mod == "WA") && !pos.value(1).startsWith("ssh://") && stratazip::stt::autget()) so.aut_ = true;
+    if (!vfe.isEmpty() && (so.vfe_ = stratazip::Sync::dursec(vfe)) <= 0) return say("optvalusg", "--verify-every takes 90, 90s, 30m, 12h or 7d: not " + stratazip::Archiver::escnam(vfe.toUtf8()));
+    if ((so.vfe_ || so.aut_) && pos.value(1).startsWith("ssh://")) return say("optcmbusg", "--verify-every and --auto-repair look after an archive on this machine; a far one is looked after there");
     zip.setexc(so.exc_);                                  // --exclude on -c (the sync matches its own)
     // --read-back: a new archive read back whole, as -v reads it, before it takes its name.
-    auto rbchk = [&zip](const QString& p) -> QString {
-        QFile f(p);
-        if (!f.open(QIODevice::ReadOnly)) return stratazip::cod::cer("arcunrfal", "cannot read " + p);
-        stratazip::Archiver::rsl r;
-        if (stratazip::Archiver::arckind(f) == 2) {
-            stratazip::Archiver::dsts d;
-            stratazip::Archiver::jstclr();
-            r = zip.dirdec(f, QString(), &d);
-            quint64 dmg = 0; int cpb = 0;
-            stratazip::Archiver::jstget(dmg, cpb);
-            if (r.oky_ && dmg) return stratazip::cod::cer("jrndmgfal", QString("its journal is damaged: %1 commit(s) out of reach").arg(dmg));
-            if (r.oky_ && cpb) return stratazip::cod::cer("arcdmgfal", QString("%1 record(s) read from a copy or a recovery record").arg(cpb));   // R1a batch 2: a new copy not whole fails
-        } else {
-            QBuffer sink;
-            sink.open(QIODevice::WriteOnly);
-            r = zip.strdec(f, sink, [&](quint64) { sink.buffer().clear(); sink.seek(0); return true; });
-        }
-        if (!r.oky_) return stratazip::cod::txt(r);
-        QString dw;
-        const int dg = stratazip::Archiver::arcdig(f, dw);
-        if (dg != 0 && dg != 1) return stratazip::cod::cer("arcdmgfal", dw);
-        return {};
-    };
-    if (rbk) zip.setrbk(rbchk);
+    auto rbchk = [&zip](const QString& p) -> QString { return zip.arcwhl(p); };
+    if (rbk || !wth.isEmpty()) zip.setrbk(rbchk);         // what comes of a twin is read back whole before it has a name
+    zip.settwn(wth);
+    for (const QString& w : wth) if (stratazip::Archiver::samfil(w, pos.value(0))) return say("optcmbusg", "--with " + w + " is the archive itself: give another one that holds the same files");
     if (fmo == 9) {                                       // 1.1's format, for an archive that must go to a 1.1
         if (lvl > 3) return say("optcmbusg", "--format 9 writes StrataZip 1.1's format, which holds levels 1 to 3 only (-l 1, 2 or 3)");
         zip.setfm9(true);
@@ -9336,8 +9331,28 @@ mainrun(int argc, char* argv[]) {
                 if (!r.oky_) say("frkskpnte", fk + " looks like a conflicted copy, but was not merged: " + stratazip::cod::cln(r.msg_));
                 else if (!g.non_) { newprn(g.st_); rpt << "merged " << fk << " in (" << g.tb_ << " commit(s) of its own); it can go" << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n"; }   // R1e-2
             }
-        const auto r = Sn::sync(zip, pos[0], pos[1], so, &st, (so.dry_ || so.vrb_) ? &pl : nullptr);
+        // consent for a proven repair, asked once: only of someone at the terminal, and only when the archive has been
+        // mended beside itself and read back whole; "always" is this machine's from then on. A timer or a script is never asked.
+#ifdef Q_OS_UNIX
+        if (!so.aut_ && !nau && !so.dry_ && !qui && ::isatty(0) && ::isatty(2))
+            so.ask_ = [&](const QString& t) {
+                const bool mem = !stratazip::stt::dir().isEmpty();
+                err << pos[1] << " is damaged, and has been mended beside itself and read back whole: " << t << "\n"
+                    << "Put the mended one in its place, and keep the damaged one" << (kep > 0 ? QString(" for %1 day(s)").arg(kep / 86400) : QStringLiteral(" (no: --keep-damaged 0)")) << "? [y]es, "
+                    << (mem ? "[a]lways on this machine, " : "") << "[n]o: ";
+                err.flush();
+                char b[64];
+                const QByteArray a = std::fgets(b, sizeof b, stdin) ? QByteArray(b).trimmed().toLower() : QByteArray();
+                if (mem && (a == "a" || a == "always")) { if (stratazip::stt::autput(true)) err << "from now on a sync on this machine mends what can be mended whole, and says so (--no-auto-repair takes it back)\n"; return true; }
+                return a == "y" || a == "yes";
+            };
+#endif
+        QStringList md;                                     // what --auto-repair and --verify-every say
+        int ms = 0;
+        const auto mdp = [&]() { for (QString l : std::as_const(md)) { if (const char* c = stratazip::cod::cut(l)) say(c, l); else if (!qui) err << l << "\n"; } md.clear(); };
+        const auto r = Sn::syncm(zip, pos[0], pos[1], so, &st, (so.dry_ || so.vrb_) ? &pl : nullptr, md, ms);
         for (const QString& l : pl) out << l << "\n";
+        mdp();
         if (!r.oky_) { fgot(r); for (const QString& x : st.lft_) sayln(x); if (r.cod_) return sayr(r, nullptr, r.msg_); err << "error: " << r.msg_ << "\n"; return 2; }
         report(st, so.dry_ ? "the plan" : "synced");
         rptnte(st);
@@ -9358,29 +9373,38 @@ mainrun(int argc, char* argv[]) {
         }
         rmbr(st);
         if (sgl && (st.ncm_ || st.cmp_ || st.new_)) { if (const int g = signed_(pos[1])) return g; }
-        if (!so.dry_) { if (const int g = sgncov(pos[1])) return g; }   // 1.2.1: it ends signed, or says so
-        return cflprn(st);
+        if (!so.dry_ && so.vfe_ > 0) { Sn::verify(zip, pos[1], so, false, md, ms); mdp(); }   // goal 4
+        if (!so.dry_) { if (const int g = sgncov(pos[1])) return ms ? ms : g; }   // 1.2.1: it ends signed, or says so
+        if (const int g = cflprn(st); g || !ms) return ms == 1 ? 1 : g;
+        return ms;
     }
     // --status: every folder this machine syncs, its archive, and how that stands to what is remembered of it
     if (mod == "ST") {
         if (!pos.isEmpty()) return say("cmdargusg", "--status takes no arguments: " + gvn());
         const auto v = stratazip::Sync::memlst(zip);
         const auto prv = [](const QByteArray& a) -> qint64 { stratazip::trs::rcd r; return stratazip::trs::get(a, r) ? r.whl : 0; };   // since when all of a long journal was proved
+        const auto vfc = [](const QByteArray& a) { stratazip::stt::prg c; stratazip::stt::vfyget(a, c); return c; };   //
         if (tbf) {
             QFile so2;
             opn(so2, stdout, QIODevice::WriteOnly);
-            stratazip::tab::wrt w(so2, tbf, {"folder", "archive", "state", "commit", "time", "error", "error_time", "proved", "escaped"}, true);
+            stratazip::tab::wrt w(so2, tbf, {"folder", "archive", "state", "commit", "time", "error", "error_time", "proved", "checked", "damage", "escaped"}, true);
             for (const auto& m : v)
                 w.row({stratazip::tab::nam(m.p_.dir), stratazip::tab::nam(m.p_.arc), stratazip::tab::txt(m.st_), stratazip::tab::num(m.cmt_), stratazip::tab::txt(stratazip::tab::tim(m.p_.tim)),
-                       m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(m.p_.err), m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(stratazip::tab::tim(m.p_.ert)), prv(m.p_.arc) ? stratazip::tab::txt(stratazip::tab::tim(prv(m.p_.arc))) : stratazip::tab::val()});
+                       m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(m.p_.err), m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(stratazip::tab::tim(m.p_.ert)), prv(m.p_.arc) ? stratazip::tab::txt(stratazip::tab::tim(prv(m.p_.arc))) : stratazip::tab::val(),
+                       vfc(m.p_.arc).tim ? stratazip::tab::txt(stratazip::tab::tim(vfc(m.p_.arc).tim)) : stratazip::tab::val(), vfc(m.p_.arc).err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(vfc(m.p_.arc).err)});
             return 0;
         }
         if (v.empty()) { out << (stratazip::stt::dir().isEmpty() ? QStringLiteral("no folder is remembered: STRATAZIP_STATE=off") : "no folder is remembered in " + stratazip::stt::dir()) << "\n"; return 0; }
         const auto day = [](qint64 t) { return QDateTime::fromMSecsSinceEpoch(t / 1000000).toString("yyyy-MM-dd HH:mm:ss"); };
+        if (stratazip::stt::autget()) out << "an archive found damaged is mended where it can be mended whole (always, said on this machine; --no-auto-repair with a sync takes it back)\n";
         for (const auto& m : v) {
             out << stratazip::Archiver::escnam(m.p_.dir) << "\n  " << stratazip::Archiver::escnam(m.p_.arc) << ": " << m.st_ << "\n  last synced " << day(m.p_.tim) << ", at commit #" << m.p_.cmt
                 << (m.cmt_ != m.p_.cmt ? QString(" (at #%1 now)").arg(m.cmt_) : QString()) << "\n";
             if (const qint64 t = prv(m.p_.arc)) out << "  every commit read and checked since " << day(t) << "\n";
+            if (stratazip::stt::prg c; stratazip::stt::vfyget(m.p_.arc, c)) {   // goal 4
+                if (c.tim) out << "  last checked whole " << day(c.tim) << "\n";
+                if (!c.err.isEmpty()) out << "  the last check found damage, " << day(c.ert) << ": " << QString::fromUtf8(c.err) << "\n";
+            }
             if (!m.p_.err.isEmpty()) out << "  the last run did nothing, " << day(m.p_.ert) << ": " << QString::fromUtf8(m.p_.err) << "\n";
         }
         return 0;
@@ -10245,7 +10269,7 @@ mainrun(int argc, char* argv[]) {
         // --at, the tree as it stood; paths after <out>, only them.
         qint64 alm = -1; quint64 an = 0;
         if (mod == "d" && !atlim(pos[0], ats.value(0), alm, an)) return 2;
-        if (mod == "d" && (pos.size() > 2 || alm >= 0) && stratazip::Archiver::arckind(src) != 2) { return say("arckndrfs", "one stream holds no paths and no history: -d <archive> <out>"); }
+        if (mod == "d" && (pos.size() > 2 || alm >= 0 || sha.any()) && stratazip::Archiver::arckind(src) != 2) { return say("arckndrfs", "one stream holds no paths and no history: -d <archive> <out>"); }
         if (mod == "d" && stratazip::Archiver::arckind(src) == 2) {
             if (pos[1] == "-") { return say("outkndrfs", "a directory archive cannot go to standard output; name a directory"); }
             stratazip::Archiver::dsts d;
@@ -10783,6 +10807,18 @@ mainrun(int argc, char* argv[]) {
         }
         return ok ? (nrp ? 3 : 0) : 1;
     }
+    if (mod == "x" && inp) {                              // goal 2: mended where it stands
+        if (pos.size() != 1) return say("cmdargusg", "--repair --in-place <archive>: " + gvn());
+        stratazip::Archiver::inps s;
+        const stratazip::Archiver::rsl r = zip.arcinp(pos[0], wth, kep, s);
+        if (!r.oky_) return rerr(r, r.msg_, 1);
+        if (s.non_) out << pos[0] << ": nothing is damaged; left as it is\n";
+        else out << pos[0] << ": mended in place, and read back whole: " << s.say_ << "\n"
+                 << (s.kpt_.isEmpty() ? QStringLiteral("the damaged one is not kept (--keep-damaged 0)")
+                                      : "the damaged one is kept as " + s.kpt_ + " until " + QDate::currentDate().addDays(kep / 86400 + 1).toString(Qt::ISODate) + " (after that a later --in-place of this archive removes it; it can go sooner)") << "\n";
+        for (const QString& g : s.gon_) out << "removed, its time up: " << g << "\n";
+        return 0;
+    }
     if (mod == "x" && pos.size() == 2) {
         // the repaired copy is made under a temporary name beside <out> and takes the name when whole. It was
         // made in place, what stood there removed first: --repair onto the archive's own name removed the archive, and a
@@ -10800,50 +10836,23 @@ mainrun(int argc, char* argv[]) {
         if (!(xp & QFileDevice::WriteOwner)) QFile::setPermissions(xt, xp | QFileDevice::WriteOwner);
         if (!f.open(QIODevice::ReadWrite)) { const QString w = stratazip::plt::qtwhy(f); QFile::remove(xt); return say("outunwrfs", "cannot write the copy of " + pos[0] + ": " + w); }
         int rbfal = 1;                                    // batch 6: the read-back's or the rename's status, said on stderr by its code
+        bool rbw = false;                                 // mended from another archive, and whole by every check that decodes nothing: read back too
         auto xfin = [&]() -> bool {                       // the rename, or the temporary removed, as the read-back says
             const bool wr = f.flush() && ::fsync(f.handle()) == 0;   // on the disk before it takes an older copy's name
             const QString ww = wr ? QString() : stratazip::plt::qtwhy(f);
             f.close();
             if (!wr) { QFile::remove(xt); rbfal = say("outunwfal", "cannot write " + pos[1] + ": " + ww); return false; }
             if (!(xp & QFileDevice::WriteOwner)) QFile::setPermissions(xt, xp);
-            const QString rb = rbk ? zip.rbrun(xt) : QString();
+            const QString rb = rbk || rbw ? zip.rbrun(xt) : QString();
             if (!rb.isEmpty()) { QFile::remove(xt); rbfal = sayany(err, stratazip::cod::dft("arcdmgfal", QString("read back, the repaired copy does not check (") + (QFile::exists(pos[1]) ? "the old " + pos[1] + " stands" : QStringLiteral("nothing written")) + "): " + rb), 1); return false; }
             if (::rename(QFile::encodeName(xt).constData(), QFile::encodeName(pos[1]).constData()) != 0) { QFile::remove(xt); rbfal = say("outunwfal", "cannot rename " + xt + " to " + pos[1]); return false; }
-            if (rbk) out << "read back: the repaired copy checks\n";
+            if (rbk || rbw) out << "read back: the repaired copy checks\n";
             return true;
         };
-        int fix = 0, mnd = 0;
-        stratazip::Archiver::rsl r = stratazip::Archiver::arcrep(f, &fix, &mnd);
-        // and what the copy is now: a journal that still cannot be walked to its end is said
-        // so, with the way on (--salvage).from the start (arckind peeks where the handle is,
-        // and the repair leaves it elsewhere, so this check never ran).
-        if (f.seek(0) && stratazip::Archiver::arckind(f) == 2) {
-            stratazip::Archiver::idx x;
-            stratazip::Archiver::jstclr();
-            if (zip.idxopn(f, x).oky_ && x.dmg_) {
-                r.oky_ = false;
-                if (r.msg_.startsWith(QLatin1String("no damage found in the data")))   // nothing covered was damaged; the damage lies where no record reaches
-                    r.msg_.replace(0, 27, QStringLiteral("nothing the recovery records cover is damaged (the damage lies where none reaches, as in an entry a crash left uncovered)"));
-                r.cod_ = "arcirrfal";                     // R1a batch 2: what --repair could not mend
-                stratazip::cod::put(r, r.msg_ + (QString("; the journal is still damaged at byte %1, %2 commit(s) out of reach: --salvage %3 <new archive> keeps every file that can still be read").arg(x.dat_).arg(x.dmg_).arg(pos[1])));
-            }
-        }
-        // R1a-3: and what no recovery record covers is looked at, not passed over: an archive made without -r said "no
-        // damage found in the data", 0, while -v failed it. Every record framed and every CRC checked, nothing decoded.
-        if (r.oky_ && f.seek(0)) {
-            QStringList ql, qn;
-            int qv = 0;
-            const stratazip::Archiver::rsl qr = stratazip::Archiver::arcqck(f, ql, qv, qn);
-            QStringList w;                                // what the quick check found (what a later version must read is no damage)
-            if (qr.oky_ && (qv == 1 || qv == 4)) for (const QString& l : ql) if (!l.startsWith(QLatin1String("checked")) && !l.contains(QLatin1String("of a later version")) && (l.contains(QLatin1String("amage")) || l.contains(QLatin1String("BAD")) || l.contains(QLatin1String("CRC")))) w << l.trimmed();
-            if ((!qr.oky_ && mndcod(qr.cod_)) || !w.isEmpty()) {
-                r.oky_ = false;
-                r.cod_ = "arcirrfal";
-                stratazip::cod::put(r, (fix || mnd ? r.msg_ + "; but damage is left" : QStringLiteral("damage found")) + " where no recovery record reaches"
-                    + ": " + (qr.oky_ ? w.mid(0, 3).join("; ") : stratazip::cod::cln(qr.msg_))
-                    + "; -v " + pos[1] + " says whether a file is lost, --salvage keeps every file that still reads");
-            }
-        }
+        int chg = 0;
+        const stratazip::Archiver::rsl r = zip.arcmnd(f, pos[0], pos[1], wth, chg);   // the whole of it in the library, for --in-place and a sync's --auto-repair too
+        rbw = !wth.isEmpty() && r.oky_;
+        if (chg < 0) { f.close(); QFile::remove(xt); return rerr(r, r.msg_, 2); }   // an archive given to mend from that is none, or not there
         if (!r.oky_ && r.cod_) { out.flush(); const bool xf = xfin(); const int st = sayout(err, r.cod_, r.msg_); return xf ? st : rbfal; }   // R1a batch 2: said on stderr, with its code
         if (!r.oky_) { out.flush(); const bool xf = xfin(); err << "error: " << r.msg_ << "\n"; return xf ? 1 : rbfal; }   // batch 6: a failure on stderr
         out << r.msg_ << "\n";

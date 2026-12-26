@@ -184,6 +184,20 @@ inline constexpr opt opts[] = {
     {"--replace", nullptr, "c d g x SAL",
         "the new file takes the place of the one there. Without it a command that writes a new file refuses a name already taken "
         "(but for an empty file). An archive replaced takes its history with it: --sync adds to one."},
+    {"--with", "<archive>", "x SAL",
+        "and what the archive cannot mend by itself taken from another that holds the same: a copy of it, a replica, the backup before it, "
+        "one made from it (--from). Only bytes that archive's own hashes prove, and the result read back whole; given again for each."},
+    {"--in-place", nullptr, "x",
+        "the archive mended where it stands (--repair --in-place <archive>): a copy beside it is mended and read back whole, and takes its name "
+        "by one rename; the damaged one is kept as <archive>.damaged-<day>. Where it cannot be mended whole, nothing changes."},
+    {"--auto-repair", nullptr, "SY WA",
+        "an archive found damaged that can be mended whole is, as --repair --in-place does it, and the sync goes on; the damaged one is kept. What "
+        "cannot be mended whole is left as it is, and said. Without it a --sync at a terminal asks, once it has mended a copy and read it back; "
+        "\"always\" is remembered on this machine, and a timer or a script is never asked."},
+    {"--no-auto-repair", nullptr, "SY WA", "not that, and an \"always\" said before is taken back."},
+    {"--verify-every", "<time>", "SY WA",
+        "the archive checked when its last check is this old (7d): every byte of it against its own hashes, nothing decoded. When that was is remembered by this machine (--status says it)."},
+    {"--keep-damaged", "<time>", "x SY WA", "how long --in-place and --auto-repair keep the damaged one: 30d; 0 for not at all."},
     {"--read-back", nullptr, "c:f c:d c:s C x SAL",
         "the new archive read back and checked before it takes its name: on a failure the old one stands and the command says why."},
     {"--format", "<9|11>", "c:f c:d c:s c:h k",

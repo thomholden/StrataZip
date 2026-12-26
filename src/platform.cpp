@@ -108,6 +108,50 @@ rnd(void* out, size_t len) {
 #endif
 }
 
+void
+memcgr(const QString& root, const QByteArray& self, mem& m) {
+    auto num = [](const QString& p, quint64& v) {           // a file's one number; "max", or none: no limit
+        QFile f(p);
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        bool ok = false;
+        v = f.readAll().trimmed().toULongLong(&ok);
+        return ok;
+    };
+    auto stat = [](const QString& p, const char* key) {     // a line of memory.stat
+        QFile f(p);
+        if (f.open(QIODevice::ReadOnly)) for (const QByteArray& l : f.readAll().split('\n')) {
+            const QList<QByteArray> w = l.simplified().split(' ');
+            if (w.size() == 2 && w[0] == key) return w[1].toULongLong();
+        }
+        return quint64(0);
+    };
+    for (const QByteArray& l : self.split('\n')) {          // "0::/path" (version 2), "9:memory:/path" (version 1)
+        const qsizetype a = l.indexOf(':'), b = l.indexOf(':', a + 1);
+        if (a < 0 || b < 0) continue;
+        const QByteArray ctl = l.mid(a + 1, b - a - 1);
+        const bool v2 = ctl.isEmpty();
+        if (!v2 && !ctl.split(',').contains("memory")) continue;
+        const QString base = v2 ? root : root + "/memory";
+        QString p = QDir::cleanPath("/" + QFile::decodeName(l.mid(b + 1)));
+        if (!QFileInfo::exists(base + p)) p = "/";           // a container that sees its own tree under its host's name
+        for (;;) {                                          // every group above it holds too
+            const QString d = p == "/" ? base : base + p;
+            quint64 lim = 0, cur = 0;
+            if (num(d + (v2 ? "/memory.max" : "/memory.limit_in_bytes"), lim) && lim && (!m.tot_ || lim < m.tot_)) {
+                num(d + (v2 ? "/memory.current" : "/memory.usage_in_bytes"), cur);
+                const quint64 idl = stat(d + "/memory.stat", v2 ? "inactive_file" : "total_inactive_file");   // cache it can drop, as MemAvailable counts it
+                cur -= std::min(cur, idl);
+                m.tot_ = lim;
+                m.avl_ = m.avl_ ? std::min(m.avl_, lim - std::min(lim, cur)) : lim - std::min(lim, cur);
+                if (!m.avl_) m.avl_ = 1;                     // none left is not "unknown"
+                m.lim_ = true;
+            }
+            if (p == "/") break;
+            p = p.left(std::max<qsizetype>(1, p.lastIndexOf('/')));
+        }
+    }
+}
+
 mem
 memnow() {
     mem m;
@@ -122,6 +166,8 @@ memnow() {
             if (w.size() >= 2) (a ? m.avl_ : m.tot_) = w[1].toULongLong() * 1024;
         }
     }
+    QFile g(QStringLiteral("/proc/self/cgroup"));           // a container's limit, where there is one
+    if (g.open(QIODevice::ReadOnly)) memcgr(QStringLiteral("/sys/fs/cgroup"), g.readAll(), m);
 #elif defined(__APPLE__)
     uint64_t ms = 0; size_t sz = sizeof ms;
     if (::sysctlbyname("hw.memsize", &ms, &sz, nullptr, 0) == 0) m.tot_ = ms;

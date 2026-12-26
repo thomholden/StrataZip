@@ -174,6 +174,26 @@ that uses a feature it does not know, and says so; one whose history is coded af
   unless `--sign-with` signs the new archive.
 - **`--at` a time before the archive began**, or before what a compaction folded, is refused, saying when;
   it showed the base as if it had stood then.
+- **An archive remembers what to leave out of it.** `--exclude` held for the one command it was typed with: the next sync without it,
+  or one from another machine, put the file in. Given once now, with `-c`, `--sync` or `--watch`, it is remembered by the archive, and
+  every later sync of it keeps to it, whichever folder it comes from. It is said when the list changes, `--info` shows it, and
+  `--no-exclude <glob>` takes one back. In an archive sealed whole the list is under the lock, and a sync without the key is refused.
+  `--merge` takes what each copy added and what each took back. What is in an archive already stays in it. The drive
+  takes a file put on it by hand, and says so. (StrataZip 1.2 does not know
+  the list, and its compaction forgets it.)
+- **A rotated lock compacts, and a file moved into a sealed folder leaves no text in clear** (also in 1.2.6, below), where folders sync
+  both ways.
+- **`-v` names a torn tail**, as `--info` does: bytes a write cut short left past the last commit. The status is 0, as before: nothing
+  committed is lost, and the next writer cuts them.
+- **`--salvage` keeps `--no-owners`' word** where the archive was made or compacted with it, so later writers go on keeping owners out.
+- **The drive keeps in memory what is dear to decode.** Its cache dropped the block read longest ago, whatever it was; a table at level 4 takes some
+  thirty times as long to decode again as text. It weighs the two now. On a folder of tables, code, text and noise in equal parts, 500 random
+  reads with room for a quarter of it took 57 s instead of 134, and with room for half, 400 took 10 s instead of 42. Code and text alone: no slower.
+- **A memory budget is kept.** `--memory 300` at level 9 took about 700 MiB, and in a container with a memory limit the system stopped the
+  program: it read the machine's free memory, not the container's. The limit is read now (cgroup versions 1 and 2), and where there is one, or
+  `--memory` says one, levels 7 to 10 size their tables to it: a 6 MB text at level 9 is made in 176 MiB in a container of 400, 0.4% larger.
+  The levels below take fewer threads. Without a budget the bytes are the same as before. Reading an archive made at level 9 elsewhere still takes
+  what its blocks need, up to about 900 MiB.
 - **The compaction summary names less where there is a lock.** It lists the most changed paths of the plain tree. A file moved into a folder that
   was then sealed was still listed under the name it had before. In an archive with a lock, only what the plain tree still holds is named.
 - **`--info` and `-v --quick` called a cell record a later version's.** Every archive this version compacts holds one of its own (the summary
@@ -203,6 +223,21 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **On a Mac**, a refusal the privacy settings could have made names them as the likely
   cause (a file locked by its flags is named as that), and what comes out of a downloaded
   archive carries its quarantine, as with Archive Utility.
+
+## 1.2.6 (2026-12-26)
+
+Three faults, two of them about sealed paths in an archive that folders sync `--two-way`. Both are in every 1.2 release. The format is
+unchanged.
+
+- **`--rotate`, then `--compact`.** Once two folders had synced a sealed path, giving its lock a new key left the archive refusing every
+  compaction ("holds paths but has no way in left"), so the old key's copies could never be taken out of it. Nothing was lost, and syncing
+  went on. It compacts now, archives already in that state too, and what each folder last agreed to goes on under the new key. **If you
+  rotated a key because someone had the old one, compact the archive with this version.**
+- **A file moved into a sealed folder, and a machine that had been away.** After the compaction, up to 1 MiB of the file's text as it was
+  before the move could still be read in the archive without the key, kept for a merge with a folder that had not synced since. A
+  compaction no longer keeps it, and takes out what an earlier one kept. The name the file had in clear stays in that folder's record
+  until the folder syncs.
+- **`--seal`, `--unseal`, `--index` and others given an archive that isn't there** left an empty file of that name behind.
 
 ## 1.2.5 (2026-12-25)
 

@@ -867,7 +867,7 @@ trl(const std::vector<quint8>& d, int s, int s2, int lvl, bool inh) {
 
 // W5 (v09): which models a block can do without, as cm9 chooses them, over cm10's models.
 inline quint64
-mchoose(const std::vector<quint8>& d, const cfg& c0) {
+mchoose(const std::vector<quint8>& d, const cfg& c0, int tmx = 22) {   // tmx:a trial takes no larger tables than the coding may
     const int np = 2;
     const size_t len = d.size(), m = std::min<size_t>(len / size_t(np), size_t(1) << 16);
     std::vector<std::vector<quint8>> smp;
@@ -876,7 +876,7 @@ mchoose(const std::vector<quint8>& d, const cfg& c0) {
         smp.emplace_back(d.begin() + std::ptrdiff_t(a), d.begin() + std::ptrdiff_t(a + m));
     }
     std::array<double, nmx> dm{};
-    cfg c = c0; c.msk = 0; c.flg &= ~flgmap; c.tb = prd::tbits(8, m);
+    cfg c = c0; c.msk = 0; c.flg &= ~flgmap; c.tb = prd::tbits(8, m, tmx);
     size_t base = 0;
     for (const auto& v : smp) base += cmraw(v, 8, c, dm.data()).size();
     std::array<int, nmx> act{};
@@ -984,7 +984,7 @@ cmplan(std::vector<quint8>& d, int lvl, int tmx, bool wrd) {
         if (trl(smp, c.ms, c.m2, 7, true) < trl(smp, c.ms, c.m2, 7, false)) c.wb |= 0x40;
     }
 #ifndef CM10_NOCHOICE
-    if (lvl >= 8 && len >= 262144) c.msk = mchoose(d, c);
+    if (lvl >= 8 && len >= 262144) c.msk = mchoose(d, c, tmx);
 #endif
     c.map = usedmap(d.data(), d.size());
     bool all = true;
@@ -998,7 +998,7 @@ inline std::vector<quint8> cmenc(const quint8* src, size_t len, int lvl, int tmx
 
 // The word dictionary (v09), by trial, as cm9's wrdtry, coded by cm10.
 inline bool
-wrdtry(const std::vector<std::pair<const quint8*, size_t>>& blk, int lvl, wrd::dic& out, double need = 0.99) {
+wrdtry(const std::vector<std::pair<const quint8*, size_t>>& blk, int lvl, wrd::dic& out, double need = 0.99, int tmx = 22) {
     wrd::dic d = wrd::mak(blk);
     if (!d.ok()) return false;
     const quint8* b0 = blk[0].first;
@@ -1011,7 +1011,7 @@ wrdtry(const std::vector<std::pair<const quint8*, size_t>>& blk, int lvl, wrd::d
     size_t tot = 0;
     for (const auto& b : blk) tot += b.second;
     const int tl = std::min(lvl, 9);
-    auto cst = [&](const std::vector<quint8>& v, bool w) { cfg c; c.flg = (w ? flgwrd : 0) | f16(); c.tb = prd::tbits(tl, s2.size()); return double(cmraw(v, tl, c).size()); };
+    auto cst = [&](const std::vector<quint8>& v, bool w) { cfg c; c.flg = (w ? flgwrd : 0) | f16(); c.tb = prd::tbits(tl, s2.size(), tmx); return double(cmraw(v, tl, c).size()); };
     const double lp = cst(s2, false) - cst(s1, false);
     const std::vector<quint8> dp = wrd::put(d);
     const double dcs = double(cmenc(dp.data(), dp.size(), 7).size());
@@ -1025,7 +1025,7 @@ wrdtry(const std::vector<std::pair<const quint8*, size_t>>& blk, int lvl, wrd::d
 inline std::vector<quint8>
 cmenc(const quint8* src, size_t len, int lvl, int tmx) {
     wrd::dic dc;
-    const bool wd = lvl >= 8 && len >= (size_t(1) << 20) && wrdtry({{src, len}}, lvl, dc, 0.97);
+    const bool wd = lvl >= 8 && len >= (size_t(1) << 20) && wrdtry({{src, len}}, lvl, dc, 0.97, std::min(tmx, 22));
     std::vector<quint8> d = wd ? wrd::fwd(dc, src, len) : std::vector<quint8>(src, src + len);
     const cfg c = cmplan(d, lvl, tmx, wd);
     std::vector<quint8> o;
@@ -1239,7 +1239,7 @@ gplan(const std::vector<std::pair<const quint8*, size_t>>& blk, int lvl, int tmx
     g.K = K > 0 ? K : lanek(lvl);
     size_t mx = 0;
     for (const auto& b : blk) mx = std::max(mx, b.second);
-    const bool wd = wrdtry(blk, lvl, g.dc);
+    const bool wd = wrdtry(blk, lvl, g.dc, 0.99, std::min(tmx, 22));
     g.fb.resize(blk.size());
     for (size_t k = 0; k < blk.size(); ++k) {
         if (wd) g.fb[k] = wrd::fwd(g.dc, blk[k].first, blk[k].second);

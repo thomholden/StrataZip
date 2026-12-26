@@ -25,6 +25,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -301,6 +302,62 @@ claims(const chkf& chk) {
     chk(o2 && h.isEmpty(), QString("R1e a file sealed in an archive a folder is synced with both ways: after a compaction its name and text are nowhere without the key, the sync's records among them") + (h.isEmpty() ? QString() : ": " + h));
 }
 
+// R1f (22.147): what a sync leaves out, remembered by the archive: its list framed, kept to, added to, taken back,
+// fused, compacted; under the lock where everything is, and nowhere without the key then; a lock given a new key.
+void
+excls(const chkf& chk) {
+    std::vector<QByteArray> a{"a", "", "*.b\n", QByteArray(300, 'x')}, b;
+    const QByteArray d = Z::excput(a);
+    int bad = 0;
+    for (int n = 0; n < d.size(); ++n) { std::vector<QByteArray> c{"kept"}; if (Z::excget(d.left(n), c) || c.size() != 1) ++bad; }
+    chk(Z::excget(d, b) && a == b && !bad && !Z::excget(d + 'x', b) && !Z::excget(QByteArray("\x02\x00", 2), b) && !Z::excbig(a) && Z::excbig(std::vector<QByteArray>(400, QByteArray(100, 'p'))),
+        QString("R1f exclusions: the list reads back as written; cut anywhere (%1 lengths), or of a later version, it is refused and nothing taken from it").arg(d.size()));
+
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", u = D + "/u", x = D + "/x.stz", y = D + "/y.stz", s = D + "/s.stz", pw = D + "/pw", p2 = D + "/p2";
+    stratazip::sel::sbf s1(6);
+    std::memcpy(s1.dat(), "exclus", 6);
+    const QStringList k{"--pwfile", pw}, k2{"--key", D + "/kb.key", "--pwfile", p2};
+    bool ok = put(pw, "exclus\n") && put(p2, "second\n") && put(t + "/a", "a\n") && put(t + "/hushed", "no\n");
+    auto lst = [&](const QString& arc, const QStringList& m = {}) {   // what --info says is left out, and whether there is a list it cannot read
+        const QJsonObject o = QJsonDocument::fromJson(run(QStringList{"--info", arc, "--json"} + m).o).object();
+        std::function<QString(const QJsonValue&)> f = [&](const QJsonValue& v) -> QString {
+            if (v.isArray()) { for (const QJsonValue& i : v.toArray()) if (const QString r = f(i); !r.isNull()) return r; return {}; }
+            const QJsonObject q = v.toObject();
+            if (q.contains("excluded")) { QStringList l; for (const QJsonValue& i : q["excluded"].toArray()) l << i.toString(); return l.join(' ') + (q["excluded_unread"].toBool() ? "?" : "") + "."; }
+            for (const QJsonValue& i : q) if (const QString r = f(i); !r.isNull()) return r;
+            return {};
+        };
+        return f(o);
+    };
+    auto has = [&](const QString& arc, const QByteArray& p, const QStringList& m = {}) { return run(QStringList{"--list", arc, "--jsonl"} + m).o.contains("\"path\":\"" + p + "\""); };
+    const out c = run({"-c", t, x, "-q", "--exclude", "hushed"});
+    ok = ok && put(t + "/dir/m", "no\n");
+    const out c1 = run({"--sync", t, x, "--exclude", "dir"}), c2 = run({"--sync", t, x});
+    chk(ok && c.rc == 0 && c.e.contains("[excchgnte]") && c1.rc == 0 && c1.e.contains("[excchgnte]") && c2.rc == 0 && !c2.e.contains("exc") && lst(x) == "hushed dir." && has(x, "a") && !has(x, "hushed") && !has(x, "dir/m"),
+        "R1f exclusions: one given to -c and one to a sync are remembered, each said once, and a sync given none keeps to both");
+    ok = QFile::copy(x, y) && run({"--sync", t, x, "-q", "--exclude", "one"}).rc == 0 && run({"--sync", t, y, "-q", "--exclude", "two", "--no-exclude", "dir"}).rc == 0;
+    const out m = run({"--merge", x, y});
+    ok = ok && run({"--compact", x, "-q"}).rc == 0;
+    const out e = run({"--sync", t, x, "--no-exclude", "nothing"});
+    chk(ok && m.rc == 0 && lst(x) == "hushed one two." && has(x, "dir/m") && e.rc == 2 && e.e.contains("[excmisrfs]"),
+        QString("R1f exclusions: --merge takes what each copy added and what one took back, a compaction keeps it (%1); one not remembered cannot be taken back").arg(lst(x)));
+    ok = QDir().mkpath(u) && put(u + "/hushed", "mine\n") && run({"--sync", u, x, "--two-way", "--replica", "u", "-q"}).rc == 0;
+    QFile h(u + "/hushed");
+    chk(ok && QFile::exists(u + "/a") && h.open(QIODevice::ReadOnly) && h.readAll() == "mine\n" && !has(x, "hushed"), "R1f exclusions: another folder, both ways: it keeps its own, and takes the rest");
+
+    ok = run(QStringList{"-c", t, s, "-q", "--kdf", "interactive", "--exclude", "hushed"} + k).rc == 0;
+    const QString l0 = lst(s), l1 = lst(s, k), a1 = stratazip::aud::chk(s, ring(&s1), stratazip::aud::ins({"hushed"}, {}));
+    const out r1 = run({"--sync", t, s}), r2 = run({"--sync", t, s, "--plain-ok"}), r3 = run(QStringList{"--sync", t, s, "--exclude", "later"} + k);
+    chk(ok && l0 == "?." && l1 == "hushed." && a1.isEmpty() && r1.rc == 2 && r2.rc == 2 && r2.e.contains("[excclsrfs]") && r3.rc == 0 && lst(s, k) == "hushed later.",
+        "R1f exclusions: in an archive sealed whole the list is under the lock, nowhere without the key, and a sync without it is refused, --plain-ok or not");
+    ok = run(QStringList{"--sync", t, s, "--two-way", "--replica", "t", "-q"} + k).rc == 0 && run({"--keygen", D + "/kb", "--pwfile", p2, "--kdf", "interactive"}).rc == 0
+        && run(QStringList{"--rotate", s, "--lock", "archive", "--to", D + "/kb.pub"} + k).rc == 0;
+    const out g = run(QStringList{"--compact", s} + k2);
+    chk(ok && g.rc == 0 && lst(s, k2) == "hushed later." && run(QStringList{"--sync", t, s, "--two-way", "--replica", "t"} + k2).rc == 0 && run(QStringList{"-v", s} + k2).rc == 0,
+        "R1f --rotate where a folder syncs both ways: the list and what the folder agreed on go under the new key, and the archive compacts");
+}
+
 // R1e-2 (22.140): a one-way sync's owners: which are the same, what fills them, what keeps them out, and where
 // a name may be read. The owners are a test switch's (STRATAZIP_OWNER), so the names are none of this machine's.
 void
@@ -387,6 +444,7 @@ run(const chkf& chk) {
     audit(chk);
     claims(chk);
     owners(chk);
+    excls(chk);
 }
 
 }  // namespace r01

@@ -69,13 +69,18 @@ struct mem {
     quint64             tot_        = 0;        // the machine's whole memory (bytes); 0 unknown
     quint64             avl_        = 0;        // available now without taking it from anyone (bytes); 0 unknown
     int                 prs_        = 0;        // the system's pressure: 0 normal (or unknown), 1 warning, 2 critical
+    bool                lim_        = false;    // both are a container's (a cgroup's limit, less than the machine has)
 };
 // Linux: MemTotal and MemAvailable (free memory and the cache that can be dropped). A Mac:
 // hw.memsize; host_statistics64's free (which counts the speculative pages), file-backed
 // (external) and purgeable pages, the nearest thing to MemAvailable; and
 // kern.memorystatus_vm_pressure_level (1 normal, 2 warning, 4 critical), readable by any
-// process on macOS.
+// process on macOS. On Linux a container's limit counts as the whole, where it is the smaller: past it the
+// system stops the program, however much the machine has free.
 mem                     memnow();
+// That limit, into m: root is the cgroup tree (/sys/fs/cgroup), self what /proc/self/cgroup says. Version 2
+// and version 1; the process's group and every one above it.
+void                    memcgr(const QString& root, const QByteArray& self, mem& m);
 // --memory=N: the budget pinned, for the encoder and the reader alike (bytes; 0: not pinned).
 // When pinned it is both the whole and what is available, and the pressure is not read.
 quint64&                mempin();

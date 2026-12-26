@@ -273,6 +273,23 @@ edited in the other, text or not, is edited and private in both afterwards, and 
 permissions, and not to the same, the folder's stay and the other's are named (`mbrkptwrn`), as `--merge` does for permissions
 and for owners, keeping the first copy's.
 
+**What stays out of it:** `--exclude .env` once, with `-c` or a sync, and the archive remembers. Every later sync of it, from
+any folder on any machine, leaves out what matches, so the one time it isn't typed doesn't put a password file in. It is said
+when the list changes; `--info` shows the list, and `--sync ... --no-exclude .env` takes one back.
+
+```
+$ stratazip --sync laptop shared.stz --two-way --replica laptop --exclude .env --exclude node_modules
+note: the archive remembers to leave out .env, node_modules: every later sync of it keeps to that, from any folder ...
+```
+
+- Each folder keeps its own `.env`: none is written into another folder, and none is removed.
+- What was in the archive before it was left out stays there as it was. `--exclude` is about what goes in from now on.
+- In an archive where everything is under a lock, the list is under the lock too, since it could say what you would rather it
+  didn't. A sync without the key is then refused, `--plain-ok` or not.
+- The drive (`--mount --rw`) takes such a file, since refusing it could cost you what you were saving, and says so as it goes in and
+  again at the unmount (`excaddwrn`). To take it out, delete it on the drive, then `--compact`.
+- StrataZip 1.2 doesn't know the list. It leaves out only what it is told to each time, and compacting with it forgets the list.
+
 **Across the network:** give the archive as `ssh://user@host/path/shared.stz` and only the
 archive's tail crosses the wire. `--watch` syncs on every change, at most every 30 seconds;
 each line it logs carries its code as any message does, a pass that fails is said and the watch
@@ -630,10 +647,14 @@ options, making an archive:
   --from <archive>               the archive this one replaces, for speed: what has not changed is
                                  copied from it. With -c of a folder.
   --exclude <glob>               leave out what matches a name or a path (a folder and all under
-                                 it); repeatable. With -c of a folder, -c of a folder given -p or
+                                 it); repeatable. The archive remembers it: every later sync keeps
+                                 to it, from any folder (--info lists what it remembers). What is in
+                                 it already stays. With -c of a folder, -c of a folder given -p or
                                  --to, -c with --shards, --sync and --watch.
   --exclude-from <file>          the same, one glob a line. With -c of a folder, -c of a folder
                                  given -p or --to, -c with --shards, --sync and --watch.
+  --no-exclude <glob>            take back one the archive remembers, given as it lists it;
+                                 repeatable. With --sync.
   --no-owners                    no owners in what it writes. (-c and a one-way sync record each
                                  path's owner, the user's and the group's name with it, and a sync
                                  adds them to files archived without; what a sync both ways writes
@@ -823,8 +844,11 @@ options, references and shards:
 
 options, every command:
   -j <threads>                   worker threads, at most (default 0: all).
-  --memory <size>                the memory budget, for making and reading alike (MiB, or with K, M,
-                                 G or T: --memory=12G); otherwise what the system says is available.
+  --memory <size>                the memory budget (MiB, or with K, M, G or T: --memory=12G);
+                                 otherwise what the system says is available, or a container's
+                                 limit. Making keeps to it: at levels 7 to 10 with smaller tables,
+                                 for a file up to a few percent larger. Reading takes fewer threads,
+                                 but at least what one block needs.
   --strict                       refuse, writing nothing, where something would be omitted.
   -q, --quiet                    no report. What was omitted, and every line with a code, is still
                                  said.
@@ -901,6 +925,11 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `drvmisrfs` | REFUSED-MISSING-DRIVE | 2 | the path is not in a StrataZip drive of this user's (no control socket there): nothing done | --mount the archive first, or name a path inside the mount |
 | `drvpltrfs` | REFUSED-PLATFORM-DRIVE | 2 | the drive cannot be made on this system (FUSE is not there: on Linux, fuse3; elsewhere the drive is planned): nothing done | install fuse3 on Linux; every other command works everywhere |
 | `drvunwrfs` | REFUSED-UNWRITABLE-DRIVE | 2 | the drive cannot be written: the folder refused the mount, or the mount is read-only: nothing done | mount on an empty folder of yours; --rw to write on it |
+| `excaddwrn` | WARNING-ADDED-EXCLUSION | 0 | a file the archive was told to leave out was put in it on the drive (said as it is committed, and at the unmount if it is still there) | if it should not be there, delete it on the drive, then --compact (its earlier versions go too) |
+| `excchgnte` | NOTE-CHANGED-EXCLUSION | 0 | what the archive remembers to leave out has changed: --exclude added to it, or --no-exclude took from it (said once, when it changes) | nothing to do; --info lists it, --no-exclude <glob> takes one back |
+| `excclsrfs` | REFUSED-CLOSED-EXCLUSION | 2 | the archive remembers what is to be left out of it in a list under a lock not open here (or one a later version wrote), or would have to: a file it was told to keep out could go in, so nothing was written | give the key (-p, --key) |
+| `exclimwrn` | WARNING-LIMIT-EXCLUSION | 0 | the exclusions given are too long a list for the archive to remember (32 KiB): this command kept to them | give them again each time, or say the same with fewer globs |
+| `excmisrfs` | REFUSED-MISSING-EXCLUSION | 2 | --no-exclude named an exclusion the archive does not remember: nothing written | give it as --info lists it |
 | `filbsyomt` | OMITTED-BUSY-FILE | 4 | a file changed while it was read, so no consistent copy was taken | it is taken at the next pass once it is still; stop the program writing it, or snapshot it first |
 | `filprvomt` | OMITTED-PRIVACY-FILE | 4 | a file in the tree that macOS's privacy settings keep from this program | allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access |
 | `filspcomt` | OMITTED-SPECIAL-FILE | 4 | a device node, FIFO or socket that this user cannot make here | extract as root, or with --same-owner where allowed |
@@ -910,6 +939,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `jrndmgrfs` | REFUSED-DAMAGED-JOURNAL | 2 | a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written | --repair <archive> <copy> with recovery records; without, --salvage <archive> <new> |
 | `jrndmgrpr` | REPAIR-DAMAGED-JOURNAL | 3 | the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it | --repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads |
 | `jrnlimrfs` | REFUSED-LIMIT-JOURNAL | 2 | a journal entry would hold more than it can (members, or its header's size): nothing written | write fewer paths at once |
+| `jrntrnnte` | NOTE-TRUNCATED-JOURNAL | 0 | a write to the archive was cut short before its commit (a crash, a full disk): what it had written lies past the last commit, and -v names it | nothing to do: nothing committed is lost, and the next writer cuts it |
 | `keykndrfs` | REFUSED-KIND-KEY | 2 | the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half | give the signer's .pub file of the hcy4pub kind |
 | `keymisrfs` | REFUSED-MISSING-KEY | 2 | a password or key the command needs was not given: a new lock's ways in, a way to add, a password file's line, or a terminal to ask on | give -p (or --pwfile), --key or --to as the message says |
 | `keymlfrfs` | REFUSED-MALFORMED-KEY | 2 | a key given is not well formed: a public key, a paper key, a secret key file or a key id that does not read as one | check the key's text or file; a paper key has 56 letters and a checksum |

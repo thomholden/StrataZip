@@ -42,6 +42,7 @@ inline constexpr tla sbj[] = {
     {"ref", "REFERENCE"}, {"ctl", "CONTROL"}, {"cmp", "COMPACTION"}, {"wtr", "WRITER"},
     {"cmd", "COMMAND"},                                                             // batch 6
     {"own", "OWNER"},                                                               // R1e-2
+    {"exc", "EXCLUSION"},                                                           // R1f
 };
 // What about it.
 inline constexpr tla dtl[] = {
@@ -124,6 +125,11 @@ inline constexpr ent all[] = {
     {"drvmisrfs", "the path is not in a StrataZip drive of this user's (no control socket there): nothing done", "--mount the archive first, or name a path inside the mount"},
     {"drvpltrfs", "the drive cannot be made on this system (FUSE is not there: on Linux, fuse3; elsewhere the drive is planned): nothing done", "install fuse3 on Linux; every other command works everywhere"},
     {"drvunwrfs", "the drive cannot be written: the folder refused the mount, or the mount is read-only: nothing done", "mount on an empty folder of yours; --rw to write on it"},
+    {"excaddwrn", "a file the archive was told to leave out was put in it on the drive (said as it is committed, and at the unmount if it is still there)", "if it should not be there, delete it on the drive, then --compact (its earlier versions go too)"},
+    {"excchgnte", "what the archive remembers to leave out has changed: --exclude added to it, or --no-exclude took from it (said once, when it changes)", "nothing to do; --info lists it, --no-exclude <glob> takes one back"},
+    {"excclsrfs", "the archive remembers what is to be left out of it in a list under a lock not open here (or one a later version wrote), or would have to: a file it was told to keep out could go in, so nothing was written", "give the key (-p, --key)"},
+    {"exclimwrn", "the exclusions given are too long a list for the archive to remember (32 KiB): this command kept to them", "give them again each time, or say the same with fewer globs"},
+    {"excmisrfs", "--no-exclude named an exclusion the archive does not remember: nothing written", "give it as --info lists it"},
     {"filbsyomt", "a file changed while it was read, so no consistent copy was taken", "it is taken at the next pass once it is still; stop the program writing it, or snapshot it first"},
     {"filprvomt", "a file in the tree that macOS's privacy settings keep from this program", "allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access"},
     {"filspcomt", "a device node, FIFO or socket that this user cannot make here", "extract as root, or with --same-owner where allowed"},
@@ -132,6 +138,7 @@ inline constexpr ent all[] = {
     {"jrndmgfal", "the journal is damaged and -v found no way to mend it: the commits after the damage are out of reach", "--salvage <archive> <new> keeps every file that still reads; readers show the tree before the damage"},
     {"jrndmgrfs", "a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written", "--repair <archive> <copy> with recovery records; without, --salvage <archive> <new>"},
     {"jrndmgrpr", "the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it", "--repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads"},
+    {"jrntrnnte", "a write to the archive was cut short before its commit (a crash, a full disk): what it had written lies past the last commit, and -v names it", "nothing to do: nothing committed is lost, and the next writer cuts it"},
     {"jrnlimrfs", "a journal entry would hold more than it can (members, or its header's size): nothing written", "write fewer paths at once"},
     {"keykndrfs", "the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half", "give the signer's .pub file of the hcy4pub kind"},
     {"keymisrfs", "a password or key the command needs was not given: a new lock's ways in, a way to add, a password file's line, or a terminal to ask on", "give -p (or --pwfile), --key or --to as the message says"},

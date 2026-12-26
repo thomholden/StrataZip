@@ -416,6 +416,9 @@ public:
         int                                                        enc_        = 0;       // paths' encoding: 1 UTF-8 expected, 0 not said
         bool                                                       now_        = false;   // R1e-2: owners kept out: said by --no-owners when it was made or compacted; what is written later has none, until --owners
         bool                                                       nwa_        = false;   //   an amendment that says it afresh (--owners)
+        std::vector<QByteArray>                                    exc_;                  // R1f: what a sync leaves out, remembered: glob patterns, UTF-8, in the order given
+        bool                                                       exs_        = false;   //   a list of them is in a lock's attic (excnam), for whoever has its key
+        bool                                                       exw_        = false;   //   an amendment that says both afresh
         int                                                        unk_        = 0;       // tags stepped over (a later version's)
         int                                                        bad_        = 0;       // copies found damaged
         // Decide Late: the record of use, a journal entry's amendment only (never the
@@ -683,6 +686,8 @@ public:
             quint64                                                raw_        = 0;       // their data's raw length (the records' clear raw lengths)
             bool                                                   hcl_        = false;   // R1e-1: open, and its record of what it is for was read (clmrd): clm_
             std::set<QByteArray>                                   clm_;                  //   the paths it claims; an empty one: everything
+            bool                                                   hex_        = false;   // R1f: open, and its list of what a sync leaves out was read (clmrd): exc_
+            std::vector<QByteArray>                                exc_;
         };
         std::vector<ilk>                                           lks_;
         sel::lid                                                   aid_{};
@@ -773,8 +778,11 @@ public:
         ,idx&                                                       x
     ) const;
 
-    // Decoded blocks, least recently used out first, up to a byte budget. Shared by the
-    // reads of one index; safe across threads.
+    // Decoded blocks, up to a byte budget. Shared by the reads of one index; safe across threads.
+    // what goes out first is what is cheapest to have again for the room it takes, and least recently used
+    // (GreedyDual, N. Young 1991): each block is worth the time it took to decode a byte of it, on top of a level that rises
+    // to the worth of what was last put out, so a dear block unused long enough goes too. Where all cost the same it is
+    // the least recently used, as before. Costs are rounded to powers of two: a clock's noise orders nothing.
     class                                           bcache {
     public:
         explicit                                    bcache(quint64 cap) : cap_(cap) {}
@@ -802,13 +810,14 @@ public:
     private:
         std::mutex                                  hmx_;
         std::map<quint64, quint32>                  hit_;
-        struct                                      slt { std::shared_ptr<const std::vector<quint8>> v; quint64 tck; };
+        struct                                      slt { std::shared_ptr<const std::vector<quint8>> v; quint64 tck; double cst, wrt; };   // cst: its cost a byte; wrt: the level it goes out at
         std::mutex                                  mtx_;
         std::condition_variable                     cnd_;
-        std::map<quint64, int>                      fly_;                                 // in flight
+        std::map<quint64, qint64>                   fly_;                                 // in flight, since when (ns)
         std::map<quint64, slt>                      map_;
         std::map<quint64, std::shared_ptr<void>>    aux_;
         quint64                                     cap_, use_ = 0, tck_ = 0;
+        double                                      lvl_ = 0;
     };
 
     // Up to len bytes of a member's data from offset off, into out (fewer at the file's end),
@@ -1201,7 +1210,18 @@ public:
     static QByteArray                               clmnam(const sel::lid& l);
     static QByteArray                               clmput(const std::set<QByteArray>& c);
     static std::set<QByteArray>                     clmget(const QByteArray& d);                // one it cannot read: everything (never less than was meant)
-    // Each open lock's record read into x.lks_ (hcl_, clm_). A writer calls it after idxopn.
+    // R1f: the exclusions an archive remembers are in its properties, or, where everything is under a lock, in that
+    // lock's attic, .stz-exc/<its id in hex>, the properties then saying only that there is one. The list: version 1 (a
+    // varint), the count, each pattern as its length and bytes. excget: false, one it cannot read. excbig: past what is remembered.
+    static QByteArray                               excnam(const sel::lid& l);
+    static QByteArray                               excput(const std::vector<QByteArray>& e);
+    static bool                                     excget(const QByteArray& d, std::vector<QByteArray>& e);
+    static bool                                     excbig(const std::vector<QByteArray>& e);
+    static jmbr                                     excmbr(const sel::lid& l, const QByteArray& d);
+    // The list this object writes: into the properties of what it makes, and (w) into an amendment with its next entry,
+    // where the archive's says another; sld: it is under a lock, and e is empty.
+    void                                            setexm(const std::vector<QByteArray>& e, bool sld, bool w) { exm_ = e; exz_ = sld; exw_ = w; }
+    // Each open lock's record read into x.lks_ (hcl_, clm_; R1f: hex_, exc_). A writer calls it after idxopn.
     void                                            clmrd(QIODevice& in, idx& x) const;
     // The claims of lock li with these paths added (an empty one: everything), or taken out; from what it holds
     // now, when it has no record yet.
@@ -1264,6 +1284,7 @@ public:
          QIODevice&                                                 in
         ,QStringList&                                               out
         ,QByteArray*                                                jsn         = nullptr
+        ,const std::shared_ptr<sel::rng>&                           rg          = {}         // R1f: the keys given: what is under their locks said too
     );
 
     // What an open archive holds, from its header, without consuming it: 0 not an
@@ -1534,7 +1555,7 @@ public:
         ,dsts*                                                      s           = nullptr
     ) const;
     // --exclude, --exclude-from on -c (and --watch, through the sync's own): glob patterns of a
-    // name or a path, as --sync matches them; an excluded folder is not entered.
+    // name or a path, as --sync matches them; an excluded folder is not entered. R1f: and the archive made remembers them.
     void                                            setexc(const QStringList& g);
     // --no-owners: no member written carries an owner (numbers or names), so the bit is not set.
     void                                            setnown(bool f) { nown_ = f; }
@@ -1930,6 +1951,9 @@ public:
 private:
     std::vector<quint8>                             hstdec(QIODevice& in, const idx& x, int sg, const irc& c, const std::vector<quint8>& p, bcache& cch, QString& er) const;
     std::vector<QRegularExpression>                 exc_;                   // --exclude on -c
+    std::vector<QByteArray>                         exm_;                   // R1f: what this object writes as the archive's remembered exclusions (setexm)
+    bool                                            exz_        = false;
+    bool                                            exw_        = false;
     std::function<QString(const QString&)>          rbk_;                   // --read-back
     mutable prp                                     pkp_;       // compaction's: the id, generation and time the new archive keeps (has_ set)
     // F8: what describes the archive (a file list, a journal entry's header) coded by level

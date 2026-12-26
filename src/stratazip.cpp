@@ -147,6 +147,8 @@
 #include <QFuture>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -3175,6 +3177,19 @@ stratazip::Archiver::Archiver(
         for (int t = 24; t > 22; --t) if (bud >= 2 * prdmem(t)) { tmx_ = t; break; }
         if (m.prs_ == 1 && tmx_ > 22) --tmx_;
     }
+    // a budget kept at 7 to 10. Where --memory=N says one, or a container has a limit (past it the system stops
+    // the program), the tables are the largest of which two fit in 75% of it, whatever the level would have had: a little larger a
+    // file, never more memory than was given. Each block says its own size, so any version reads it. Elsewhere nothing changes, and
+    // the same input gives the same bytes on every machine.
+    if (lvl_ >= 7) {
+        const stratazip::plt::mem m = stratazip::plt::memuse();
+        if (stratazip::plt::mempin() || m.lim_) {
+            const int top = lvl_ >= 9 ? tmx_ : lvl_ == 8 ? 21 : 20;
+            int t = top;
+            while (t > 16 && 2 * prdmem(t) > m.avl_ / 4 * 3) --t;
+            if (t < top) tmx_ = t;
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------
@@ -3805,6 +3820,7 @@ const quint64   ptgtim      = 7;                        // when it was made, ns 
 const quint64   ptgenc      = 8;                        // paths' encoding (1: UTF-8 expected)
 const quint64   ptgref      = 10;                       // the references: a count, then for each its fingerprint (32), its name's length and name (varints)
 const quint64   ptgnow      = 11;                       // R1e-2: owners kept out (1): 1 yes, 0 no longer (an amendment's)
+const quint64   ptgexc      = 12;                       // R1f: what a sync leaves out: 1 where a list is under a lock, else 0 (1), then the list (excput's)
 const quint64   ptguse      = 9;                        // Decide Late: the record of use (an amendment's only): count, then segment, record, temperature (varints)
 
 std::vector<quint8>
@@ -3827,6 +3843,12 @@ prpput(const stratazip::Archiver::prp& p, bool amd = false) {
         if (p.enc_) tagput(o, ptgenc, quint64(p.enc_), 1);
     }
     if (amd ? p.nwa_ : p.now_) tagput(o, ptgnow, quint64(p.now_ ? 1 : 0), 1);
+    if (amd ? p.exw_ : (!p.exc_.empty() || p.exs_)) {     // R1f: whole each time, so a reader needs only the last
+        const QByteArray l = stratazip::Archiver::excput(p.exc_);
+        std::vector<quint8> u(1, quint8(p.exs_ ? 1 : 0));
+        u.insert(u.end(), l.begin(), l.end());
+        tagput(o, ptgexc, u.data(), u.size());
+    }
     if (!amd && !p.ref_.empty()) {
         std::vector<quint8> u;
         pvput(u, p.ref_.size());
@@ -3875,6 +3897,10 @@ prpget(const quint8* d, size_t n, stratazip::Archiver::prp& p) {
         case ptgtim: if (l != 8) return false; q.tim_ = qint64(rdn(v, 8)); break;
         case ptgenc: if (l != 1) return false; q.enc_ = v[0]; break;
         case ptgnow: if (l != 1 || v[0] > 1) return false; q.now_ = v[0] == 1; break;
+        case ptgexc:                                         // one it cannot read (a later version's): as one under a lock, so a sync refuses and does not forget it
+            if (l < 1) return false;
+            q.exs_ = !stratazip::Archiver::excget(QByteArray(reinterpret_cast<const char*>(v) + 1, qsizetype(l) - 1), q.exc_) || v[0] != 0;
+            break;
         case ptgref: {
             size_t k = 0;
             quint64 c = 0;
@@ -4248,6 +4274,22 @@ inline int
 blkthr(int want, size_t blk) {
     const quint64 bud = memavl() / 4 * 3, per = 7 * quint64(blk) + (quint64(48) << 20);
     return int(std::max<qint64>(1, std::min<qint64>(want, qint64(bud / per))));
+}
+
+// and for the levels below: beside about 160 MiB for the batch being read and written, a thread takes about four
+// times its block and 56 MiB (measured: 70 MiB at levels 1 to 3 in 4 MiB blocks, 104 at level 4 in 16 MiB ones).
+int
+lowthr(int want, size_t blk) {
+    const quint64 b0 = memavl() / 4 * 3, bas = quint64(160) << 20, per = 4 * quint64(blk) + (quint64(56) << 20);
+    return int(std::max<qint64>(1, std::min<qint64>(want, qint64((b0 > bas ? b0 - bas : 0) / per))));
+}
+
+// The threads a writer uses: as many as asked (or as the machine has) of which the level's needs fit in 75% of what is free.
+// At 7 and 8 a model's tables are a quarter and a half of level 9's, so more of them fit than were let in before.
+int
+lvlthr(int thr, int lvl, int tmx, size_t blk) {
+    const int want = thr ? thr : std::max(1, QThread::idealThreadCount());
+    return lvl >= 7 ? thrmem(want, lvl >= 9 ? tmx : std::min(tmx, lvl == 8 ? 21 : 20)) : lvl >= 5 ? blkthr(want, blk) : lowthr(want, blk);
 }
 
 // Groups (v09): at levels 7 and up, the blocks of a window that are alike are coded
@@ -7390,7 +7432,7 @@ stratazip::Archiver::strenc(
 ) const {
     rsl res;
     kst_ = kst();
-    const int     nthr   = lvl_ >= 7 ? thrmem(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), tmx_) : (lvl_ >= 5 ? blkthr(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), size_t(blkkib_) * 1024) : (thr_ ? thr_ : std::max(1, QThread::idealThreadCount())));
+    const int     nthr   = lvlthr(thr_, lvl_, tmx_, size_t(blkkib_) * 1024);
     QThreadPool   pol;
     pol.setMaxThreadCount(nthr);
     wrt           w{out, rcv_, {}, 0, 0, {}};
@@ -7654,25 +7696,35 @@ stratazip::Archiver::idx::kids(const QByteArray& dir) const {
     return v;
 }
 
+namespace { qint64 stdnow() { return qint64(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); } }
+
 std::shared_ptr<const std::vector<quint8>>
 stratazip::Archiver::bcache::get(quint64 key) {
     std::lock_guard<std::mutex> l(mtx_);
     const auto i = map_.find(key);
     if (i == map_.end()) return {};
     i->second.tck = ++tck_;
+    i->second.wrt = lvl_ + i->second.cst;
     return i->second.v;
 }
 
 void
 stratazip::Archiver::bcache::put(quint64 key, std::shared_ptr<const std::vector<quint8>> v) {
     std::lock_guard<std::mutex> l(mtx_);
-    if (fly_.erase(key)) cnd_.notify_all();                 // v11, stage 4: no longer in flight
+    double cst = 1;                                        // what it took a byte, ns, to the nearest power of two; 1 where it is not known
+    if (const auto f = fly_.find(key); f != fly_.end()) {
+        cst = std::exp2(std::round(std::log2(std::max(1.0 / 64, double(stdnow() - f->second) / double(std::max<size_t>(1, v->size()))))));
+        fly_.erase(f);
+        cnd_.notify_all();                                  // v11, stage 4: no longer in flight
+    }
     if (map_.count(key)) return;
     use_ += v->size();
-    map_[key] = {std::move(v), ++tck_};
-    while (use_ > cap_ && map_.size() > 1) {               // the least recently used out, never the newest
-        auto o = map_.begin();
-        for (auto i = map_.begin(); i != map_.end(); ++i) if (i->second.tck < o->second.tck) o = i;
+    map_[key] = {std::move(v), ++tck_, cst, lvl_ + cst};
+    while (use_ > cap_ && map_.size() > 1) {               // the least worth, then the least recently used, out; never the newest
+        auto o = map_.end();
+        for (auto i = map_.begin(); i != map_.end(); ++i)
+            if (i->first != key && (o == map_.end() || i->second.wrt < o->second.wrt || (i->second.wrt == o->second.wrt && i->second.tck < o->second.tck))) o = i;
+        lvl_ = std::max(lvl_, o->second.wrt);
         use_ -= o->second.v->size();
         map_.erase(o);
     }
@@ -7682,7 +7734,7 @@ bool
 stratazip::Archiver::bcache::claim(quint64 key) {
     std::lock_guard<std::mutex> l(mtx_);
     if (map_.count(key) || fly_.count(key)) return false;
-    fly_[key] = 1;
+    fly_[key] = stdnow();
     return true;
 }
 
@@ -7699,6 +7751,7 @@ stratazip::Archiver::bcache::wait(quint64 key) {
     const auto i = map_.find(key);
     if (i == map_.end()) return {};
     i->second.tck = ++tck_;
+    i->second.wrt = lvl_ + i->second.cst;
     return i->second.v;
 }
 
@@ -7708,6 +7761,7 @@ stratazip::Archiver::bcache::clr() {
     map_.clear();
     aux_.clear();
     use_ = 0;
+    lvl_ = 0;
 }
 
 std::shared_ptr<void>
@@ -9591,7 +9645,7 @@ stratazip::Archiver::jrnapp(
 ) const {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     return jrnapp(f, ent, src, got);                       // the lock goes with the file when it closes
 }
@@ -9693,6 +9747,7 @@ stratazip::Archiver::jrnent(
     // (the sync, the drive, a merge, a seal): the one place every entry passes.
     jent eno;
     const bool nwo = nownof(x.prp_), yow = yown_ && x.prp_.now_;
+    const bool xow = exw_ && (x.prp_.exc_ != exm_ || x.prp_.exs_ != exz_);   // R1f: what a sync leaves out, said afresh
     if (nwo) {
         eno = e0;
         auto strip = [](std::vector<jmbr>& v) { for (jmbr& j : v) { j.m_.own_ = false; j.m_.uid_ = j.m_.gid_ = 0; j.m_.usr_.clear(); j.m_.grp_.clear(); } };
@@ -9791,7 +9846,7 @@ stratazip::Archiver::jrnent(
     for (const QByteArray& i : stratazip::tst::env("STRATAZIP_OUTTIME").split(',')) { const int k = i.indexOf(':'); if (k > 0) otm.push_back({i.left(k).toULongLong(), i.mid(k + 1).toLongLong()}); }
     if (e.pln_.size() > sghmbr) { stratazip::cod::put(res, stratazip::cod::cer("jrnlimrfs", QString("a journal entry holds 1 to %1 members").arg(sghmbr))); return res; }
     // an entry with nothing in it only to close a spread recovery group (the drive gone quiet)
-    if (e.krc_.empty() && e.pln_.empty() && e.sel_.empty() && e.raw_.empty() && e.srh_.empty() && e.atc_.empty() && !(e.cls_ && x.rcv_) && !(e.upg_ && !x.nam()) && !yow) { res.msg_ = "an empty journal entry"; return res; }   // --upgrade's entry is its amendment and its cells
+    if (e.krc_.empty() && e.pln_.empty() && e.sel_.empty() && e.raw_.empty() && e.srh_.empty() && e.atc_.empty() && !(e.cls_ && x.rcv_) && !(e.upg_ && !x.nam()) && !yow && !xow) { res.msg_ = "an empty journal entry"; return res; }   // --upgrade's entry is its amendment and its cells
     if (e.atc_.size() > sghmbr) { stratazip::cod::put(res, stratazip::cod::cer("jrnlimrfs", QString("an attic segment holds 1 to %1 members").arg(sghmbr))); return res; }
     // The entry checked against the tree before anything is written, on a copy of the index:
     // what it would be after, for the commit's counts. Key records first: their locks, and the
@@ -10049,7 +10104,9 @@ stratazip::Archiver::jrnent(
     for (const jsel& s : e.sel_) ownof(s.ent_);
     if (e.huse_) { np.use_ = e.use_; np.huse_ = true; }  // Decide Late: the record of use rides in the amendment
     if (yow) { np.now_ = false; np.nwa_ = true; }         // R1e-2: --owners
-    const bool amd = e.huse_ || yow || np.ftr_[fmr] != x.prp_.ftr_[fmr] || np.ftr_[fmw] != x.prp_.ftr_[fmw] || np.ftr_[fmi] != x.prp_.ftr_[fmi];
+    np.exw_ = xow;
+    if (xow) { np.exc_ = exm_; np.exs_ = exz_; }          // R1f
+    const bool amd = e.huse_ || yow || xow || np.ftr_[fmr] != x.prp_.ftr_[fmr] || np.ftr_[fmw] != x.prp_.ftr_[fmw] || np.ftr_[fmi] != x.prp_.ftr_[fmi];
     if (amd) { np.has_ = true; if (!w.prop(np, false, true)) return undo(w.err); }
     {                                                     // the entry's cell record, its commit's cells (and the test hook's)
         std::vector<quint8> c;
@@ -10073,7 +10130,7 @@ stratazip::Archiver::jrnent(
     // one pool kept by the writing thread, not one made and torn down every commit (the
     // drive commits many times a second; datenc waits for its own tasks before it returns)
     static thread_local QThreadPool pol;
-    pol.setMaxThreadCount(jc.lvl_ >= 7 ? thrmem(nthr, jc.tmx_) : (jc.lvl_ >= 5 ? blkthr(nthr, x.blk_) : nthr));
+    pol.setMaxThreadCount(lvlthr(nthr, jc.lvl_, jc.tmx_, x.blk_));
     const encfn enc = [&jc, &hpc, &hpr](const quint8* p, size_t n, const stratazip::pic::geo& g) {
         if (!hstcur) return jc.blkenc(p, n, g);
         if (!g.oky) if (const auto c = hpc.find({hstcur, hstmo, quint64(n)}); c != hpc.end()) {   // coded already (the bit's trial), from these bytes
@@ -10341,6 +10398,7 @@ stratazip::Archiver::arcinfo(
      QIODevice&                                                 in
     ,QStringList&                                               out
     ,QByteArray*                                                jsn
+    ,const std::shared_ptr<sel::rng>&                           rg
 ) {
     rsl res;
     std::array<quint8, 10> h;
@@ -10362,7 +10420,8 @@ stratazip::Archiver::arcinfo(
     QString tail;
     quint64 etot = 0, ecnt = 0;
     QJsonArray mbs;
-    const Archiver dz;
+    Archiver dz;
+    if (rg) dz.setrng(rg);
     prp pp;                                               // the properties as the base has them
     int sov = 0, nrec = 0, celn = 0;
     quint64 celb = 0;
@@ -10465,6 +10524,8 @@ stratazip::Archiver::arcinfo(
     int flm = 0;                                          // file lists read from their recovery records
     QStringList cll;                                      // a later version's cells, by place and rule
     QString smi;                                          // the compaction summary, as a line
+    QStringList exn, exj;                                 // R1f: what a sync leaves out: escaped, and as it is
+    bool exh = false;                                     //   there is a list this reader has no key for
     if ((flg & flgdir) && !in.isSequential() && fm >= 11) {
         idx x;
         const qint64 sv = in.pos();
@@ -10472,6 +10533,11 @@ stratazip::Archiver::arcinfo(
             const int bad = pp.bad_; pp = x.prp_; pp.bad_ = std::max(bad, pp.bad_);
             atn = x.atn_;
             flm = x.hvm_;
+            dz.clmrd(in, x);
+            exh = pp.exs_;
+            std::vector<QByteArray> el = pp.exc_;
+            for (const auto& L : x.lks_) if (L.hex_) { exh = false; for (const QByteArray& p : L.exc_) if (std::find(el.begin(), el.end(), p) == el.end()) el.push_back(p); }
+            for (const QByteArray& p : el) { exn << escnam(p); exj << QString::fromUtf8(p); }
             for (const auto& [p, i] : x.atl_.byp_) { atl << QString::fromUtf8(p); if (x.ent_[i].m_.knd_ == mfil) atb += x.ent_[i].m_.siz_; }
             static const char* const rn[4] = {"carry", "drop", "keep-out", "must-read"};
             auto byr = [&](const std::vector<cel>& v, const QString& w) {
@@ -10510,6 +10576,8 @@ stratazip::Archiver::arcinfo(
                         .arg(pp.rcv_ >= 0 ? pp.rcv_ : 0).arg(pp.enc_ == 1 ? "UTF-8" : "as bytes");
         if (pp.amd_) l += QString("; amended by %1 journal entr%2").arg(pp.amd_).arg(pp.amd_ == 1 ? "y" : "ies");
         if (pp.now_) l += QStringLiteral("; owners kept out (--no-owners, when it was made or compacted; --owners with a sync or a compaction records them again)");   // R1e-2
+        if (!exn.isEmpty()) l += QString("; a sync leaves out %1 (--exclude; --no-exclude <glob> takes one back)").arg(exn.join(", "));   // R1f
+        if (exh) l += QStringLiteral("; what a sync leaves out is in a list under a lock not open here (-p, --key)");
         if (pp.unk_) l += QString("; %1 field(s) of a later version stepped over").arg(pp.unk_);
         if (!pp.ref_.empty()) {                           // the archives it is built on
             QStringList rl;
@@ -10688,6 +10756,8 @@ stratazip::Archiver::arcinfo(
             if (pp.rcv_ >= 0) po["recovery_percent"] = pp.rcv_;
             po["paths_utf8"] = pp.enc_ == 1;
             po["owners_kept_out"] = pp.now_;                // R1e-2
+            { QJsonArray ea; for (const QString& p : exj) ea.append(p); po["excluded"] = ea; }   // R1f
+            po["excluded_unread"] = exh;
             po["amendments"] = pp.amd_;
             po["unknown_fields"] = pp.unk_;
             if (!pp.ref_.empty()) {
@@ -10988,6 +11058,7 @@ stratazip::Archiver::prpnew(
     p.rcv_ = rcv_;
     p.enc_ = 1;
     p.now_ = nown_;                                      // R1e-2: made or compacted without owners: said, so later writers keep to it
+    p.exc_ = exm_; p.exs_ = exz_;                        // R1f
     return p;
 }
 
@@ -11030,7 +11101,7 @@ stratazip::Archiver::direnc(
     d = dsts();
     kst_ = kst();
     if (!QFileInfo(root).isDir()) { stratazip::cod::put(res, stratazip::cod::cer("srckndrfs", "not a directory: " + root)); return res; }
-    const int     nthr   = lvl_ >= 7 ? thrmem(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), tmx_) : (lvl_ >= 5 ? blkthr(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), size_t(blkkib_) * 1024) : (thr_ ? thr_ : std::max(1, QThread::idealThreadCount())));
+    const int     nthr   = lvlthr(thr_, lvl_, tmx_, size_t(blkkib_) * 1024);
     QThreadPool   pol;
     pol.setMaxThreadCount(nthr);
 
@@ -11172,7 +11243,7 @@ stratazip::Archiver::dirwrt(
     const fsrc src = [&](size_t k, quint64 o, quint8* p, qint64 n, QString& er) { return src0(gi(k), o, p, n, er); };
     const std::function<QString(size_t)> bad = [&](size_t k) { return bad0(gi(k)); };
     const std::function<qint64(size_t, quint8*, qint64)> pek = pek0 ? std::function<qint64(size_t, quint8*, qint64)>([&](size_t k, quint8* p, qint64 n) { return pek0(gi(k), p, n); }) : nullptr;
-    const int     nthr   = lvl_ >= 7 ? thrmem(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), tmx_) : (lvl_ >= 5 ? blkthr(thr_ ? thr_ : std::max(1, QThread::idealThreadCount()), size_t(blkkib_) * 1024) : (thr_ ? thr_ : std::max(1, QThread::idealThreadCount())));
+    const int     nthr   = lvlthr(thr_, lvl_, tmx_, size_t(blkkib_) * 1024);
     const size_t  blklen = size_t(blkkib_) * 1024;
     QThreadPool   pol;
     pol.setMaxThreadCount(nthr);
@@ -11539,6 +11610,7 @@ stratazip::Archiver::arccmp(
     Archiver z(c.lvl_, int(x.blk_ / 1024), thr_, x.rcv_);
     z.all_ = all_;
     z.nown_ = nownof(x.prp_);                             // --compact --no-owners; R1e-2: or the archive keeps them out
+    z.setexm(x.prp_.exc_, x.prp_.exs_, false);            // R1f
     z.grp_ = grp_;                                        //
     if (!rus_) z.rfs_ = rfs_;                             // the references carried, or, with --resolve-refs, none
     z.rfk_ = rfk_;
@@ -11736,7 +11808,9 @@ stratazip::Archiver::arccmp(
             std::vector<size_t> av;                       // the lock's attic, carried sealed again
             for (const auto& [p, i] : x.atl_.byp_) if (x.ent_[i].alk_ == int(li) && !atx.count({int(li), p})) av.push_back(i);
             const std::vector<const atced*> ad = atcadd(int(li));   // and what the keeper wrote afresh
-            if (keep.empty() && np == 0 && av.empty() && ad.empty()) { ++c.lkd_; continue; }
+            // R1f: no way in and no paths (rotated away): dropped, whatever is still in its attic: a sync both ways had left its
+            // records there, and the compaction was refused, so the old key's copies could never go
+            if (keep.empty() && np == 0) { ++c.lkd_; continue; }
             if (keep.empty()) return undo("the lock " + QString::fromUtf8(L.nam_) + " holds paths but has no way in left");
             je.krc_.emplace_back();
             const QString ke = sel::krcbld(rs.front(), keep, je.krc_.back());
@@ -12481,6 +12555,7 @@ stratazip::Archiver::arcslv(
     x.fmt_ = 11;
     x.blk_ = bkb * 1024;
     x.lim_ = quint32(blkcap(x.blk_, 11));   //
+    { prp bp; prpld(f, bp); x.prp_.now_ = bp.now_; x.prp_.exc_ = bp.exc_; x.prp_.exs_ = bp.exs_; }   // R1f: what the base says of later writers, before the journal amends it
     auto hdr = [&](qint64 pos, quint32& raw, quint32& enc, quint8& mod, quint32& crc) {
         std::array<quint8, rechdr> r;
         if (pos + qint64(rechdr) > len || !f.seek(pos) || rdful(f, r.data(), qint64(rechdr)) != qint64(rechdr)) return false;
@@ -12772,6 +12847,7 @@ stratazip::Archiver::arcslv(
     Archiver z(lvl_, int(bkb), thr_, rcv_);
     z.all_ = all_;
     z.nown_ = nownof(x.prp_);                             // R1e-2
+    z.setexm(x.prp_.exc_, x.prp_.exs_ && !x.lks_.empty(), false);   // R1f (a list under a lock goes with what is sealed)
     z.grp_ = grp_;                                        //
     if (!rus_) z.rfs_ = rfs_;                             // the references carried, or, with --resolve-refs, none
     z.rfk_ = rfk_;
@@ -14929,6 +15005,46 @@ stratazip::Archiver::clmget(const QByteArray& d) {
     return i == b.size() ? c : all;
 }
 
+// ---- R1f: what a sync leaves out ----
+
+QByteArray
+stratazip::Archiver::excnam(const sel::lid& l) { return ".stz-exc/" + QByteArray(reinterpret_cast<const char*>(l.data()), qsizetype(l.size())).toHex(); }
+
+QByteArray
+stratazip::Archiver::excput(const std::vector<QByteArray>& e) {
+    std::vector<quint8> o;
+    pvput(o, 1);
+    pvput(o, quint64(e.size()));
+    for (const QByteArray& p : e) { pvput(o, quint64(p.size())); o.insert(o.end(), p.begin(), p.end()); }
+    return QByteArray(reinterpret_cast<const char*>(o.data()), qsizetype(o.size()));
+}
+
+bool
+stratazip::Archiver::excget(const QByteArray& d, std::vector<QByteArray>& e) {
+    const quint8* b = reinterpret_cast<const quint8*>(d.constData());
+    const size_t m = size_t(d.size());
+    size_t i = 0;
+    quint64 v = 0, n = 0;
+    if (!pvget(b, m, i, v) || v != 1 || !pvget(b, m, i, n) || n > m) return false;
+    std::vector<QByteArray> r;
+    for (quint64 k = 0; k < n; ++k) {
+        quint64 l = 0;
+        if (!pvget(b, m, i, l) || l > m - i) return false;
+        r.emplace_back(reinterpret_cast<const char*>(b) + i, qsizetype(l));
+        i += size_t(l);
+    }
+    if (i != m) return false;
+    e = std::move(r);
+    return true;
+}
+
+// Half of what a properties record holds: its other fields, the names of an archive's references among them, fit beside it.
+bool
+stratazip::Archiver::excbig(const std::vector<QByteArray>& e) { return size_t(excput(e).size()) > prpmax / 2; }
+
+stratazip::Archiver::jmbr
+stratazip::Archiver::excmbr(const sel::lid& l, const QByteArray& d) { jmbr j = clmmbr(l, d); j.m_.pth_ = excnam(l); return j; }
+
 void
 stratazip::Archiver::clmrd(
      QIODevice&                                                 in
@@ -14939,7 +15055,16 @@ stratazip::Archiver::clmrd(
         idx::ilk& L = x.lks_[li];
         L.hcl_ = false;
         L.clm_.clear();
+        L.hex_ = false;
+        L.exc_.clear();
         if (!L.opn_) continue;
+        if (const auto k = x.atl_.byp_.find(excnam(L.id_)); k != x.atl_.byp_.end() && x.ent_[k->second].alk_ == int(li)) {   // R1f
+            const ient& e = x.ent_[k->second];
+            std::vector<quint8> v;
+            bcache c(quint64(4) << 20);
+            L.hex_ = e.m_.siz_ <= (quint64(64) << 20) && dirread(in, x, e, 0, e.m_.siz_, v, c).oky_ && v.size() == e.m_.siz_ && cryprm::sha256(v.data(), v.size()) == e.m_.sha_
+                  && excget(QByteArray(reinterpret_cast<const char*>(v.data()), qsizetype(v.size())), L.exc_);
+        }
         const auto i = x.atl_.byp_.find(clmnam(L.id_));
         if (i == x.atl_.byp_.end() || x.ent_[i->second].alk_ != int(li)) continue;
         const ient& e = x.ent_[i->second];
@@ -14953,6 +15078,14 @@ stratazip::Archiver::clmrd(
 }
 
 namespace {
+
+// An attic member's bytes from memory, at: how far it is read.
+qint64 memrd(const QByteArray& d, qint64& at, quint8* p, qint64 n) {
+    const qint64 k = std::max<qint64>(0, std::min<qint64>(n, d.size() - at));
+    if (k > 0) std::memcpy(p, d.constData() + at, size_t(k));
+    at += k;
+    return k;
+}
 
 // Is q p, or under it?
 bool pthin(const QByteArray& q, const QByteArray& p) { return p.isEmpty() || q == p || (q.size() > p.size() && q[p.size()] == '/' && q.startsWith(p)); }
@@ -15078,7 +15211,7 @@ stratazip::Archiver::arcsel(
     if (pth.empty()) { res.cod_ = "cmdargusg"; res.msg_ = "no paths to seal"; return res; }
     if (lck.isEmpty() || lck.size() > 64) { res.cod_ = "lcklimusg"; res.msg_ = "a lock's name is 1 to 64 bytes"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive; locks are for directory archives"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -15160,16 +15293,28 @@ stratazip::Archiver::arcsel(
         if (m.knd_ == mfil) { ++st.fil_; st.byt_ += m.siz_; } else if (m.knd_ == mdir) ++st.dir_; else ++st.lnk_;
     }
     const QByteArray cd = clmput(st.new_ ? clmadd(x, -1, cq) : clmadd(x, li, cq));
-    if (st.new_ || !x.lks_[size_t(li)].hcl_ || clmput(x.lks_[size_t(li)].clm_) != cd) js.atc_.push_back(clmmbr(js.lck_, cd));
+    std::vector<QByteArray> ad;                           // js.atc_'s bytes
+    if (st.new_ || !x.lks_[size_t(li)].hcl_ || clmput(x.lks_[size_t(li)].clm_) != cd) { js.atc_.push_back(clmmbr(js.lck_, cd)); ad.push_back(cd); }
+    // R1f: --seal .: what a sync leaves out is said under the lock from now on (what the properties said stays in the file until --compact, as
+    // the plain copies do)
+    Archiver kz(*this);
+    kz.exw_ = false;
+    if (std::find(cq.begin(), cq.end(), QByteArray()) != cq.end() && !x.prp_.exc_.empty()) {
+        std::vector<QByteArray> l = x.prp_.exc_;
+        if (!st.new_) for (const QByteArray& q : x.lks_[size_t(li)].exc_) if (std::find(l.begin(), l.end(), q) == l.end()) l.push_back(q);
+        ad.push_back(excput(l));
+        js.atc_.push_back(excmbr(js.lck_, ad.back()));
+        kz.setexm({}, true, true);
+    }
     if (js.ent_.empty() && js.atc_.empty()) { stratazip::cod::put(res, stratazip::cod::cer("selxstrfs", "everything is sealed under " + QString::fromUtf8(lck) + " already, and what comes later is to be")); return res; }
     e.sel_.push_back(std::move(js));
     // The data: each plain file read through the index, from a handle of its own.
     bcache cch(quint64(64) << 20);
     size_t ci = size_t(-1);
     quint64 co = 0;
-    qint64 cc = 0;
+    std::map<size_t, qint64> cc;
     const jsrc src = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
-        if (part == -3) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
+        if (part == -3 && i < ad.size()) return memrd(ad[i], cc[i], p, n);   // R1e-1
         if (part != 0 || i >= sl.size()) return -1;
         if (i != ci) { ci = i; co = 0; }
         std::vector<quint8> v;
@@ -15186,7 +15331,7 @@ stratazip::Archiver::arcsel(
         if (!v.empty()) std::memcpy(p, v.data(), v.size());
         return qint64(v.size());
     };
-    return jrnent(f, x, e, src, &st.cmt_);
+    return kz.jrnent(f, x, e, src, &st.cmt_);
 }
 
 stratazip::Archiver::rsl
@@ -15201,7 +15346,7 @@ stratazip::Archiver::arcuns(
     st = sels();
     if (pth.empty()) { res.cod_ = "cmdargusg"; res.msg_ = "no paths to unseal"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -15292,7 +15437,7 @@ stratazip::Archiver::arcrlk(
     rsl res;
     if (pwds.empty() && pubs.empty()) { res.cod_ = "keymisrfs"; res.msg_ = "--relock adds a way in: a password (--add-password) or a public key (--to)"; return res; }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -15363,7 +15508,9 @@ stratazip::Archiver::dirsel(
     auto undo = [&](const QString& why) { t.close(); QFile::remove(tmp); stratazip::cod::put(res, why); return res; };
     {
         dsts d0;
-        const rsl r = dirwrt({}, fsrc(), [](size_t) { return QString(); }, nullptr, t, d0, {}, true);
+        Archiver kb(*this);
+        kb.setexm({}, !exm_.empty(), false);              // R1f: what is left out is said under the lock; in clear, only that something is
+        const rsl r = kb.dirwrt({}, fsrc(), [](size_t) { return QString(); }, nullptr, t, d0, {}, true);
         if (!r.oky_) return undo(stratazip::cod::txt(r));
     }
     if (!t.flush()) return undo("cannot write " + tmp);
@@ -15388,8 +15535,9 @@ stratazip::Archiver::dirsel(
     // data as the earlier, as direnc does).
     std::set<QByteArray> seen;
     QFile cf;
-    const QByteArray cd = clmput({QByteArray()});         // R1e-1: the lock is for everything
-    qint64 cc = 0;
+    std::vector<QByteArray> cd{clmput({QByteArray()})};   // R1e-1: the lock is for everything
+    if (!exm_.empty()) cd.push_back(excput(exm_));        // R1f: and what a sync leaves out
+    std::map<size_t, qint64> cc;
     for (size_t a = 0; a < m.size() || a == 0; a += sghmbr) {
         const size_t b = std::min(m.size(), a + sghmbr);
         jent je;
@@ -15407,13 +15555,13 @@ stratazip::Archiver::dirsel(
             js.ent_.push_back(j);
             fi2.push_back(i);
         }
-        if (a == 0) js.atc_.push_back(clmmbr(lid, cd));
+        if (a == 0) { js.atc_.push_back(clmmbr(lid, cd[0])); if (cd.size() > 1) js.atc_.push_back(excmbr(lid, cd[1])); }
         if (js.ent_.empty() && js.atc_.empty()) { je.sel_.clear(); }
         else je.sel_.push_back(std::move(js));
         if (je.sel_.empty() && je.krc_.empty()) break;
         size_t ci = size_t(-1);
         const jsrc rd = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
-            if (part == -3) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
+            if (part == -3 && i < cd.size()) return memrd(cd[i], cc[i], p, n);   // R1e-1
             if (i != ci) {
                 cf.close();
                 ci = i;
@@ -15458,7 +15606,7 @@ stratazip::Archiver::arcsgn(
 ) const {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": signatures are for directory archives"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     return arcsgn(f, ks);
@@ -15650,7 +15798,7 @@ stratazip::Archiver::arcrvk(
     rsl res;
     if (!rpw && kids.empty()) { res.cod_ = "keymisrfs"; res.msg_ = "--relock --remove-password or --remove-key <key id or public key>: which way to remove"; return res; }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -15708,7 +15856,7 @@ stratazip::Archiver::arcrot(
     st = sels();
     if (pwds.empty() && pubs.empty()) { res.cod_ = "keymisrfs"; res.msg_ = "--rotate makes a new key: give its ways in (--add-password, --to)"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -15754,15 +15902,18 @@ stratazip::Archiver::arcrot(
         else if (!(ke = sel::rvkmak(rs.front(), L.opn_->key_.dat(), ids, e.krc_.back(), &vw)).isEmpty()) { stratazip::cod::put(res, ke); return res; }
     }
     const h256 emp = cryprm::sha256(nullptr, 0);
-    const QByteArray cd = clmput(L.clm_);                 // R1e-1: what the old lock is for, the new one is; the old one for nothing
-    if (!pl.empty() || L.hcl_) {
+    std::vector<QByteArray> ad;                           // nw.atc_'s bytes
+    if (!pl.empty() || L.hcl_ || L.hex_) {
         jsel od, nw;
-        if (L.hcl_) {
+        auto mov = [&](const QByteArray& was, jmbr now, const QByteArray& d) {   // a word of the old lock's: the new one's
             jmbr t;
-            t.jk_ = jdel; t.m_.pth_ = clmnam(L.id_); t.m_.knd_ = mfil;
+            t.jk_ = jdel; t.m_.pth_ = was; t.m_.knd_ = mfil;
             od.atc_.push_back(t);
-            nw.atc_.push_back(clmmbr(nid, cd));
-        }
+            nw.atc_.push_back(std::move(now));
+            ad.push_back(d);
+        };
+        if (L.hcl_) { const QByteArray d = clmput(L.clm_); mov(clmnam(L.id_), clmmbr(nid, d), d); }   // R1e-1: what the old lock is for, the new one is; the old one for nothing
+        if (L.hex_) { const QByteArray d = excput(L.exc_); mov(excnam(L.id_), excmbr(nid, d), d); }   // R1f
         od.lck_ = L.id_;
         nw.opn_ = o;
         nw.lck_ = nid;
@@ -15786,9 +15937,9 @@ stratazip::Archiver::arcrot(
     bcache cch(quint64(64) << 20);
     size_t ci = size_t(-1);
     quint64 co = 0;
-    qint64 cc = 0;
+    std::map<size_t, qint64> cc;
     const jsrc src = [&](int part, size_t i, quint8* p, qint64 n) -> qint64 {
-        if (part == -4) { const qint64 k = std::min<qint64>(n, cd.size() - cc); if (k > 0) std::memcpy(p, cd.constData() + cc, size_t(k)); cc += std::max<qint64>(k, 0); return std::max<qint64>(k, 0); }   // R1e-1
+        if (part == -4 && i < ad.size()) return memrd(ad[i], cc[i], p, n);   // R1e-1
         if (part != 1 || i >= pl.size()) return -1;
         if (i != ci) { ci = i; co = 0; }
         std::vector<quint8> v;
@@ -16453,7 +16604,7 @@ stratazip::Archiver::rsl
 stratazip::Archiver::arcupg(const QString& arc) const {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + ": " + stratazip::plt::qtwhy(f)); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + ": " + stratazip::plt::qtwhy(f)); return res; }
     if (arckind(f) != 2) { res.cod_ = "arckndrfs"; stratazip::cod::put(res, arc + ": not a directory archive"); return res; }
     if (!jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     idx x;
@@ -16619,6 +16770,10 @@ void
 stratazip::Archiver::setexc(const QStringList& g) {
     exc_.clear();
     for (const QString& p : g) exc_.emplace_back(QRegularExpression::wildcardToRegularExpression(p));
+    std::vector<QByteArray> e;                            // R1f: remembered, each once
+    for (const QString& p : g) if (const QByteArray b = p.toUtf8(); std::find(e.begin(), e.end(), b) == e.end()) e.push_back(b);
+    if (excbig(e)) e.clear();                             //   but for a list too long (the caller says so)
+    setexm(e, false, false);
 }
 
 QString
@@ -16626,7 +16781,7 @@ stratazip::Archiver::rbrun(const QString& tmp) const {
     const QByteArray fl = stratazip::tst::env("STRATAZIP_RBFLIP");          // a test switch: one byte of the new archive flipped before the read-back
     if (!fl.isEmpty()) {
         QFile f(tmp);
-        if (f.open(QIODevice::ReadWrite) && f.size() > 0) {
+        if (f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) && f.size() > 0) {
             const qint64 n = std::min(fl.toLongLong(), f.size() - 1);
             char c = 0;
             if (f.seek(n) && f.getChar(&c) && f.seek(n)) f.putChar(char(c ^ 0x10));

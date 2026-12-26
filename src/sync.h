@@ -93,7 +93,8 @@ public:
         bool                                                       pol_        = false;   // M1a: --poll, --watch by a pass every interval (a Mac always; Linux on a network or FUSE mount)
         bool                                                       pok_        = false;   // --plain-ok: sync though a new path could go in clear (a lock not open, or none that is for it); was: though locks the archive has are not open
         char                                                       prf_        = 'n';     // a conflict's winner: n newer, l the folder (local), a the archive
-        QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path
+        QStringList                                                exc_;                  // --exclude: glob patterns, of a name or a path; R1f: added to what the archive remembers
+        QStringList                                                nex_;                  // R1f: --no-exclude: patterns it is to forget, as it remembers them
         QByteArray                                                 tlk_;                  // R1e-1: --lock: the lock new paths go under that no lock is for
         quint64                                                    pmn_        = quint64(1) << 20;   // --patch-min: a changed file this large is tried as a patch
         quint64                                                    gmn_        = 1024;    // 1.2.1: a file that only grew, from this size on, gets the shortcut (its new bytes one run) whatever --patch-min says: below 1 KiB a new run can cost more than coding the file again (measured on 1.2, and on 1.3's line, where a file coded whole is coded after its earlier version: there the shortcut chiefly saves the time of reading that version)
@@ -158,6 +159,12 @@ public:
         bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
         quint64                                                    icm_        = 0;       // R1a-3 (item 10): the search index's own commit after it (0: none)
         QString                                                    sgx_;                  // R1a-3: a signature its compaction dropped (cmps::sgx_)
+        // R1f: what the archive remembers to leave out
+        QStringList                                                exa_;                  // patterns it did not have, remembered now
+        QStringList                                                exr_;                  //   forgotten now
+        QStringList                                                exl_;                  //   all this pass kept to
+        bool                                                       exb_        = false;   //   too long a list to remember: kept to in this pass alone
+        int                                                        exd_        = 0;       //   folders the archive no longer has, kept in the folder for what is left out in them
     };
 
     // ---- One pass ----

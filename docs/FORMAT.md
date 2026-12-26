@@ -141,6 +141,7 @@ below). The tags of 1.2:
 | 8 | 1 | how paths are encoded: 1, UTF-8 expected |
 | 10 | any | the references: a count (up to 255), then for each its content fingerprint (32: SHA-256 of `hhhssscordatzipv11 tree\n` and, in path order, each file's `F`, path, 0, size (8) and SHA-256, each link's `L`, path, 0, target, 0, the same at any level and through compaction) and its name (varint length, UTF-8) |
 | 11 | 1 | (1.3) **owners kept out**: 1, a writer records no owner (list tag 1, below) for what it writes, and gives none to what has none; 0, or no such field, it may. Written in the base by `--no-owners` when an archive is made or compacted, carried by 1.3's compactions, and set to 0 by an entry's amendment or a compaction with `--owners`. It says what was meant; members recorded with an owner before it keep theirs until a compaction. 1.2 does not know it: its drive records owners as before, and its compaction drops the field |
+| 12 | any | (1.3) **what a sync leaves out** (`--exclude`): one byte, 1 where a list of it is in a lock's attic (`.stz-exc/`, below), else 0; then the list: a version (varint, 1), a count (varint), and each pattern's length (varint) and bytes (UTF-8, a glob as `--exclude` takes it), in the order they were given. A writer keeps it to 32 KiB. Written in the base by `-c --exclude`; an entry's amendment holds the whole list afresh, so the last one read is the archive's. A sync, `--watch` and `--merge` keep to it; one that finds the byte 1 and can read no list, or a list of a version it does not know, writes nothing. The drive writes what matches it all the same, and says so. 1.2 does not know it: it leaves out only what it is told to each time, and its compaction drops the field |
 | 9 | any | the record of use, in a journal entry's amendment only: a count, then for each data record read its segment and record numbers (in the order a reader meets them) and a temperature 0 to 65,535 (varints). No names, no times, no sealed segment. Optional: a reader may ignore it. |
 
 The two copies are the same bytes. A reader takes the first copy whose CRC passes and whose fields
@@ -658,6 +659,7 @@ of its own, a room:
 | `.stz-shard/` | a shard catalog | `.stz-shard/route` (the feature bits, above) |
 | `.stz-wtr/` | the writer table (1.3) | `.stz-wtr/<index>`: a writer's id, the highest count it had reached and its label, written by a compaction into the base (Names and time, above) |
 | `.stz-clm/` | a lock (1.3) | `.stz-clm/<lock id in hex>`, in that lock's own attic, sealed under it: what the lock is for (What a lock is for, below) |
+| `.stz-exc/` | a lock (1.3) | `.stz-exc/<lock id in hex>`, in that lock's own attic, sealed under it: what a sync leaves out, the list as in the properties' field 12, where everything in the archive is under a lock. Field 12 then says only that there is one, its own list empty. `--seal .` moves it there and `--rotate` takes it to the new lock |
 | `.stz-tst/` | StrataZip's self-test only | a room "from the future", registered under each rule in turn; never in an archive a user makes |
 
 A later version adds rooms of its own, each named `.stz-` and three letters, lists it here, and

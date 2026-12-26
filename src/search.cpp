@@ -769,7 +769,7 @@ S::upd(
 ) {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + f.errorString()); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " to write: " + f.errorString()); return res; }
     if (!Z::jrnlck(f)) { stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); return res; }
     Z::idx x;
     res = z.idxopn(f, x);

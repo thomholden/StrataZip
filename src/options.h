@@ -163,8 +163,10 @@ inline constexpr opt opts[] = {
         "recovery records, 0 to 100 (default 0): with one, --repair mends a damaged byte to the original; without, damage is found "
         "and said, no writer touches the archive, --salvage keeps the rest. An archive keeps the percentage it was made with."},
     {"--from", "<archive>", "c:d", "the archive this one replaces, for speed: what has not changed is copied from it."},
-    {"--exclude", "<glob>", "c:d c:s c:h SY WA", "leave out what matches a name or a path (a folder and all under it); repeatable."},
+    {"--exclude", "<glob>", "c:d c:s c:h SY WA", "leave out what matches a name or a path (a folder and all under it); repeatable. The archive "
+        "remembers it: every later sync keeps to it, from any folder (--info lists what it remembers). What is in it already stays."},
     {"--exclude-from", "<file>", "c:d c:s c:h SY WA", "the same, one glob a line."},
+    {"--no-exclude", "<glob>", "SY", "take back one the archive remembers, given as it lists it; repeatable."},
     {"--no-owners", nullptr, "c:d c:s c:h SY WA MG C SAL s u O D",
         "no owners in what it writes. (-c and a one-way sync record each path's owner, the user's and the group's name with it, and a "
         "sync adds them to files archived without; what a sync both ways writes later has none.) An archive made or compacted with it "
@@ -274,7 +276,7 @@ inline constexpr opt opts[] = {
     // every command
     {"-j", "<threads>", "*", "worker threads, at most (default 0: all).", "", "", "every command"},
     {"--memory", "<size>", "*",
-        "the memory budget, for making and reading alike (MiB, or with K, M, G or T: --memory=12G); otherwise what the system says is available."},
+        "the memory budget (MiB, or with K, M, G or T: --memory=12G); otherwise what the system says is available, or a container's limit. Making keeps to it: at levels 7 to 10 with smaller tables, for a file up to a few percent larger. Reading takes fewer threads, but at least what one block needs."},
     {"--strict", nullptr, "*", "refuse, writing nothing, where something would be omitted."},
     {"-q --quiet", nullptr, "*", "no report. What was omitted, and every line with a code, is still said."},
 };

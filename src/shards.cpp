@@ -147,7 +147,7 @@ Z::rsl catwrt(Z& z, const QString& arc, const cat& c) {
         if (!sv.commit()) { res.cod_ = "arcunwfal"; stratazip::cod::put(res, "cannot write " + arc + ": " + sv.errorString()); return res; }
     }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite) || !Z::jrnlck(f)) { if (f.isOpen()) stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); else { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " for writing: " + f.errorString()); } return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !Z::jrnlck(f)) { if (f.isOpen()) stratazip::cod::put(res, stratazip::cod::cer("arcbsyrfs", "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)")); else { res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot open " + arc + " for writing: " + f.errorString()); } return res; }
     Z::idx x;
     const Z::rsl r0 = z.idxopn(f, x);
     if (!r0.oky_) { stratazip::cod::put(res, arc + ": " + r0.msg_); return res; }

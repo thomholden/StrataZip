@@ -279,12 +279,16 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **A name that is not UTF-8 is kept.** Linux lets a name be any bytes; one in Latin-1, from an old disk or a Windows share, was left out and named
   since 1.2.1 (and left out without a word before). It goes in as its bytes now, through `-c`, `--sync`, the drive and the rest, and comes out as
   it was; listings show the bytes as `\xe9`. The first one put into an archive is said: StrataZip 1.2 refuses an archive that holds one, for it would
-  write the name out as another. `--strict` and `--format 9` leave such names out, named. Archives and folders on the command line can have such names too.
+  write the name out as another. `--strict` refuses to put one in, and `--format 9` leaves them out, named. Archives and folders on the command line can have such names too.
 - **`--search` prints a name as the other listings do**, control characters escaped: one could make the terminal show another.
 - **An archive mended from another copy of it.** `--repair bad.stz mended.stz --with other.stz` takes what is damaged from a copy, a replica, the
   backup before it or one made since, given once or more. Only bytes the other archive proves by its own hashes are taken; the other may be
   damaged too, elsewhere. Of 3,000 pairs of small archives, both damaged at random in one to four places and one to three, 2,911 came back byte
-  for byte, and the other 89 were said not to be whole. `--salvage --with` takes whole files by their SHA-256 from any archive that holds them.
+  for byte, and the other 89 were said not to be whole. A newest commit whose own records are gone, or an
+  archive cut short, reads as a write that was cut short; the copy gives its commits back, and `--repair`, `-v` and `--info` no longer say that
+  nothing is lost there, for they can't know. With recovery records (`-r`) they do: a newest commit both of
+  whose records were damaged was passed over, `-v` saying OK and `--repair` that it found nothing, in every release since 1.2.0; it comes back now, byte
+  for byte. A command that cuts such bytes off before it writes says so. `--salvage --with` takes whole files by their SHA-256 from any archive that holds them.
 - **`--repair --in-place`** mends an archive under its own name: a copy is mended, read back whole, and takes the name by one rename. The
   damaged one is kept beside it for 30 days (`--keep-damaged`). What cannot be mended whole is left as it was.
 - **A sync can look after its archive.** `--verify-every 7d` with `--sync` or `--watch` checks every byte of the archive against its hashes when

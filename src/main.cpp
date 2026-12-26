@@ -377,10 +377,11 @@ hlpall() {
         << "  3 done, but the archive needs --repair: a commit, the properties or a record header was read from\n"
         << "  its copy, or damage was mended in memory from the recovery records, and nothing is lost;\n"
         << "  4 done, but not whole: something omitted and named on stderr (a file it cannot read or make,\n"
-        << "  one that changed while read, a mount not entered, a name that is not UTF-8, a folder it cannot\n"
-        << "  open, a lock not open or of a later version, a member a later version must read, a shard of a\n"
-        << "  catalog not found or not the one listed, paths a route sends to a shard that no longer holds\n"
-        << "  them, files a search could not reach, a signature a compaction was not asked to renew)\n";
+        << "  one that changed while read, a mount not entered, a folder it cannot open, with --format 9 a\n"
+        << "  name that is not UTF-8, a lock not open or of a later version, a member a later version must\n"
+        << "  read, a shard of a catalog not found or not the one listed, paths a route sends to a shard that\n"
+        << "  no longer holds them, files a search could not reach, a signature a compaction was not asked to\n"
+        << "  renew)\n";
 }
 
 // One round trip, reported. Returns false on any mismatch.
@@ -8638,7 +8639,8 @@ mainrun(int argc, char* argv[]) {
     std::optional<Zc::ckpon> pre;
     if (static const QStringList now = {"L", "S", "D", "d", "g", "SR", "SM"}; now.contains(mod)) pre.emplace();
     if (static const QStringList rd = {"d", "g", "L", "v", "S", "SR", "SM", "D", "i", "LG", "VR", "x", "SAL", "c", "Y", "V"}; rd.contains(mod) || (mod == "M" && !mo.rw))
-        stratazip::stt::say() = [&](const QString& t) { sayout(err, "cmtoldwrn", t + ": what is read here is that copy's"); };
+        stratazip::stt::say() = [&](const QString& t) { sayout(err, "cmtoldwrn", t + ": what is read here ends at that commit"); };
+    if (mod != "M") stratazip::stt::cutn() = [&](const QString& a, qint64 n, quint64 k) { sayout(err, "jrntrnnte", QString("%1: %2 bytes past commit #%3, which no commit accounted for, are cut off before this one is written").arg(a).arg(n).arg(k)); };   //
     // what this run's commits say of themselves; the author and the agent from the environment where not given
     {
         const bool ga = gvo("--author"), gg = gvo("--agent");
@@ -10802,7 +10804,7 @@ mainrun(int argc, char* argv[]) {
             const char* vcd = r.oky_ ? (nrp1 ? "arcdmgrpr" : nullptr) : r.cod_;
             out << p << ": " << (r.oky_ ? (nrp1 ? "NEEDS REPAIR, " : "OK, ") + stratazip::cod::cln(what) : "FAIL " + stratazip::cod::cln(r.msg_)) << (vcd ? stratazip::cod::tag(vcd) : QString()) << "\n";
             // R1f (24 December): a torn tail said by -v too, as --info says it: what was cut short was never committed, so it is no fault
-            if (!trn.isEmpty()) { out.flush(); say("jrntrnnte", p + ": " + trn + ": a write cut short before its commit; nothing that was committed is lost"); }
+            if (!trn.isEmpty()) { out.flush(); say("jrntrnnte", p + ": " + trn + ": what a write cut short before its commit leaves, or a newest commit damaged past reading (--log says which is the last one here)"); }
             ok = ok && r.oky_;
             nrp = nrp || nrp1;
             nrp1 = false;
@@ -10815,7 +10817,7 @@ mainrun(int argc, char* argv[]) {
         stratazip::Archiver::inps s;
         const stratazip::Archiver::rsl r = zip.arcinp(pos[0], wth, kep, s);
         if (!r.oky_) return rerr(r, r.msg_, 1);
-        if (s.non_) out << pos[0] << ": nothing is damaged; left as it is\n";
+        if (s.non_) out << pos[0] << ": " << (s.say_.isEmpty() ? QStringLiteral("nothing is damaged; left as it is") : s.say_) << "\n";
         else out << pos[0] << ": mended in place, and read back whole: " << s.say_ << "\n"
                  << (s.kpt_.isEmpty() ? QStringLiteral("the damaged one is not kept (--keep-damaged 0)")
                                       : "the damaged one is kept as " + s.kpt_ + " until " + QDate::currentDate().addDays(kep / 86400 + 1).toString(Qt::ISODate) + " (after that a later --in-place of this archive removes it; it can go sooner)") << "\n";

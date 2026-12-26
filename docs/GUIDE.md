@@ -1233,10 +1233,11 @@ exit status: one table for every command; each message on stderr ends with its c
   3 done, but the archive needs --repair: a commit, the properties or a record header was read from
   its copy, or damage was mended in memory from the recovery records, and nothing is lost;
   4 done, but not whole: something omitted and named on stderr (a file it cannot read or make,
-  one that changed while read, a mount not entered, a name that is not UTF-8, a folder it cannot
-  open, a lock not open or of a later version, a member a later version must read, a shard of a
-  catalog not found or not the one listed, paths a route sends to a shard that no longer holds
-  them, files a search could not reach, a signature a compaction was not asked to renew)
+  one that changed while read, a mount not entered, a folder it cannot open, with --format 9 a
+  name that is not UTF-8, a lock not open or of a later version, a member a later version must
+  read, a shard of a catalog not found or not the one listed, paths a route sends to a shard that
+  no longer holds them, files a search could not reach, a signature a compaction was not asked to
+  renew)
 ```
 
 <!-- codes -->
@@ -1282,8 +1283,8 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `cmtdfrrfs` | REFUSED-DIFFERENT-COMMIT | 2 | --expect-commit: the archive's commit of that number is not the one expected (another history, or a copy rolled back and written again) | check where the archive came from; the number and commit you expected are the last ones you trusted |
 | `cmtmisfal` | FAILED-MISSING-COMMIT | 1 | --log <archive> <path>: no commit the archive holds touched that path | --list shows what it holds; a compaction starts the history again |
 | `cmtmisrfs` | REFUSED-MISSING-COMMIT | 2 | there is no such commit in the archive: nothing done | --log lists the commits it holds |
-| `cmtoldrfs` | REFUSED-OLDER-COMMIT | 2 | the archive has come less far than it had (as --expect-commit says, as this machine remembers it, or as a watch wrote it): an older copy was put in its place | check where the archive came from: nothing was read or written. --accept-older goes on from the older one |
-| `cmtoldwrn` | WARNING-OLDER-COMMIT | 0 | the archive read has come less far than this machine left it at that path: an older copy was put in its place (said once) | put the newer one back if it was not meant; a command that writes into it refuses until --accept-older |
+| `cmtoldrfs` | REFUSED-OLDER-COMMIT | 2 | the archive has come less far than it had (as --expect-commit says, as this machine remembers it, or as a watch wrote it): an older copy was put in its place, or its end is damaged (the message says which) | check where the archive came from: nothing was written. A damaged end: --repair --with a copy. --accept-older goes on from this one |
+| `cmtoldwrn` | WARNING-OLDER-COMMIT | 0 | the archive read has come less far than this machine left it at that path: an older copy was put in its place, or its end is damaged (said once) | put the newer one back if it was not meant, or --repair --with a copy; a command that writes into it refuses until --accept-older |
 | `cmtunwfal` | FAILED-UNWRITABLE-COMMIT | 1 | a commit could not be written; the archive holds the one before it | check the disk; what was written since is in the mount's log |
 | `cmtwrgnte` | NOTE-WRONG-COMMIT | 0 | the archive's newest commit index does not match its tree (a writer's wrong word): opened by the whole replay instead | nothing to do; --compact writes it again |
 | `ctlcnxfal` | FAILED-CONNECTION-CONTROL | 1 | the drive's control socket did not answer the command | check the mount is still running; run it again |
@@ -1318,7 +1319,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `jrndmgrpr` | REPAIR-DAMAGED-JOURNAL | 3 | the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it | --repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads |
 | `jrnlimrfs` | REFUSED-LIMIT-JOURNAL | 2 | a journal entry would hold more than it can (members, or its header's size): nothing written | write fewer paths at once |
 | `jrnprtnte` | NOTE-PARTIAL-JOURNAL | 0 | an archive not opened for some days, on a slow disk or a cloud mount: its older commits are due to be read again, and a command's second was not enough for all of them | nothing to do: the commands after it go on; -v reads all of it now |
-| `jrntrnnte` | NOTE-TRUNCATED-JOURNAL | 0 | a write to the archive was cut short before its commit (a crash, a full disk): what it had written lies past the last commit, and -v names it | nothing to do: nothing committed is lost, and the next writer cuts it |
+| `jrntrnnte` | NOTE-TRUNCATED-JOURNAL | 0 | bytes past the last commit that no commit accounts for: a write cut short before its commit (a crash, a full disk), or a newest commit whose own records are damaged past reading, which leaves the same | after a crash nothing: nothing committed is lost, and the next writer cuts it. If --log ends sooner than it did, --repair --with a copy of the archive |
 | `keykndrfs` | REFUSED-KIND-KEY | 2 | the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half | give the signer's .pub file of the hcy4pub kind |
 | `keymisrfs` | REFUSED-MISSING-KEY | 2 | a password or key the command needs was not given: a new lock's ways in, a way to add, a password file's line, or a terminal to ask on | give -p (or --pwfile), --key or --to as the message says |
 | `keymlfrfs` | REFUSED-MALFORMED-KEY | 2 | a key given is not well formed: a public key, a paper key, a secret key file or a key id that does not read as one | check the key's text or file; a paper key has 56 letters and a checksum |
@@ -1356,8 +1357,8 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `namfldnte` | NOTE-FOLDED-NAME | 0 | pairs of names in the tree that a file system ignoring case, Unicode form or trailing dots would take for one: the archive keeps both | rename one to keep both everywhere |
 | `namfldrfs` | REFUSED-FOLDED-NAME | 2 | two names in the archive that this folder's file system takes for one | extract into a folder on a file system that keeps both (ext4, a case-sensitive APFS volume) |
 | `namunsrfs` | REFUSED-UNSAFE-NAME | 2 | a name this command would write holds what it cannot keep (a line break): nothing done | rename it |
-| `namutfnte` | NOTE-NOT-UTF8-NAME | 0 | the archive now holds a name that is not valid UTF-8 (or begins with a byte order mark), kept as its bytes: StrataZip 1.2 and earlier refuse such an archive, for they would write the name out as another (said once) | nothing, unless an older StrataZip must read it: then --strict, and rename what it names |
-| `namutfomt` | OMITTED-NOT-UTF8-NAME | 4 | a name that is not valid UTF-8 (or begins with a byte order mark), left out with --strict or --format 9: an archive that holds it is one an older StrataZip refuses | rename it, or leave --strict out |
+| `namutfnte` | NOTE-NOT-UTF8-NAME | 0 | the archive now holds a name that is not valid UTF-8 (or begins with a byte order mark), kept as its bytes: StrataZip 1.2 and earlier refuse such an archive, for they would write the name out as another (said once) | nothing, unless an older StrataZip must read it: then --strict, which refuses, and rename what it names |
+| `namutfomt` | OMITTED-NOT-UTF8-NAME | 4 | a name that is not valid UTF-8 (or begins with a byte order mark), left out with --format 9, which an older StrataZip reads; with --strict nothing is written | rename it, or leave --strict or --format 9 out |
 | `optcmbusg` | USAGE-COMBINATION-OPTION | 2 | an option that does not go with this command, or with another option given: nothing done | the line says what it goes with |
 | `optmisusg` | USAGE-MISSING-OPTION | 2 | the command needs an option that was not given: nothing done | give it (the line names it) |
 | `optmnyusg` | USAGE-MANY-OPTION | 2 | an option given more times than the command takes it: nothing done | give it once (--diff takes --at twice: the old side's, then the new side's) |

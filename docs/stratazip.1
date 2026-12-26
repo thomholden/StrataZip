@@ -492,10 +492,11 @@ exit status: one table for every command; each message on stderr ends with its c
   3 done, but the archive needs \-\-repair: a commit, the properties or a record header was read from
   its copy, or damage was mended in memory from the recovery records, and nothing is lost;
   4 done, but not whole: something omitted and named on stderr (a file it cannot read or make,
-  one that changed while read, a mount not entered, a name that is not UTF\-8, a folder it cannot
-  open, a lock not open or of a later version, a member a later version must read, a shard of a
-  catalog not found or not the one listed, paths a route sends to a shard that no longer holds
-  them, files a search could not reach, a signature a compaction was not asked to renew)
+  one that changed while read, a mount not entered, a folder it cannot open, with \-\-format 9 a
+  name that is not UTF\-8, a lock not open or of a later version, a member a later version must
+  read, a shard of a catalog not found or not the one listed, paths a route sends to a shard that
+  no longer holds them, files a search could not reach, a signature a compaction was not asked to
+  renew)
 .ft R
 .fi
 .SH EXAMPLES

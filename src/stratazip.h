@@ -278,7 +278,7 @@ public:
     // --with. What is damaged in io (a file it can write) taken from another archive that holds the same
     // bytes: the same archive kept elsewhere (a copy, a replica, an older or a later state of it), at the same place; else any archive
     // that holds the same record. Only from a part of it that its own hashes prove. reg: places mended, byt: bytes; how: what it is to io.
-    struct                                          twst { int reg_ = 0; quint64 byt_ = 0; QString how_; };
+    struct                                          twst { int reg_ = 0; quint64 byt_ = 0; QString how_; quint64 tkf_ = 0, tkl_ = 0; quint64 ltr_ = 0, ltl_ = 0, dmf_ = 0, dml_ = 0; };   // commits taken where io's end could not be read (first, last); commits the twin has past a whole end, not taken (how many, the last); those damaged in the twin too (first, last)
     static rsl                                      arctwn(
          QIODevice&                                                 io
         ,const QString&                                             twin

@@ -3555,13 +3555,13 @@ spdshp(size_t len, int pct) {
 // the group's shards are checked by their CRCs and the lost ones rebuilt. out is the record as it was
 // written (header and payload); false if there is none, or too much is lost. Nothing is written.
 bool
-hvymnd(QIODevice& in, qint64 rec, std::vector<quint8>& out, bool cov = false) {   // cov: from any recovery record whose group holds it (-r's), for one that reads as the end, or the attic's, and is not
+hvymnd(QIODevice& in, qint64 rec, std::vector<quint8>& out, bool cov = false, qint64 upt = -1) {   // cov: from any recovery record whose group holds it (-r's), for one that reads as the end, or the attic's, and is not
     if (in.isSequential()) return false;
-    const qint64 len = in.size(), chk = 1 << 22;
+    const qint64 len = in.size(), chk = 1 << 22, sto = upt < 0 ? len : std::min(upt, len);   // upt: a record found by its head before that, and no further
     std::vector<quint8> b(size_t(chk) + 3);
-    for (qint64 st = rec; st < len; st += chk) {
+    for (qint64 st = rec; st < sto; st += chk) {
         if (!in.seek(st)) return false;
-        const qint64 n = rdful(in, b.data(), std::min<qint64>(chk + 3, len - st));
+        const qint64 n = rdful(in, b.data(), std::min<qint64>(chk + 3, sto - st));
         for (qint64 i = 0; i + 26 <= n && i < chk; ++i) {
             if (b[size_t(i)] != 'H' || std::memcmp(&b[size_t(i)], rcvmag, 4) || (cov ? rd64(&b[size_t(i) + 4]) > quint64(rec) : rd64(&b[size_t(i) + 4]) != quint64(rec))) continue;
             const qint64 at = qint64(rd64(&b[size_t(i) + 4]));      // where its group begins: at the record, or before it (cov)
@@ -6307,6 +6307,44 @@ cmtscn(QIODevice& in, qint64 from, qint64 to) {
     return out;
 }
 
+// a commit both of whose records are damaged, given back by the recovery record between them: its group ends with the first copy.
+// From from to to, the first such record whose group, mended in memory, ends in a commit fit takes (its number, its back-link, where its
+// entry begins). Nothing is written. A write cut short leaves no such record without the commit before it, and one whose bytes reached
+// the disk out of order is whole again by it.
+bool
+rcvcmt(QIODevice& in, qint64 from, qint64 to, const std::function<bool(const jcmt&, qint64)>& fit, jcmt& c) {
+    const qint64 chk = qint64(1) << 22;
+    std::vector<quint8> b(size_t(chk) + 26), y;
+    quint64 lft = quint64(to - from);                     // groups lie one after another: what theirs come to is no more than what is here (one that is more was made to be slow)
+    for (qint64 st = from; st < to; st += chk) {
+        if (!in.seek(st)) return false;
+        const qint64 n = rdful(in, b.data(), std::min<qint64>(chk + 26, to - st));
+        for (qint64 i = 0; i + 26 <= n && i < chk; ++i) {
+            const quint8* h = static_cast<const quint8*>(std::memchr(&b[size_t(i)], 'H', size_t(n - 26 - i + 1)));
+            if (!h) break;
+            i = h - b.data();
+            if (i >= chk || std::memcmp(h, rcvmag, 4)) continue;
+            const quint64 g = rd64(h + 4), l = rd64(h + 12);
+            const qint64 rs = st + i - qint64(rechdr);
+            if (g > quint64(to) || l > quint64(to) || qint64(g + l) != rs || rs - cmtrln < from) continue;   // the first head, its group just before it
+            const qint64 a = rs - cmtrln, L = rcvlen(in, rs, to);
+            if (L <= 0) continue;
+            const quint64 in0 = quint64(rs) - std::max(g, quint64(from));   // its part of what is here: the group may begin before it, with the last commit's second record
+            if (in0 > lft) return false;
+            lft -= in0;
+            if (!hvymnd(in, a, y, true, rs + L) || y.size() != size_t(cmtrln) || y[8] != modcmt || rd32(&y[0]) != 0 || stratazip::Archiver::crcclc(&y[rechdr], cmtlen) != rd32(&y[9])) continue;
+            jcmt x;
+            cmtget(&y[rechdr], x);
+            if (x.len_ > quint64(a) || !fit(x, a - qint64(x.len_))) continue;
+            x.at_ = a;
+            x.at2_ = rs + L;
+            c = x;
+            return true;
+        }
+    }
+    return false;
+}
+
 // where a commit's second copy ends (the end of its entry; a signature area follows).
 qint64
 cmtend(const stratazip::Archiver::jcmt& c) { return (c.at2_ > 0 ? c.at2_ : c.at_ + cmtrln) + cmtrln; }
@@ -6934,6 +6972,19 @@ jwalk(QIODevice& in0, jwk& w, jwk* old = nullptr, jsl* sl = nullptr) {
                 break;
             }
         }
+        // none found, and the archive has recovery records: the next commit, and those after it, whose own records are gone
+        if (at.empty() && (w.flg & flgrcv)) {
+            jcmt c;
+            quint64 k = lnm;
+            qint64 pv = lat, fr = w.end;
+            while (rcvcmt(in, fr, w.len, [&](const jcmt& x, qint64 es) {
+                       if (x.num_ != k + 1 || x.prv_ != pv) return false;
+                       return k == lnm ? cend(lat, nullptr, es) : es >= fr;
+                   }, c)) {
+                at[c.num_] = {c.at_, c};
+                k = c.num_; pv = c.at_; fr = c.at2_ + cmtrln;
+            }
+        }
         // a commit written with one sync can reach the disk before its entry's data. Its
         // hash then fails, and the data that never landed reads as zeros (an append the disk never took).
         // So the only commit past the stop, the next one, with a whole 512-byte sector of zeros in its
@@ -7093,6 +7144,7 @@ jwkget(const QByteArray& b, jwk& w, QByteArray& sig) {
 
 // The archives this process has walked, for the commands that open one more than once: a file not changed since is walked no more
 // for a few seconds. (One changed within the last 50 ms of its walk is not kept: a file's time has a grain.)
+QString twnend(const stratazip::Archiver::twst& s);          // what arctwn found at an archive's end, in words (below)
 struct jwkm { std::shared_ptr<const jwk> w; quint64 dev = 0, ino = 0; qint64 siz = 0, mtm = 0, ctm = 0; std::chrono::steady_clock::time_point t; };
 std::mutex                                  jwkmtx;
 std::map<QByteArray, jwkm>                  jwkmem;
@@ -9892,7 +9944,7 @@ namespace {
 void
 bytsay(const QByteArray& p) {
     QTextStream(stderr) << "note: the archive now holds a name that is not UTF-8" << (p.isEmpty() ? QString() : " (" + stratazip::Archiver::escnam(p) + ")")
-                        << ", kept as its bytes: StrataZip 1.2 and earlier refuse such an archive (--strict leaves none in)" << stratazip::cod::tag("namutfnte") << "\n";
+                        << ", kept as its bytes: StrataZip 1.2 and earlier refuse such an archive (--strict refuses to put one in)" << stratazip::cod::tag("namutfnte") << "\n";
 }
 }
 
@@ -9950,6 +10002,7 @@ stratazip::Archiver::jrnprp(
     if (fln > x.end_) {
         if (!f.resize(x.end_) || !fsyncd(f)) return stratazip::cod::cer("arcunwfal", "cannot cut the torn tail: " + f.errorString());
         if (cut) *cut = quint64(fln - x.end_);
+        if (stratazip::stt::cutn()) stratazip::stt::cutn()(stratazip::plt::nam(f), fln - x.end_, x.cmt_.empty() ? 0 : x.cmt_.back().num_);
     }
     if (x.cpm_ && !x.cmt_.empty()) {
         // The last commit's first copy is whole (the walk read it); its second follows it.with
@@ -11198,7 +11251,7 @@ stratazip::Archiver::arcinfo(
             out << QString("state: NEEDS REPAIR, nothing lost: %1; readers read it whole and say so (exit 3), writers wait for --repair <archive> <copy>").arg(w.join("; "));
         }
         else if (stt == "signing_cut_short") out << QString("state: whole, but for a signing cut short (%1 bytes after the last commit), which the next writer cuts: nothing but that signature is lost").arg(jw.len - jw.end);
-        else if (stt == "torn_tail") out << QString("state: whole, but for a torn tail of %1 bytes (a write cut short before its commit), which the next writer cuts: nothing acknowledged is lost").arg(jw.len - jw.end);
+        else if (stt == "torn_tail") out << QString("state: whole, but for a torn tail of %1 bytes, which the next writer cuts: what a write cut short before its commit leaves, or a newest commit damaged past reading").arg(jw.len - jw.end);
         else out << QStringLiteral("state: whole: every commit reached, nothing read from a copy; the data is not decoded here (-v checks it; -v --quick without decoding)");
     }
     if (jsn) {
@@ -13253,7 +13306,7 @@ stratazip::Archiver::arcslv(
                 twst ts;
                 const rsl tr = arctwn(tf, w, ts);
                 if (!tr.oky_) { res = tr; res.oky_ = false; return res; }
-                if (ts.reg_) { v.nts_ << QString("%1 place(s), %2 bytes, taken from %3 before reading (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_); k0.arcrep(tf, &fx, &mn); }
+                if (ts.reg_) { v.nts_ << QString("%1 place(s), %2 bytes, taken from %3 before reading (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_) + twnend(ts); k0.arcrep(tf, &fx, &mn); }
             }
             tf.flush();
         }
@@ -13731,6 +13784,20 @@ stratazip::Archiver::arcslv(
     return res;
 }
 
+namespace {
+// What arctwn found at io's end, in words.
+QString
+twnend(const stratazip::Archiver::twst& s) {
+    auto rng = [](quint64 a, quint64 b) { return a == b ? QString("commit #%1").arg(a) : QString("commits #%1 to #%2").arg(a).arg(b); };
+    QString o;
+    if (s.tkf_) o = QString("; %1 from there, for this archive's end could not be read").arg(rng(s.tkf_, s.tkl_));
+    if (s.dmf_) return o + QString("; %1 damaged there too, and not taken").arg(rng(s.dmf_, s.dml_));
+    if (s.tkf_) return o;
+    if (s.ltr_) return QString("; it goes on past this archive's last commit, by %1: it is the newer of the two").arg(rng(s.ltl_ - s.ltr_ + 1, s.ltl_));
+    return {};
+}
+}
+
 // from a twin. An archive only grows, so two copies of one agree byte for byte up to the last commit both hold; an
 // archive made from another (--from), or compacted since, holds its segments' records as they were, elsewhere. Which bytes are right
 // is the twin's to prove: the base by its digest (or, without one, -v --quick finding nothing), each entry by its commit's SHA-256.
@@ -13787,7 +13854,7 @@ stratazip::Archiver::arctwn(
         ens.push_back({c, w.est2[k], cmtend(c)});
         prv.push_back({w.est2[k], cmtend(c)});
     }
-    const qint64 len = io.size();
+    qint64 len = io.size();
     std::vector<quint8> a, b;
     auto rd = [](QIODevice& d, qint64 at, qint64 n, std::vector<quint8>& v) { v.assign(size_t(n), 0); return d.seek(at) && rdful(d, v.data(), n) == n; };
     // n bytes at q of io made those at p of the twin, where they differ.
@@ -13882,6 +13949,48 @@ stratazip::Archiver::arctwn(
             }
             if (!al || eq * 4 < al * 3) break;
             com = e.z; ck = e.c.num_;
+        }
+        // io's end. Its newest commit lost with both its records, or cut, reads as a write cut short does (a torn tail), and no hash of
+        // io's is left to say what lay there. Where something lies past com that no record of io's own accounts for, the twin's next commits, each
+        // whole and chained from com, are taken: every one it has, for how many io had cannot be told. An end that is whole is an older copy's:
+        // nothing is taken, and st says how far the twin goes on.
+        {
+            auto sgs = [&](QIODevice& d, qint64 p, qint64 to) {   // the signatures that follow a commit, each by its own CRC: where they end
+                std::array<quint8, rechdr> h;
+                std::vector<quint8> y;
+                while (p + qint64(rechdr) <= to && d.seek(p) && rdful(d, h.data(), qint64(rechdr)) == qint64(rechdr) && h[8] == sel::modsgr) {
+                    const qint64 n = qint64(rechdr) + qint64(rd32(&h[4]));
+                    if (n > (qint64(1) << 20) || p + n > to || !rd(d, p + qint64(rechdr), n - qint64(rechdr), y) || crcclc(y.data(), y.size()) != rd32(&h[9])) break;
+                    p += n;
+                }
+                return p;
+            };
+            bool own = false;                              // a commit of io's own past com: what lies there is its to say
+            for (const ntr& e : all) own = own || (e.a >= com && std::any_of(v.lst.begin(), v.lst.end(), [&](const jcmt& c) { return c.at_ == e.c.at_; }));
+            for (const jcmt& c : v.cmt) own = own || c.at_ >= com;
+            if (!own && fr) for (const qint64 q : cmtscn(io, com, len)) own = own || (rd(io, q, cmtrln, a) && crcclc(&a[rechdr], cmtlen) == rd32(&a[9]) && [&] { jcmt c; cmtget(&a[rechdr], c); return c.num_ == ck + 1; }());
+            const bool trn = len < com || len > sgs(io, com, len);   // cut inside the last commit's second record, or something past it
+            qint64 at = com;
+            quint64 n = ck;
+            if (!own)
+                for (bool got = true; got;) {
+                    got = false;
+                    for (const ntr& e : ens) {
+                        if (e.a != at && e.a != sgs(t, at, t.size())) continue;
+                        if (e.c.num_ != n + 1 || !ent(t, e.a, e.c)) continue;
+                        got = true;
+                        if (trn) { if (!lay(at, at, e.z - at)) return nwr; if (!st.tkf_) st.tkf_ = e.c.num_; st.tkl_ = e.c.num_; }
+                        else { ++st.ltr_; st.ltl_ = e.c.num_; }
+                        at = e.z; n = e.c.num_;
+                        break;
+                    }
+                }
+            if (st.tkf_) {
+                if (const qint64 z = sgs(t, at, t.size()); z > at && !lay(at, at, z - at)) return nwr;
+                com = at; ck = n;
+            }
+            if (!own && trn) for (const auto* l : {&w.cmt, &w.lst}) for (const jcmt& c : *l) if (c.num_ > n) { if (!st.dmf_ || c.num_ < st.dmf_) st.dmf_ = c.num_; st.dml_ = std::max(st.dml_, c.num_); }
+            len = std::max(len, com);                      // what is cut of the last one is laid below
         }
         for (const auto& [x, z] : prv) {
             const qint64 to = std::min({z, com, len});
@@ -14500,7 +14609,7 @@ stratazip::Archiver::arcmnd(
         twst ts;
         const rsl tr = arctwn(f, w, ts);
         if (!tr.oky_) { chg = -1; return tr; }
-        tw << (ts.reg_ ? QString("%1 place(s), %2 bytes, taken from %3 (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_) : QString("%1 holds nothing that is damaged here (%2)").arg(w).arg(ts.how_));
+        tw << (ts.reg_ ? QString("%1 place(s), %2 bytes, taken from %3 (%4)").arg(ts.reg_).arg(ts.byt_).arg(w).arg(ts.how_) : QString("%1 holds nothing that is damaged here (%2)").arg(w).arg(ts.how_)) + twnend(ts);
         if (ts.reg_) {
             int f2 = 0, m2 = 0;
             const rsl r2 = arcrep(f, &f2, &m2);
@@ -14539,6 +14648,12 @@ stratazip::Archiver::arcmnd(
                 + ": " + (qr.oky_ ? w.mid(0, 3).join("; ") : stratazip::cod::cln(qr.msg_))
                 + "; -v " + out + " says whether a file is lost, --salvage keeps every file that still reads");
         }
+    }
+    if (r.oky_ && f.seek(0) && arckind(f) == 2) {         // an end no commit accounts for is said: --repair said "no damage found" over one, every release since 1.2.0
+        jwk j;
+        if (jwalk(f, j).isEmpty() && j.dmg == 0 && j.len > j.end)
+            stratazip::cod::put(r, r.msg_ + QString("; a torn tail of %1 bytes from %2 left as it was: what a write cut short leaves, or a newest commit damaged past reading (the last one here is #%3%4)")
+                .arg(j.len - j.end).arg(j.end).arg(j.cmt.empty() ? 0 : j.cmt.back().num_).arg(wth.isEmpty() ? QStringLiteral("; --with a copy of the archive gives such a one back") : QString()));
     }
     if (!r.oky_ && r.cod_ && !wth.isEmpty())            // whole files by their hash, where no record of the twin's is the one that was here
         stratazip::cod::put(r, stratazip::cod::txt(r) + "; --salvage " + arc + " <new archive> --with " + wth.join(" --with ") + " takes whole files from there, by their SHA-256, however they are coded");
@@ -14648,7 +14763,17 @@ stratazip::Archiver::arcinp(
     inpdie(1);
     if (stratazip::plt::xst(tmp)) stratazip::plt::rmv(tmp);
     // Nothing damaged that a check without a decoder finds, and the base under its digest (or read whole, where it has none): left as it is.
-    if (arcsnd(arc).isEmpty()) { s.non_ = true; if (kep > 0) s.gon_ = dmgold(arc, kep); res.oky_ = true; return res; }
+    // a torn tail is no damage a hash can show, but with an archive to take from it is asked for what lay there.
+    qint64 tl = 0;
+    { jwk j; if (arckind(f) == 2 && jwalk(f, j).isEmpty() && j.dmg == 0 && j.len > j.end) tl = j.len - j.end; }
+    const bool snd = arcsnd(arc).isEmpty();
+    if (snd && (wth.isEmpty() || !tl)) {
+        s.non_ = true;
+        if (tl) s.say_ = QString("nothing is damaged up to its last commit; the %1 bytes after it are what a write cut short leaves, or a newest commit damaged past reading (--with a copy of the archive gives such a one back); left as it is").arg(tl);
+        if (kep > 0) s.gon_ = dmgold(arc, kep);
+        res.oky_ = true;
+        return res;
+    }
     stratazip::plt::rmv(tmp + "d");
     if (!stratazip::plt::cpf(arc, tmp)) { stratazip::plt::rmv(tmp); res.cod_ = "arcunwrfs"; stratazip::cod::put(res, "cannot write a copy of " + arc + " beside it (no room, perhaps): nothing changed; --repair " + arc + " <out> writes it elsewhere"); return res; }
     auto undo = [&](const char* c, const QString& why) { stratazip::plt::rmv(tmp); res = rsl(); res.cod_ = c; stratazip::cod::put(res, why); return res; };
@@ -14660,6 +14785,7 @@ stratazip::Archiver::arcinp(
     int chg = 0;
     const rsl r = arcmnd(t, arc, arc, wth, chg);
     if (!r.oky_) { t.close(); stratazip::plt::rmv(tmp); res = r; res.oky_ = false; if (!res.cod_) res.cod_ = "arcirrfal"; stratazip::cod::put(res, stratazip::cod::txt(r) + "; " + arc + " is left as it was"); return res; }
+    if (snd && !chg) { t.close(); stratazip::plt::rmv(tmp); s.non_ = true; s.say_ = stratazip::cod::txt(r); if (kep > 0) s.gon_ = dmgold(arc, kep); res.oky_ = true; return res; }
 #ifdef Q_OS_UNIX
     { struct stat st; if (::fstat(f.handle(), &st) == 0) { if (::fchown(t.handle(), st.st_uid, st.st_gid) != 0) (void)0; ::fchmod(t.handle(), st.st_mode & 07777); } }
 #endif
@@ -18209,6 +18335,8 @@ stratazip::Archiver::arcqkb(
     auto crc = [&](qint64 a, qint64 l) { return crcclc(b + a, size_t(l)); };
     QStringList bad, rep, notes, amb;                     // fails; needs a repair (a copy, nothing lost); said; damaged where only a decoder can say what it costs
     std::map<int, int> cnt;
+    std::vector<std::pair<qint64, QString>> rbd, rrp;     // what the recovery records' scan finds, with each record's place: one in a torn tail is no part of the archive
+    qint64 tts = -1;                                      // where a torn tail starts
     int dgf = 0;                                          // digests found not matching
     int unchecked = 0, covered = 0, sov = 0, badprops = 0, props = 0, sigs = 0, digs = 0, rrs = 0, shards = 0, heavy = 0;
     std::vector<std::pair<qint64, qint64>> blks;          // data records whose CRC needs a decoder: payload offset, length
@@ -18305,9 +18433,9 @@ stratazip::Archiver::arcqkb(
             }
             if (!exact) for (int x : db) dmg.push_back({st + x * sz, std::min(st + ln, st + (x + 1) * sz), mnd, true, p - 13});
             for (size_t q = d0; q < dmg.size(); ++q) dmg[q].hvy = hvy;
-            if (!db.empty() && !mnd) bad << QString("the group (%1, %2) of the recovery record at %3: %4 of its %5 shard(s) changed, more than its %6 good parity shard(s) mend")
-                                                     .arg(st).arg(ln).arg(p - 13).arg(db.size()).arg(k).arg(m - pbad);
-            if (pbad) rep << QString("the recovery record at %1: %2 parity shard(s) damaged, its group whole").arg(p - 13).arg(pbad);
+            if (!db.empty() && !mnd) rbd.emplace_back(p - 13, QString("the group (%1, %2) of the recovery record at %3: %4 of its %5 shard(s) changed, more than its %6 good parity shard(s) mend")
+                                                     .arg(st).arg(ln).arg(p - 13).arg(db.size()).arg(k).arg(m - pbad));
+            if (pbad) rrp.emplace_back(p - 13, QString("the recovery record at %1: %2 parity shard(s) damaged, its group whole").arg(p - 13).arg(pbad));
             grps.push_back({st, st + ln});
         }
     }
@@ -18652,6 +18780,8 @@ stratazip::Archiver::arcqkb(
                     if (q >= 0 && placed(s, q) == 1) { amb << QString("entry %1: a record at %2 does not frame; the recovery records place the change and mend it, so -v (which reads through the mend) decides (--repair)").arg(num).arg(where); p = q; skipsha = true; ++unf; return 0; }   //
                     const qint64 l = q >= 0 ? q : findcmt(where, 0, num - 1);
                     if (l >= 0) bad << QString("the journal is damaged at byte %1: commit #%2 and any after it cannot be reached (--repair, --salvage)").arg(where).arg(num);
+                    else if (jcmt gc; rcv && [&] { QByteArray raw = QByteArray::fromRawData(reinterpret_cast<const char*>(b), qsizetype(n)); QBuffer bf(&raw); return bf.open(QIODevice::ReadOnly) && rcvcmt(bf, s, n, [&](const jcmt& x, qint64 es) { return x.num_ == num && x.prv_ == prev && es >= s; }, gc); }())
+                        rep << QString("commit #%1: neither record of it reads; the recovery record between them mends it (--repair)").arg(num);   //
                     else {
                         // what a write cut short left is no part of the archive: nothing in it is damage (its pages may be zeroes, or a removed file's)
                         while (bad.size() > b0) bad.removeLast();
@@ -18660,6 +18790,7 @@ stratazip::Archiver::arcqkb(
                         dmg.erase(std::remove_if(dmg.begin(), dmg.end(), [&](const dmr& d) { return d.a >= s; }), dmg.end());
                         slbad.erase(std::remove_if(slbad.begin(), slbad.end(), [&](const slb& x) { return x.at >= s; }), slbad.end());
                         for (auto x = sealed.begin(); x != sealed.end();) if (const auto i = sl0.find(x->first); i == sl0.end()) x = sealed.erase(x); else { x->second.resize(i->second); ++x; }
+                        tts = s;
                         notes << QString("a torn tail of %1 bytes from %2 (a crash; the next writer cuts it)").arg(n - s).arg(s);
                     }
                     return 1;
@@ -18833,6 +18964,7 @@ stratazip::Archiver::arcqkb(
         if (cv) ++covered;
     }
     // The verdict, and the lines.
+    for (auto [v, o] : {std::pair{&rbd, &bad}, std::pair{&rrp, &rep}}) for (size_t i = v->size(); i-- > 0;) if (tts < 0 || (*v)[i].first < tts) o->prepend((*v)[i].second);
     vrd = !bad.isEmpty() ? 1 : !amb.isEmpty() ? 4 : !rep.isEmpty() ? 3 : 0;
     (void)und;
     out << QString("format %1, %2, blocks of %3 KiB%4; %5 commit(s); %6 record(s) framed")

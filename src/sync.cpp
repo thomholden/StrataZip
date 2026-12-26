@@ -690,10 +690,10 @@ QString whochk(arv& A, const S::opt& o, S::sts& s) {
     const int r = w.tps_ && w.tps_->count(tip) ? -1 : w.tps_ && g == w.gen_ && low ? 2   // a run that saw every commit of it: an end it never saw is no older one
         : !c.empty() ? stratazip::stt::rel(c, w.cnt_) : low ? (w.mem_ ? -1 : 2) : 0;
     if (r < 0 && !o.old_)
-        return stratazip::cod::cer("cmtoldrfs", QString("%1 went back: it had come to commit #%2%3, and %4. An older copy of it was put in its place; nothing was written into it%5")
+        return stratazip::cod::cer("cmtoldrfs", QString("%1 went back: it had come to commit #%2%3, and %4. %6; nothing was written into it%5")
             .arg(arc).arg(w.cmt_).arg(w.mem_ ? " on " + memday(w.mem_) : QString())
             .arg(g < w.gen_ ? QString("is as it was before %1 compaction(s), at commit #%2").arg(w.gen_ - g).arg(n) : QString("ends at #%1").arg(n))
-            .arg(w.mem_ ? ". Put the newer one back, or --accept-older to go on from this one" : ""));
+            .arg(w.mem_ ? ". Put the newer one back, or --accept-older to go on from this one" : "", stratazip::stt::wold(A.f.size(), A.x)));
     s.rpl_ = r == 2 || (r >= 0 && g == w.gen_ && w.cmt_ && (n < w.cmt_ || sd + shk(A.x.cmt_[size_t(w.cmt_ - 1)].sha_) != w.tip_));
     s.rsc_ = s.rpl_ || r < 0;                               // the bound on change times is by what went in here, and some of that is not in this one
     return {};

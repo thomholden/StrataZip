@@ -216,6 +216,12 @@ inline cnts cntof(QIODevice& in, const Z::idx& x, size_t n = size_t(-1)) {
 }
 inline QString day(qint64 ns) { return QDateTime::fromMSecsSinceEpoch(ns / 1000000).toString(QStringLiteral("yyyy-MM-dd HH:mm")); }
 inline bool& acc() { static bool v = false; return v; }                      // --accept-older, --new: an older copy is gone on from
+inline std::function<void(const QString&, qint64, quint64)>& cutn() { static std::function<void(const QString&, qint64, quint64)> f; return f; }   // a writer cut a torn tail: the archive, its bytes, the last commit
+// Why an archive ends sooner than it did: bytes past its last commit that none accounts for are its newest commits, damaged; none, an older copy.
+inline QString wold(qint64 siz, const Z::idx& x) {
+    return siz > x.end_ ? QString("Its end is damaged: %1 bytes there no commit accounts for (--repair <archive> <copy> --with a copy of it gives back what they were)").arg(siz - x.end_)
+                        : QStringLiteral("An older copy of it was put in its place");
+}
 inline std::function<void(const QString&)>& say() { static std::function<void(const QString&)> f; return f; }   // a reader told of one
 inline std::set<QString>& wrt() { static std::set<QString> s; return s; }    // the archives this run wrote to (by the command's own thread)
 inline QByteArray plcid(const Z::idx& x) { return x.prp_.hid_ ? "I" + QByteArray(reinterpret_cast<const char*>(x.prp_.id_.data()), 16) : QByteArray(); }
@@ -237,8 +243,8 @@ inline QString plcchk(const QString& a, QIODevice& in, const Z::idx& x) {
     const int r = !c.empty() ? rel(c, p.cnt) : x.prp_.gen_ < p.gen || (x.prp_.gen_ == p.gen && x.cmt_.size() < p.cmt) ? -1 : 1;
     QString w;
     if (r >= 0) { if (r || x.prp_.gen_ > p.gen || x.cmt_.size() > p.cmt) put(plcof(a, in, x), w); return {}; }   // (compacted: so that the next open need not count again)
-    const QString t = QString("%1 went back: it had come to commit #%2 on %3, and %4. An older copy of it was put in its place").arg(a).arg(p.cmt).arg(day(p.tim))
-        .arg(x.prp_.gen_ < p.gen ? QString("is as it was before %1 compaction(s), at commit #%2").arg(p.gen - x.prp_.gen_).arg(x.cmt_.size()) : QString("ends at #%1").arg(x.cmt_.size()));
+    const QString t = QString("%1 went back: it had come to commit #%2 on %3, and %4. %5").arg(a).arg(p.cmt).arg(day(p.tim))
+        .arg(x.prp_.gen_ < p.gen ? QString("is as it was before %1 compaction(s), at commit #%2").arg(p.gen - x.prp_.gen_).arg(x.cmt_.size()) : QString("ends at #%1").arg(x.cmt_.size()), wold(in.size(), x));
     const QByteArray n = dtl::n64(x.prp_.gen_) + dtl::n64(x.cmt_.size());
     if (say() && p.nte != n) { say()(t); p.nte = n; put(p, w); }
     return t;

@@ -169,16 +169,18 @@ QString shdfnd(const QString& arc, const sent& s, const QString& sdir) {
     return QString();
 }
 
-Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg) {
+Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg, const QStringList& as) {
     Z::rsl res;
     cat c;
     if (QFileInfo::exists(arc)) { const Z::rsl r = catred(z, arc, c); if (!r.oky_) return r; }
     const QDir cd = QFileInfo(arc).absoluteDir();
     QStringList said;
-    for (const QString& sp : shards) {
+    for (int si = 0; si < int(shards.size()); ++si) {
+        const QString& fn = shards[si];
+        const QString& sp = si < int(as.size()) ? as[si] : fn;
         QFile f;
         Z::idx x;
-        if (!opnidx(z, sp, f, x, res.msg_)) return res;
+        if (!opnidx(z, fn, f, x, res.msg_)) return res;
         if (x.prp_.ftr_[Z::fmr] & Z::frshd) { res.msg_ = sp + ": a shard catalog cannot be a shard"; return res; }
         if (QFileInfo(sp).absoluteFilePath() == QFileInfo(arc).absoluteFilePath()) { res.msg_ = sp + ": the catalog itself"; return res; }
         sent s;

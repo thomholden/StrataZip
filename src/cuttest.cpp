@@ -30,6 +30,8 @@
 #include <cmath>
 #include <functional>
 
+#include <unistd.h>
+
 namespace p13 {
 
 using Z = stratazip::Archiver;
@@ -282,6 +284,28 @@ run(const chkf& chk) {
         const QByteArray png = QByteArray("\x89PNG\r\n\x1A\n", 8) + prose(7, 20000);
         auto tl = [](const QByteArray& b) { return Z::txtlik(reinterpret_cast<const quint8*>(b.constData()), size_t(b.size())); };
         chk(tl(prose(4, 20000)) && tl(tx) && !tl(bn) && !tl(png) && !tl(QByteArray()), "the archive's one text test: prose and prose with one NUL in 20,000 are text; control bytes 1 in 200, a compressed format's signature, nothing are not");
+    }
+    // 1.2.7: the archive itself is never lost to --repair, --get or --salvage given its own name, or a link to it.
+    {
+        const QString d = t + "/own", s = d + "/s", a = d + "/a.stz", l = d + "/l.stz", h = d + "/h.stz", o = d + "/o.stz";
+        QDir().mkpath(s);
+        bool ok = wrall(s + "/a", prose(11, 200000)) && wrall(s + "/b", "b\n") && run({"-c", s, a, "-r", "10", "-q"}).rc == 0;
+        const QByteArray good = rdall(a);
+        QByteArray bad = good;
+        for (int i = 0; i < 8; ++i) bad[int(bad.size() / 3) + i] = 'X';
+        ok = ok && wrall(a, bad) && QFile::link(a, l) && ::link(QFile::encodeName(a).constData(), QFile::encodeName(h).constData()) == 0;
+        QStringList w;
+        for (const QString& n : {a, d + "/./a.stz", l, h})
+            for (const QStringList& c : {QStringList{"--repair", a, n}, QStringList{"--repair", a, n, "--read-back"}, QStringList{"--get", a, "b", n}, QStringList{"--salvage", a, n}})
+                if (run(c).rc != 2 || rdall(a) != bad || rdall(l) != bad || rdall(h) != bad) w << c.join(' ');
+        chk(ok && w.isEmpty(), "--repair, --get and --salvage onto the archive itself, a link or a hard link to it: refused, and the archive as it was" + (w.isEmpty() ? QString() : ": not " + w.join("; ")));
+        ok = wrall(o, "older\n") && run({"--repair", d + "/none.stz", o}).rc == 2 && rdall(o) == "older\n";
+        QFile::remove(h);
+        ok = ok && QFile::setPermissions(a, QFileDevice::ReadOwner) && run({"--repair", a, o}).rc == 0 && rdall(o) == good && rdall(a) == bad && !(QFile::permissions(o) & QFileDevice::WriteOwner);
+        chk(ok && QDir(d).entryList({"*stz-tmp*"}, QDir::Files | QDir::Hidden).isEmpty(), "--repair: an older copy stands until the new one is whole, and a read-only archive is mended into a read-only copy");
+        const auto oth = QFileDevice::ReadGroup | QFileDevice::ReadOther;
+        ok = QFile::setPermissions(a, QFileDevice::ReadOwner | QFileDevice::WriteOwner) && run({"--salvage", a, d + "/v.stz"}).rc == 0 && run({"-c", s, a, "--read-back", "-q"}).rc == 0;
+        chk(ok && !(QFile::permissions(d + "/v.stz") & oth) && !(QFile::permissions(a) & oth), "a private archive salvaged, or made again with --read-back: private still");
     }
 }
 

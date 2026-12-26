@@ -4,6 +4,29 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.7 (2026-12-26)
+
+What a command writes no longer takes the place of what it still needs. Eight faults, three of them `--repair`'s; all are in every 1.2
+release. The format is unchanged.
+
+- **`--repair <archive> <archive>`, its own name as the output, deleted the archive.** The output was removed first, to make room, and then
+  there was nothing left to copy: "cannot copy", status 2, and the archive gone. It is refused now, with the archive as it was, and so is any
+  other name of the same file (a link to it, `./` before it, another spelling on a disk that takes two spellings for one). `--repair` never
+  changes an archive: it writes a mended copy.
+- **`--repair` over an older copy** removed that one before the new was made: with the disk full, or the archive's name mistyped, neither was
+  left. The new copy is made beside it now and takes its place when whole.
+- **`--repair` of a read-only archive** (mode `444`) said "cannot open" and left a copy that was not mended. It is mended, and the copy is
+  read-only as the archive is.
+- **`--get <archive> <path> <archive>`** put the one file in the archive's place, status 0, and everything else in it was lost. Refused now.
+- **A sharded archive made again** (`-c <folder> <catalog> --shards <n>` over an older one) replaced its shards one by one: where the disk
+  filled partway, the first shards were new, the rest old, and what the first had held was gone. All of it is made beside the old one now
+  and takes its place when whole, which needs room for both.
+- **`/dev/null`, as root.** An output that is a device or a pipe was replaced by an ordinary file, so `sudo stratazip -c <folder> /dev/null`
+  took the machine's `/dev/null` away until the next start. `-c`, `-d` and `--get` write into it now; `--repair`, `--salvage` and `-c` with
+  `--read-back`, `--index`, `--to`, `-p` or `--sign-with`, which read back what they wrote, refuse it.
+- **A private archive (mode `600`) made readable by others.** `-c --read-back` over one gave it the usual permissions, and `--salvage` of one
+  wrote such a copy. Both stay as private as the archive was.
+
 ## 1.2.6 (2026-12-26)
 
 Three faults, two of them about sealed paths in an archive that folders sync `--two-way`. Both are in every 1.2 release. The format is

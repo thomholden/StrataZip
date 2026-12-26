@@ -279,6 +279,11 @@ public:
     // archive is made as a fresh one is, at this object's level, in the old one's block size.
     // the base's digest checked (0 none, 1 good, 2 one copy damaged, -1 the base changed).
     static int                                      arcdig(QIODevice& in, QString& why);
+    // Whether a and b name one file that is there (a link to it, a hard link of it, another spelling where names fold).
+    static bool                                     samfil(const QString& a, const QString& b);
+    // Whether something is at p that is neither a file nor a folder: a device (/dev/null), a pipe, a socket. It is
+    // written into where a stream will do, and never replaced by a file.
+    static bool                                     spcfil(const QString& p);
     struct                                          slvs {
         quint64                                                    fil_        = 0;       // files kept
         quint64                                                    byt_        = 0;       //   their bytes

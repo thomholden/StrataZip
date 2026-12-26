@@ -68,7 +68,7 @@ Z::rsl                          catwrt(Z& z, const QString& arc, const cat& c);
 QString                         shdfnd(const QString& arc, const sent& s, const QString& sdir);
 // Shards added (or, when one is already listed by its archive id, refreshed): every live path of
 // each routed to it; a path another shard held goes to the newest. msg: what was done.
-Z::rsl                          catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg);
+Z::rsl                          catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg, const QStringList& as = {});   // as: the names the shards are about to take (-c --shards)
 
 // -c --shards n: the members of a scan (sorted by path) split into n shards of about equal bytes,
 // cut where folders change, so a folder's files (often alike) stay together. asg[i] is member

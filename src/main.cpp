@@ -7765,6 +7765,10 @@ mainrun(int argc, char* argv[]) {
     }
     // --get <catalog> <path> <out> routes: the shard the route names for the path (a folder
     // whose routed paths are all in one shard too) takes the catalog's place, and --get goes on as usual.
+    if (mod == "g" && pos.size() == 3 && pos[0] != "-" && pos[2] != "-" && stratazip::Archiver::samfil(pos[0], pos[2])) {   // 1.2.7: every other file in it would be lost
+        err << "error: " << pos[2] << ": --get writes a new file, and this is the archive itself: give the file another name\n";
+        return 2;
+    }
     if (mod == "g" && pos.size() == 3 && QFileInfo(pos[0]).isFile() && stratazip::shd::iscat(zip, pos[0])) {
         using Z = stratazip::Archiver;
         stratazip::shd::cat c;
@@ -8517,34 +8521,51 @@ mainrun(int argc, char* argv[]) {
         QString stem = pos[1];
         if (stem.endsWith(".stz")) stem.chop(4);
         const int wd = int(QString::number(n).size());
-        QStringList made;
+        // 1.2.7: the shards and the catalog are made beside the old ones and take their names together, when all of them are
+        // whole. Each took its name as it was made: a full disk at the second left the first new, the rest old, and half of
+        // the old archive gone.
+        QStringList made, tmps;
+        auto tnm = [](const QString& p) { const QFileInfo i(p); return i.absolutePath() + "/." + i.fileName() + ".stz-tmp-sh" + QString::number(QCoreApplication::applicationPid()); };
+        auto undo = [&](int rc, const QString& why) { zip.setshf({}); for (const QString& t : tmps) QFile::remove(t); err << why << "\n"; return rc; };
         for (int k = 0; k < n; ++k) {
-            const QString sp = stem + ".s" + QString::number(k + 1).rightJustified(wd, '0') + ".stz";
+            const QString sp = stem + ".s" + QString::number(k + 1).rightJustified(wd, '0') + ".stz", tn = tnm(sp);
             zip.setshf([&by, k](const QByteArray& p) { const auto i = by.find(p); return i != by.end() && i->second == k; });
             if (stratazip::tst::set("STRATAZIP_PRPFIX")) stratazip::tst::put("STRATAZIP_PRPFIX", QByteArray::number(k + 2));   // the test aid: each shard its own fixed id
-            QSaveFile sv(sp);
-            if (!sv.open(QIODevice::WriteOnly)) { zip.setshf({}); err << "cannot write " << sp << ": " << sv.errorString() << "\n"; return 2; }
+            if (QFileInfo(sp).isDir() || stratazip::Archiver::spcfil(sp)) return undo(2, "cannot write " + sp + ": it is no file");
+            if (QFileInfo::exists(sp) && !QFileInfo(sp).isWritable()) return undo(2, "cannot write " + sp + ": it is read-only");
+            QFile sv(tn);
+            if (!sv.open(QIODevice::ReadWrite | QIODevice::Truncate)) return undo(2, "cannot write " + sp + ": " + sv.errorString());
+            tmps << tn;
+            if (QFileInfo::exists(sp)) QFile::setPermissions(tn, QFile::permissions(sp));   // made anew, no more open than it was
             stratazip::Archiver::dsts d;
             const stratazip::Archiver::rsl r = zip.direnc(pos[0], sv, QString(), &d);
-            if (!r.oky_ || !sv.commit()) { zip.setshf({}); sv.cancelWriting(); err << "error: " << sp << ": " << (r.oky_ ? sv.errorString() : r.msg_) << "\n"; return 1; }
-            if (!qui) err << sp << ": " << dstprn(d) << ", " << QFileInfo(sp).size() << " bytes\n";
+            if (!r.oky_) return undo(1, "error: " + sp + ": " + r.msg_);
+            if (!sv.flush() || ::fsync(sv.handle()) != 0) return undo(1, "error: " + sp + ": " + sv.errorString());
+            if (!qui) err << sp << ": " << dstprn(d) << ", " << sv.size() << " bytes\n";
             made << sp;
         }
         zip.setshf({});
-        if (ixf) for (const QString& sp : made) {           // --index with --shards: each shard its own index (--search on the catalog reads them)
+        if (ixf) for (int k = 0; k < n; ++k) {              // --index with --shards: each shard its own index (--search on the catalog reads them)
             stratazip::Search::updo uo;
             uo.frc_ = true;
             uo.root_ = pos[0];
             stratazip::Search::upds us;
-            const auto ur = stratazip::Search::upd(zip, sp, uo, &us);
-            if (!ur.oky_) { err << "error: " << sp << ": the search index: " << ur.msg_ << "\n"; return 1; }
-            if (!qui) err << sp << ": " << updprn(us) << "\n";
+            const auto ur = stratazip::Search::upd(zip, tmps[k], uo, &us);
+            if (!ur.oky_) return undo(1, "error: " + made[k] + ": the search index: " + ur.msg_);
+            if (!qui) err << made[k] << ": " << updprn(us) << "\n";
         }
         if (stratazip::tst::set("STRATAZIP_PRPFIX")) stratazip::tst::put("STRATAZIP_PRPFIX", "1");
-        if (QFileInfo::exists(pos[1])) QFile::remove(pos[1]);   // -c makes it anew, as it makes any archive anew
+        const QString ct = tnm(pos[1]);                     // -c makes the catalog anew, as it makes any archive anew
+        QFile::remove(ct);
+        tmps << ct;
         QString msg;
-        const stratazip::Archiver::rsl r = stratazip::shd::catadd(zip, pos[1], made, msg);
-        if (!r.oky_) { err << "error: " << r.msg_ << "\n"; return 1; }
+        const stratazip::Archiver::rsl r = stratazip::shd::catadd(zip, ct, tmps.mid(0, n), msg, made);
+        if (!r.oky_) return undo(1, "error: " + QString(r.msg_).replace(ct, pos[1]));
+        if (QFileInfo::exists(pos[1])) QFile::setPermissions(ct, QFile::permissions(pos[1]));
+        for (int k = 0; k <= n; ++k) {                      // nothing is left to write: the names alone
+            const QString& to = k < n ? made[k] : pos[1];
+            if (::rename(QFile::encodeName(tmps[k]).constData(), QFile::encodeName(to).constData()) != 0) return undo(1, "error: cannot rename " + tmps[k] + " to " + to);
+        }
         if (!qui) err << pos[1] << ": catalog of " << n << " shard(s), " << QFileInfo(pos[1]).size() << " bytes\n";
         return 0;
     }
@@ -8765,11 +8786,18 @@ mainrun(int argc, char* argv[]) {
         QFile     rbf;                                    // --read-back: the new archive under a temporary name, checked, then renamed
         QIODevice* dst = nullptr;
         if (pos[1] == "-") { if (!sto.open(stdout, QIODevice::WriteOnly)) { err << "cannot write standard output\n"; return 2; } dst = &sto; }
+        else if (stratazip::Archiver::spcfil(pos[1])) {               // 1.2.7: a device or a pipe: written into, not replaced (as root, -c to /dev/null made that a file)
+            if (mod == "c" && (rbk || spw || !pubs.empty() || ixf || !sgw.isEmpty())) { err << "cannot write " << pos[1] << ": it is a device or a pipe, and this needs a file it can read back\n"; return 2; }
+            sto.setFileName(pos[1]);
+            if (!sto.open(QIODevice::WriteOnly)) { err << "cannot write " << pos[1] << ": " << sto.errorString() << "\n"; return 2; }
+            dst = &sto;
+        }
         else if (rbk && mod == "c" && !(spw || !pubs.empty())) {
             if (QFileInfo(pos[1]).isDir()) { err << "cannot write " << pos[1] << ": it is a directory\n"; return 2; }
             const QFileInfo oi(pos[1]);
             rbf.setFileName(oi.absolutePath() + "/." + oi.fileName() + ".stz-tmp-rb" + QString::number(QCoreApplication::applicationPid()));
             if (!rbf.open(QIODevice::WriteOnly | QIODevice::Truncate)) { err << "cannot write " << rbf.fileName() << ": " << rbf.errorString() << "\n"; return 2; }
+            if (oi.isFile()) rbf.setPermissions(QFile::permissions(pos[1]));   // 1.2.7: a private archive made anew stays private, as without --read-back
             dst = &rbf;
         } else {
             if (QFileInfo(pos[1]).isDir()) { err << "cannot write " << pos[1] << ": it is a directory\n"; return 2; }
@@ -8866,6 +8894,7 @@ mainrun(int argc, char* argv[]) {
         QFile sto;
         QIODevice* dst = nullptr;
         if (pos[2] == "-") { opn(sto, stdout, QIODevice::WriteOnly); dst = &sto; }
+        else if (stratazip::Archiver::spcfil(pos[2])) { sto.setFileName(pos[2]); if (!sto.open(QIODevice::WriteOnly)) { err << "cannot write " << pos[2] << ": " << sto.errorString() << "\n"; return 2; } dst = &sto; }   // 1.2.7
         else { sav.setFileName(pos[2]); if (!sav.open(QIODevice::WriteOnly)) { err << "cannot write " << pos[2] << "\n"; return 2; } dst = &sav; }
         stratazip::Archiver::mbr m;
         stratazip::Archiver::rsl r = zip.dirget(src, QFile::encodeName(pos[1]), *dst, &m);
@@ -9116,20 +9145,31 @@ mainrun(int argc, char* argv[]) {
         return ok ? (nrp ? 3 : 0) : 1;
     }
     if (mod == "x" && pos.size() == 2) {
-        // --read-back: the repaired copy made under a temporary name and read back before it takes <out>.
+        // 1.2.7: the repaired copy is made under a temporary name beside <out> and takes the name when whole. It was
+        // made in place, what stood there removed first: --repair onto the archive's own name removed the archive, and a
+        // full disk left neither the older copy nor a new one. --read-back reads it back before the rename.
+        if (stratazip::Archiver::samfil(pos[0], pos[1])) { err << "error: " << pos[1] << ": --repair writes a new file, and this is the archive itself: give the copy another name\n"; return 2; }
+        if (QFileInfo(pos[1]).isDir()) { out << "cannot write " << pos[1] << ": it is a directory\n"; return 2; }
+        if (stratazip::Archiver::spcfil(pos[1])) { out << "cannot write " << pos[1] << ": it is a device or a pipe, and this needs a file it can read back\n"; return 2; }
         const QFileInfo xo(pos[1]);
-        const QString xt = rbk ? xo.absolutePath() + "/." + xo.fileName() + ".stz-tmp-rb" + QString::number(QCoreApplication::applicationPid()) : pos[1];
+        if (xo.isSymLink() && !xo.exists()) { out << "cannot write " << pos[1] << ": a link that leads nowhere\n"; return 2; }
+        const QString xt = xo.absolutePath() + "/." + xo.fileName() + ".stz-tmp-rb" + QString::number(QCoreApplication::applicationPid());
         if (QFile::exists(xt)) QFile::remove(xt);
-        if (!QFile::copy(pos[0], xt)) { out << "cannot copy " << pos[0] << " to " << xt << "\n"; return 2; }
+        if (!QFile::copy(pos[0], xt)) { out << "cannot copy " << pos[0] << " to " << pos[1] << "\n"; return 2; }
         QFile f(xt);
-        if (!f.open(QIODevice::ReadWrite)) { out << "cannot open " << xt << "\n"; return 2; }
+        const QFileDevice::Permissions xp = QFile::permissions(xt);   // the archive's mode, which a copy takes: a read-only one is written, then made so again
+        if (!(xp & QFileDevice::WriteOwner)) QFile::setPermissions(xt, xp | QFileDevice::WriteOwner);
+        if (!f.open(QIODevice::ReadWrite)) { const QString w = f.errorString(); QFile::remove(xt); out << "cannot write the copy of " << pos[0] << ": " << w << "\n"; return 2; }
         auto xfin = [&]() -> bool {                       // the rename, or the temporary removed, as the read-back says
-            if (!rbk) return true;
+            const bool wr = f.flush() && ::fsync(f.handle()) == 0;   // on the disk before it takes an older copy's name
+            const QString ww = wr ? QString() : f.errorString();
             f.close();
-            const QString rb = zip.rbrun(xt);
+            if (!wr) { QFile::remove(xt); out << "cannot write " << pos[1] << ": " << ww << "\n"; return false; }
+            if (!(xp & QFileDevice::WriteOwner)) QFile::setPermissions(xt, xp);
+            const QString rb = rbk ? zip.rbrun(xt) : QString();
             if (!rb.isEmpty()) { QFile::remove(xt); out << "read back, the repaired copy does not check (" << (QFile::exists(pos[1]) ? "the old " + pos[1] + " stands" : QStringLiteral("nothing written")) << "): " << rb << "\n"; return false; }
             if (::rename(QFile::encodeName(xt).constData(), QFile::encodeName(pos[1]).constData()) != 0) { QFile::remove(xt); out << "cannot rename " << xt << " to " << pos[1] << "\n"; return false; }
-            out << "read back: the repaired copy checks\n";
+            if (rbk) out << "read back: the repaired copy checks\n";
             return true;
         };
         int fix = 0, mnd = 0;

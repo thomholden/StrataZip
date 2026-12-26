@@ -9403,7 +9403,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.6");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.7");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -10403,6 +10403,35 @@ stratazip::Archiver::dirdec(
     return res;
 }
 
+bool
+stratazip::Archiver::spcfil(
+     const QString&                                             p
+) {
+    struct stat x{};
+    return ::stat(QFile::encodeName(p).constData(), &x) == 0 && !S_ISREG(x.st_mode) && !S_ISDIR(x.st_mode);
+}
+
+// 1.2.7: whether two names are one file, asked before a command writes a new file where its archive stands: the same
+// file by its number (a link to it, a hard link of it), or one name in two spellings on a disk that folds names.
+bool
+stratazip::Archiver::samfil(
+     const QString&                                             a
+    ,const QString&                                             b
+) {
+    struct stat x{}, y{};
+    if (::stat(QFile::encodeName(a).constData(), &x) != 0 || ::stat(QFile::encodeName(b).constData(), &y) != 0) return false;
+    if (x.st_dev == y.st_dev && x.st_ino == y.st_ino) return true;
+    if (x.st_dev != y.st_dev || !S_ISREG(x.st_mode) || !S_ISREG(y.st_mode)) return false;
+    // two numbers: one file still, if the folder lists only one of the two spellings (exFAT through FUSE)
+    const QFileInfo p(a), q(b);
+    const QString na = p.fileName(), nb = q.fileName();
+    if (na == nb || p.absoluteDir().canonicalPath() != q.absoluteDir().canonicalPath()) return false;
+    auto fld = [](const QString& n) { return n.normalized(QString::NormalizationForm_D).toCaseFolded().normalized(QString::NormalizationForm_D); };
+    if (fld(na) != fld(nb)) return false;
+    const QStringList l = q.absoluteDir().entryList(QDir::Files | QDir::Hidden | QDir::System);
+    return !(l.contains(na) && l.contains(nb));
+}
+
 // --salvage (change 6): what a repair cannot mend. The commits
 // are found by their records (the walk's, and those past the damage), so the base's end and every
 // entry's place are known even where the records between cannot be framed; the base is read
@@ -10422,7 +10451,8 @@ stratazip::Archiver::arcslv(
     v = slvs();
     QFile f0(arc);
     if (!f0.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + ": " + f0.errorString(); return res; }
-    if (QFileInfo(out).exists() && QFileInfo(out).canonicalFilePath() == QFileInfo(arc).canonicalFilePath()) { res.msg_ = "--salvage writes a new archive: give it another name"; return res; }
+    if (spcfil(out)) { res.msg_ = "cannot write " + out + ": it is a device or a pipe, and this needs a file it can read back"; return res; }
+    if (samfil(out, arc)) { res.msg_ = "--salvage writes a new archive: give it another name"; return res; }
     // what the recovery records can mend is mended first, on a copy (the archive itself
     // is never written): a file list or a group's record rebuilt from its parity keeps its files.
     QTemporaryFile tf(QFileInfo(out).absolutePath() + "/.stzslvXXXXXX");
@@ -10861,8 +10891,9 @@ stratazip::Archiver::arcslv(
     if (!t.flush() || !fsyncd(t)) return undo("cannot sync " + tmp);
     t.close();
     if (const QString rb = rbrun(tmp); !rb.isEmpty()) { QFile::remove(tmp); res.msg_ = "read back, the salvaged archive does not check (nothing written to " + out + "): " + rb; return res; }   //
-    QFile::remove(out);
-    if (!QFile::rename(tmp, out)) { QFile::remove(tmp); res.msg_ = "cannot rename " + tmp + " to " + out; return res; }
+    // 1.2.7: what it is salvaged from says who may read it; and an older one stands until this has its name
+    QFile::setPermissions(tmp, (QFile::permissions(arc) & QFile::permissions(tmp)) | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(out).constData()) != 0) { QFile::remove(tmp); res.msg_ = "cannot rename " + tmp + " to " + out; return res; }
     res.oky_ = true;
     return res;
 }
@@ -13597,7 +13628,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.6: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.7: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================

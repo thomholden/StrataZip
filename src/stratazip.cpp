@@ -8470,7 +8470,7 @@ stratazip::Archiver::jrnapp(
 ) const {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     return jrnapp(f, ent, src, got);                       // the lock goes with the file when it closes
 }
@@ -9403,7 +9403,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.5");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.6");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -10015,7 +10015,9 @@ stratazip::Archiver::arccmp(
             std::vector<size_t> av;                       // the lock's attic, carried sealed again
             for (const auto& [p, i] : x.atl_.byp_) if (x.ent_[i].alk_ == int(li) && !atx.count({int(li), p})) av.push_back(i);
             const std::vector<const atced*> ad = atcadd(int(li));   // and what the keeper wrote afresh
-            if (keep.empty() && np == 0 && av.empty() && ad.empty()) { ++c.lkd_; continue; }
+            // 1.2.6: no way in and no paths (rotated away): dropped, whatever is still in its attic: a sync both ways had left its
+            // records there, and the compaction was refused, so the old key's copies could never go
+            if (keep.empty() && np == 0) { ++c.lkd_; continue; }
             if (keep.empty()) return undo("the lock " + QString::fromUtf8(L.nam_) + " holds paths but has no way in left");
             je.krc_.emplace_back();
             const QString ke = sel::krcbld(rs.front(), keep, je.krc_.back());
@@ -12913,7 +12915,7 @@ stratazip::Archiver::arcsel(
     if (pth.empty()) { res.msg_ = "no paths to seal"; return res; }
     if (lck.isEmpty() || lck.size() > 64) { res.msg_ = "a lock's name is 1 to 64 bytes"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": not a directory archive; locks are for directory archives"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     idx x;
@@ -13023,7 +13025,7 @@ stratazip::Archiver::arcuns(
     st = sels();
     if (pth.empty()) { res.msg_ = "no paths to unseal"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": not a directory archive"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     idx x;
@@ -13101,7 +13103,7 @@ stratazip::Archiver::arcrlk(
     rsl res;
     if (pwds.empty() && pubs.empty()) { res.msg_ = "--relock adds a way in: a password (--add-password) or a public key (--to)"; return res; }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": not a directory archive"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     idx x;
@@ -13253,7 +13255,7 @@ stratazip::Archiver::arcsgn(
 ) const {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": signatures are for directory archives"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     return arcsgn(f, ks);
@@ -13445,7 +13447,7 @@ stratazip::Archiver::arcrvk(
     rsl res;
     if (!rpw && kids.empty()) { res.msg_ = "--relock --remove-password or --remove-key <key id or public key>: which way to remove"; return res; }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": not a directory archive"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     idx x;
@@ -13503,7 +13505,7 @@ stratazip::Archiver::arcrot(
     st = sels();
     if (pwds.empty() && pubs.empty()) { res.msg_ = "--rotate makes a new key: give its ways in (--add-password, --to)"; return res; }
     QFile f(arc), g(arc);
-    if (!f.open(QIODevice::ReadWrite) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !g.open(QIODevice::ReadOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (arckind(f) != 2) { res.msg_ = arc + ": not a directory archive"; return res; }
     if (!jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     idx x;
@@ -13595,7 +13597,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.5: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.6: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================

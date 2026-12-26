@@ -768,7 +768,7 @@ S::upd(
 ) {
     rsl res;
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) { res.msg_ = "cannot open " + arc + " to write: " + f.errorString(); return res; }
     if (!Z::jrnlck(f)) { res.msg_ = "the archive is in use by another writer (a writable mount or a compaction): " + arc; return res; }
     Z::idx x;
     res = z.idxopn(f, x);

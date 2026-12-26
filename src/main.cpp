@@ -1505,7 +1505,7 @@ public:
     fs(const QString& arc, const opt& o)
         : arc_(arc), o_(o), zip_(std::min(9, std::max(1, o.jlv)), 4096, o.thr), zpf_(std::min(2, std::max(1, o.jlv)), 4096, o.thr), cch_(o.cch ? o.cch : dflcch()) {
         f_.setFileName(arc);
-        if (!f_.open(o.rw ? QIODevice::ReadWrite : QIODevice::ReadOnly)) { err = "cannot open " + arc + ": " + f_.errorString(); return; }
+        if (!f_.open(o.rw ? QIODevice::ReadWrite | QIODevice::ExistingOnly : QIODevice::OpenMode(QIODevice::ReadOnly))) { err = "cannot open " + arc + ": " + f_.errorString(); return; }
         for (const QString& r : o.refs) { const QString e = zip_.addref(r); if (!e.isEmpty()) { err = e; return; } zpf_.addref(r); }   // its references
         { const QStringList miss = zip_.refnxt(arc); if (!miss.isEmpty()) { err = arc + ": built on reference(s) not found: " + miss.join(", ") + " (give them with --ref, or put them beside it)"; return; } zpf_.refnxt(arc); }
         if (Z::arckind(f_) != 2) { err = arc + ": one stream, not a directory archive; one-stream archives mount later (extract with -d)"; return; }
@@ -8467,7 +8467,7 @@ mainrun(int argc, char* argv[]) {
     if (mod == "ER" && pos.size() == 1) {                 // --embed-refs, the reference files the blocks read, into the archive's attic
         using Z = stratazip::Archiver;
         QFile f(pos[0]);
-        if (!f.open(QIODevice::ReadWrite) || !Z::jrnlck(f)) { err << "cannot open " << pos[0] << " for writing (or it is in use)\n"; return 2; }
+        if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !Z::jrnlck(f)) { err << "cannot open " << pos[0] << " for writing (or it is in use)\n"; return 2; }
         Z::idx x;
         const Z::rsl r0 = zip.idxopn(f, x);
         if (!r0.oky_) { err << pos[0] << ": " << r0.msg_ << "\n"; return 1; }

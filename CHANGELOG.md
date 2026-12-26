@@ -4,6 +4,21 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.6 (2026-12-26)
+
+Three faults, two of them about sealed paths in an archive that folders sync `--two-way`. Both are in every 1.2 release. The format is
+unchanged.
+
+- **`--rotate`, then `--compact`.** Once two folders had synced a sealed path, giving its lock a new key left the archive refusing every
+  compaction ("holds paths but has no way in left"), so the old key's copies could never be taken out of it. Nothing was lost, and syncing
+  went on. It compacts now, archives already in that state too, and what each folder last agreed to goes on under the new key. **If you
+  rotated a key because someone had the old one, compact the archive with this version.**
+- **A file moved into a sealed folder, and a machine that had been away.** After the compaction, up to 1 MiB of the file's text as it was
+  before the move could still be read in the archive without the key, kept for a merge with a folder that had not synced since. A
+  compaction no longer keeps it, and takes out what an earlier one kept. The name the file had in clear stays in that folder's record
+  until the folder syncs.
+- **`--seal`, `--unseal`, `--index` and others given an archive that isn't there** left an empty file of that name behind.
+
 ## 1.2.5 (2026-12-25)
 
 Seven faults, in a sync both ways, `--merge` and `-v --quick`. One came with 1.2.3; the others are in every 1.2 release. **A private folder could come back

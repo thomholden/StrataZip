@@ -348,10 +348,10 @@ bad sector from lost files into a repair.
 
 ## Every option
 
-This is `stratazip --help` from 1.2.5, in full.
+This is `stratazip --help` from 1.2.6, in full.
 
 ```
-StrataZip 1.2.5: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
+StrataZip 1.2.6: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10
 usage: stratazip [-l 1-10] [-e] [-F] [-b KiB] [-j threads] [-r percent] [-q] <mode>
   -c, --compress    <in> <out>   "-" for stdin or stdout; <in> may be a directory
       --from        <arc>        with a directory: the archive it replaces, for speed

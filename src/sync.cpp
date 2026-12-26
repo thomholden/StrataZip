@@ -345,6 +345,8 @@ struct arv {
         return -3;                                          // a lock not open here
     }
     bool closed() const { for (const auto& L : x.lks_) if (!L.opn_) return true; return false; }
+    // 1.2.6: a lock the archive has, not open here (one gone from it, given a new key and compacted, hides nothing)
+    bool shutid(const QByteArray& id) const { for (const auto& L : x.lks_) if (!L.opn_ && QByteArray(reinterpret_cast<const char*>(L.id_.data()), 16) == id) return true; return false; }
     QStringList shut() const { QStringList l; for (const auto& L : x.lks_) if (!L.opn_) l << QString::fromUtf8(L.nam_); return l; }
 };
 
@@ -866,6 +868,15 @@ bool atcget(const Z& z, QIODevice& f, const Z::idx& x, const QByteArray& nm, int
     return true;
 }
 
+// 1.2.6: --rotate makes another lock by the same name and leaves the old one no paths. What a folder agreed on of them is still in
+// the old one's attic: the lock that took li's place, or -1.
+int tookby(const Z::idx& x, int li) {
+    if (li < 0 || !x.lks_[size_t(li)].opn_) return -1;
+    if (const auto i = x.lyr_.find(li); i != x.lyr_.end() && !i->second.byp_.empty()) return -1;
+    for (size_t k = x.lks_.size(); k-- > size_t(li) + 1;) if (x.lks_[k].opn_ && x.lks_[k].nam_ == x.lks_[size_t(li)].nam_) return int(k);
+    return -1;
+}
+
 // Where commit k's entry ends (k commits kept): the next entry's start, or the good end.
 qint64 cendx(const Z::idx& x, size_t k) {
     if (k < x.cmt_.size()) return x.cmt_[k].at_ - qint64(x.cmt_[k].len_);
@@ -1009,6 +1020,11 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
         for (const auto& [p, i] : layx(x, lid)) if (x.ent_[i].m_.knd_ == Z::mfil) LC.insert(shk(x.ent_[i].m_.sha_));
         for (const auto& [p, o] : ov) {
             if (o.abs || o.c.knd != Z::mfil || o.c.siz == 0 || o.c.siz > (1 << 20) || LC.count(shk(o.c.sha))) continue;
+            // 1.2.6: a plain file moved into a sealed folder: its text isn't kept in clear for a folder that hasn't synced since. Neither where the path is gone
+            // (gone on one side and changed on the other is no merge: nothing would read it), nor where a lock holds it now (that conflict keeps both).
+            if (li < 0 && !layx(x, lid).count(p)) continue;
+            const QByteArray sk = shk(o.c.sha);
+            if (li < 0 && std::any_of(x.lks_.begin(), x.lks_.end(), [&](const auto& K) { return K.opn_ && layx(x, lidb(K.id_), true).count(sk); })) continue;
             const QByteArray bn = basnam(o.c.sha, lid);
             if (need.count({li, bn})) continue;
             if (bases.count({li, bn})) { need.insert({li, bn}); continue; }
@@ -1026,10 +1042,24 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
     for (const rr& a : recs) {
         if (!live.count(a.r.nam) || !refok(x, a.r, a.ent)) { out.push_back({a.nam, a.li, true, {}}); continue; }
         const QByteArray lid = a.li < 0 ? QByteArray() : lidb(x.lks_[size_t(a.li)].id_);
+        const int tk = tookby(x, a.li);                     // 1.2.6: its lock given a new key: what it says goes on under the new one, unless a newer word is there
+        if (tk >= 0 && std::any_of(recs.begin(), recs.end(), [&](const rr& b) { return b.li == tk && b.r.nam == a.r.nam; })) { out.push_back({a.nam, a.li, true, {}}); continue; }
         tvw v;
         if (!viewof(z, in, x, a.r.num, v).isEmpty()) { out.push_back({a.nam, a.li, true, {}}); continue; }
         const auto& L = layx(x, lid);
         std::map<QByteArray, ove> nov;
+        if (tk >= 0) {
+            const QByteArray ln = lidb(x.lks_[size_t(tk)].id_);
+            std::map<QByteArray, cre> ag;
+            for (const auto& [p, i] : layx(*v.x, lid)) ag[p] = creof(v.x->ent_[i].m_, v.x->ent_[i].m_.mtm_, ln);
+            for (const auto& [p, o] : a.r.ovl) { if (o.abs) ag.erase(p); else { cre c = o.c; c.trk = ln; ag[p] = c; } }
+            basof(tk, ovlof(ag, x, layx(x, ln), {}, [](const QByteArray&) { return false; }), *v.x, lid);
+            auto& w = mov[{a.r.nam, tk}];
+            w.first = std::max(w.first, a.r.tim);
+            for (const auto& [p, c] : ag) w.second.insert({p, c});
+            out.push_back({a.nam, a.li, true, {}});
+            continue;
+        }
         if (v.x == &x) nov = a.r.ovl;                       // nothing changed the trees since: its overlay holds
         else {
             std::map<QByteArray, cre> ag;                   // its agreement, path by path
@@ -1200,7 +1230,7 @@ QString mkempty(const Z& z, const QString& arc) {
 // The archive opened for a pass (read and write, locked; or read only for a plan) and indexed.
 QString arcopn(const Z& z, const QString& arc, bool rw, arv& A, bool pok = false) {
     A.f.setFileName(arc);
-    if (!A.f.open(rw ? QIODevice::ReadWrite : QIODevice::ReadOnly)) return "cannot open " + arc + ": " + A.f.errorString();
+    if (!A.f.open(rw ? QIODevice::ReadWrite | QIODevice::ExistingOnly : QIODevice::OpenMode(QIODevice::ReadOnly))) return "cannot open " + arc + ": " + A.f.errorString();
     if (Z::arckind(A.f) != 2) return arc + " is not a directory archive";
     if (rw && !Z::jrnlck(A.f)) return "another writer holds " + arc + " (a writable mount, a watch, a sync or a compaction)";
     const Z::rsl r = z.idxopn(A.f, A.x);
@@ -1434,7 +1464,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     // of the folder that neither the plain tree nor the context knows may be one of them; it is left
     // alone (not sent plain) until the key is given.
     bool shutl = false;
-    for (const QByteArray& l : PR.lks) shutl = shutl || A.trkby(l) == -3;
+    for (const QByteArray& l : PR.lks) shutl = shutl || A.shutid(l);
     if (ex.ost && !(PR.flg & rflstz)) s.ost_ = true;
     ftr F;
     int skp = 0;
@@ -1756,7 +1786,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         np.ino = ino; np.dev = dev; np.btm = btm;
         np.flg = PR.flg | (s.ost_ ? rflstz : 0);
         for (const auto& [T, m] : ag) if (T >= 0 && !m.empty()) np.lks.insert(A.trkid(T));
-        for (const QByteArray& l : PR.lks) if (A.trkby(l) == -3) np.lks.insert(l);
+        for (const QByteArray& l : PR.lks) if (A.shutid(l)) np.lks.insert(l);
         bool same = !(pd && pd->size()) && s.ncm_ == 0;
         auto fresh = [&](const rep& r) { return r.ok && nowns - r.tim < qint64(86400) * 1000000000 && treesame(A.x, cendx(A.x, size_t(std::min<quint64>(r.num, A.x.cmt_.size())))); };
         std::vector<std::pair<int, rep>> out;

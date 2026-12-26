@@ -137,7 +137,7 @@ Z::rsl catwrt(Z& z, const QString& arc, const cat& c) {
         if (!sv.commit()) { res.msg_ = "cannot write " + arc + ": " + sv.errorString(); return res; }
     }
     QFile f(arc);
-    if (!f.open(QIODevice::ReadWrite) || !Z::jrnlck(f)) { res.msg_ = "cannot open " + arc + " for writing (or it is in use)"; return res; }
+    if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !Z::jrnlck(f)) { res.msg_ = "cannot open " + arc + " for writing (or it is in use)"; return res; }
     Z::idx x;
     const Z::rsl r0 = z.idxopn(f, x);
     if (!r0.oky_) { res.msg_ = arc + ": " + r0.msg_; return res; }

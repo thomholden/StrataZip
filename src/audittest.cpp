@@ -437,6 +437,35 @@ owners(const chkf& chk) {
         QString("R1e --merge: an owner only the second copy changed comes across, and the first's new content stays (%1)").arg(QString::fromUtf8(who(c1))));
 }
 
+// What --repair and --get do to what stands where they write (22.149): the archive itself is never lost.
+void
+mends(const chkf& chk) {
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", a = D + "/a.stz", l = D + "/l.stz", h = D + "/h.stz", o = D + "/o.stz";
+    auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
+    QByteArray x;
+    for (int i = 0; i < 20000; ++i) x += QByteArray::number(i * 7919 % 100003) + '\n';
+    bool ok = put(t + "/a", x) && put(t + "/b", "b\n") && run({"-c", t, a, "-r", "10", "-q"}).rc == 0;
+    const QByteArray good = all(a);
+    QByteArray bad = good;
+    for (int i = 0; i < 8; ++i) bad[int(bad.size() / 3) + i] = 'X';
+    ok = ok && put(a, bad) && QFile::link(a, l) && ::link(QFile::encodeName(a).constData(), QFile::encodeName(h).constData()) == 0;
+    QStringList w;
+    for (const QString& n : {a, D + "/./a.stz", l, h})
+        for (const QStringList& c : {QStringList{"--repair", a, n}, QStringList{"--repair", a, n, "--read-back"}, QStringList{"--get", a, "b", n}, QStringList{"--salvage", a, n}}) {
+            const out r = run(c);
+            if (r.rc != 2 || !r.e.contains("[outsamrfs]") || all(a) != bad || all(l) != bad || all(h) != bad) w << c.join(' ');
+        }
+    chk(ok && w.isEmpty(), "R1b: --repair, --get and --salvage onto the archive itself, a link or a hard link to it: refused, and the archive as it was" + (w.isEmpty() ? QString() : ": not " + w.join("; ")));
+    ok = put(o, "older\n") && run({"--repair", D + "/none.stz", o}).rc == 2 && all(o) == "older\n";
+    QFile::remove(h);
+    ok = ok && QFile::setPermissions(a, QFileDevice::ReadOwner) && run({"--repair", a, o}).rc == 0 && all(o) == good && all(a) == bad && !(QFile::permissions(o) & QFileDevice::WriteOwner);
+    chk(ok && QDir(D).entryList({"*stz-tmp*"}, QDir::Files | QDir::Hidden).isEmpty(), "R1b --repair: an older copy stands until the new one is whole, and a read-only archive is mended into a read-only copy");
+    const auto oth = QFileDevice::ReadGroup | QFileDevice::ReadOther;
+    ok = QFile::setPermissions(a, QFileDevice::ReadOwner | QFileDevice::WriteOwner) && run({"--salvage", a, D + "/v.stz"}).rc == 0 && run({"-c", t, a, "--read-back", "-q"}).rc == 0;
+    chk(ok && !(QFile::permissions(D + "/v.stz") & oth) && !(QFile::permissions(a) & oth), "R1b: a private archive salvaged, or made again with --read-back: private still");
+}
+
 void
 run(const chkf& chk) {
     tables(chk);
@@ -445,6 +474,7 @@ run(const chkf& chk) {
     claims(chk);
     owners(chk);
     excls(chk);
+    mends(chk);
 }
 
 }  // namespace r01

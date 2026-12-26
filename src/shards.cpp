@@ -179,16 +179,18 @@ QString shdfnd(const QString& arc, const sent& s, const QString& sdir) {
     return QString();
 }
 
-Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg) {
+Z::rsl catadd(Z& z, const QString& arc, const QStringList& shards, QString& msg, const QStringList& as) {
     Z::rsl res;
     cat c;
     if (QFileInfo::exists(arc)) { const Z::rsl r = catred(z, arc, c); if (!r.oky_) return r; }
     const QDir cd = QFileInfo(arc).absoluteDir();
     QStringList said;
-    for (const QString& sp : shards) {
+    for (int si = 0; si < int(shards.size()); ++si) {
+        const QString& fn = shards[si];
+        const QString& sp = si < int(as.size()) ? as[si] : fn;
         QFile f;
         Z::idx x;
-        if (QString e; !opnidx(z, sp, f, x, e)) { stratazip::cod::put(res, e); return res; }
+        if (QString e; !opnidx(z, fn, f, x, e)) { stratazip::cod::put(res, e); return res; }
         if (x.prp_.ftr_[Z::fmr] & Z::frshd) { stratazip::cod::put(res, stratazip::cod::cer("catkndrfs", sp + ": a shard catalog cannot be a shard")); return res; }
         if (QFileInfo(sp).absoluteFilePath() == QFileInfo(arc).absoluteFilePath()) { stratazip::cod::put(res, stratazip::cod::cer("catkndrfs", sp + ": the catalog itself, which cannot be its own shard")); return res; }
         sent s;

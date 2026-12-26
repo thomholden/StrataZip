@@ -1311,6 +1311,19 @@ public:
          const QByteArray&                                          p
         ,int                                                        bits
     );
+    // Whether a and b name one file that is there: the same file by its number (a link to it, a hard link of it),
+    // or one name in two spellings on a disk that folds names (exFAT through FUSE gives each spelling its own number).
+    static
+    bool                                            samfil(
+         const QString&                                             a
+        ,const QString&                                             b
+    );
+    // Whether something is at p that is neither a file nor a folder: a device (/dev/null), a pipe, a socket. It is
+    // written into where a stream will do, and never replaced by a file.
+    static
+    bool                                            spcfil(
+         const QString&                                             p
+    );
     // The pairs of paths among ps that such a file system would take for one, each as
     // "\"a\" and \"b\"" (escnam's text); a pair is named once, at the highest folder where the two
     // part (Docs/ and docs/ are one pair, not one for every file under them). At most max pairs;

@@ -631,13 +631,15 @@ member cells, with their rules (How format 11 grows, above). The tags below 128:
   above): a count (varint), then per room its name (a varint length and the bytes), its rule and
   its feature (varints).
 
-Owners and hard links are given back only when asked (`--same-owner`), or as root: a user
+Hard links are given back to whoever extracts (1.3; before it only with `--same-owner` or as
+root): members with one group's id that are the same still, in bytes, mode and time, become one
+file. Owners are given back only when asked (`--same-owner`), or as root: a user
 name is looked up first, its number used when the machine has no such name. Two owners are the
 same by that rule: by name where both have one, whatever their numbers, else by number. A one-way
 sync (1.3) writes a member again, its content named by its SHA-256 and no data with it, when its
-owner alone is another, or was not known. A special file
-is made where its empty file was extracted; a device only as root (otherwise the empty file
-stays, counted as left out).
+owner alone is another, or was not known, or its hard links are others than the archive has. A
+special file is made where its empty file was extracted; a device only as root (otherwise it is
+left out, named and counted; before 1.3 the empty file stayed).
 
 ### The attic (mode 27)
 

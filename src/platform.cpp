@@ -78,6 +78,41 @@ syncfd(int fd) {
 }
 
 bool
+treesyn(const QByteArray& dir) {
+#if defined(__linux__)
+    struct statfs s;
+    if (::statfs(dir.constData(), &s) != 0) return false;
+    switch (quint32(s.f_type)) {
+        case 0xEF53u:                                     // ext2, ext3, ext4
+        case 0x58465342u:                                 // xfs
+        case 0x9123683Eu:                                 // btrfs
+        case 0xF2F52010u:                                 // f2fs
+        case 0x01021994u: return true;                    // tmpfs: nothing to flush
+        default: return false;
+    }
+#else
+    Q_UNUSED(dir);
+    return false;                                         // a Mac: each file's own (M2 measures the rest)
+#endif
+}
+
+bool
+synctree(const QByteArray& dir) {
+#if defined(__linux__)
+    const int fd = ::open(dir.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return false;
+    const bool ok = ::syncfs(fd) == 0;
+    const int en = errno;
+    ::close(fd);
+    errno = en;
+    return ok;
+#else
+    Q_UNUSED(dir);
+    return true;
+#endif
+}
+
+bool
 rnd(void* out, size_t len) {
     unsigned char* p = static_cast<unsigned char*>(out);
 #if defined(__linux__)

@@ -198,7 +198,8 @@ inline constexpr opt opts[] = {
         "files in the folder that are not as the archive has them are replaced. Without it, or --skip-existing, they are named and "
         "nothing is written; a file with the same bytes is none of them. The archive being read is never written over."},
     {"--skip-existing", nullptr, "d g", "those files are left as they are, named (status 4), and the rest is written."},
-    {"--same-owner", nullptr, "d g", "owners (by name, else number) and hard links given back, as root always."},
+    {"--same-owner", nullptr, "d g", "owners (by name, else number) given back, as root always."},
+    {"--no-hard-links", nullptr, "d g", "a file with several names written once for each, not linked."},
     {"--jsonl --csv", nullptr, "L S D LG VR",
         "the listing as a table, a row a line, the same columns always (docs/GUIDE.md names them); what is omitted is said on "
         "standard error with its code (status 4), never as a row."},

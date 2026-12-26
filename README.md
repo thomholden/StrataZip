@@ -56,8 +56,8 @@ Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
   them is one block of up to 64 MiB. The Silesia corpus archived as one folder is smaller than
   its twelve files archived one by one at levels 4 to 9; eight versions of a file take little
   more than one.
-- **Directory trees, incrementally.** Archive a whole tree with permissions, times, links,
-  and with `--same-owner` owners and hard links; identical files are stored once. Give it
+- **Directory trees, incrementally.** Archive a whole tree with permissions, times, links
+  and hard links, and with `--same-owner` owners; identical files are stored once. Give it
   last night's archive (`--from`) and files whose size and modification time are unchanged
   are not read again.
 - **An archive that changes in place, safely.** Mount it as a drive, sync a folder into it

@@ -495,6 +495,27 @@ mends(const chkf& chk) {
     chk(ok && !(QFile::permissions(D + "/v.stz") & oth) && !(QFile::permissions(a) & oth), "R1b: a private archive salvaged, or made again with --read-back: private still");
 }
 
+// What is private stays so, and what was one file, or a hole, comes back so (22.151).
+void
+privs(const chkf& chk) {
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", a = D + "/a.stz", s = D + "/s.stz", o = D + "/o";
+    auto st = [](const QString& p) { struct stat x{}; ::stat(QFile::encodeName(p).constData(), &x); return x; };
+    auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
+    const mode_t um = ::umask(022);
+    bool ok = put(t + "/a", "open\n") && put(t + "/b", QByteArray(1 << 20, '\0') + "end\n") && ::link(QFile::encodeName(t + "/a").constData(), QFile::encodeName(t + "/c").constData()) == 0;
+    ok = ok && run({"-c", t, a, "-q"}).rc == 0 && run({"--sync", t, s, "-q"}).rc == 0 && (st(a).st_mode & 0777) == 0644 && (st(s).st_mode & 0777) == 0644;
+    ok = ok && put(t + "/key", "k\n") && ::chmod(QFile::encodeName(t + "/key").constData(), 0600) == 0;
+    const out r1 = run({"-c", t, a, "-q", "--replace"}), r2 = run({"--sync", t, s, "-q"});
+    ok = ok && r1.rc == 0 && r2.rc == 0 && r1.e.contains("[arcprvnte]") && r2.e.contains("[arcprvnte]") && (st(a).st_mode & 0777) == 0600 && (st(s).st_mode & 0777) == 0600;
+    ok = ok && run({"--get", a, "key", D + "/k"}).rc == 0 && (st(D + "/k").st_mode & 0777) == 0600;
+    chk(ok, "R1b-2: a private file makes the archive its owner's alone, by -c and by a sync that adds one, said once; --get gives it its own mode");
+    ok = run({"-d", s, o, "-q"}).rc == 0 && st(o + "/a").st_ino == st(o + "/c").st_ino && st(o + "/a").st_nlink == 2 && all(o + "/b") == all(t + "/b");
+    ok = ok && quint64(st(o + "/b").st_blocks) * 512 < (1 << 20);
+    ::umask(um);
+    chk(ok, QString("R1b-2: a sync keeps a hard link and -d makes it again for any user; a run of zeros comes back as a hole (%1 of 1048580 bytes on the disk)").arg(quint64(st(o + "/b").st_blocks) * 512));
+}
+
 void
 run(const chkf& chk) {
     tables(chk);
@@ -505,6 +526,7 @@ run(const chkf& chk) {
     excls(chk);
     mends(chk);
     overs(chk);
+    privs(chk);
 }
 
 }  // namespace r01

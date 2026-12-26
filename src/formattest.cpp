@@ -361,12 +361,12 @@ run(const chkf& chk) {
         const QByteArray i = info(t + "/own.stz");
         auto ino = [](const QString& p) { struct stat s; return ::stat(QFile::encodeName(p).constData(), &s) == 0 ? quint64(s.st_ino) : 0; };
         auto uid = [](const QString& p) { struct stat s; return ::stat(QFile::encodeName(p).constData(), &s) == 0 ? int(s.st_uid) : -1; };
-        const out d0 = run({"-d", t + "/own.stz", t + "/own0"}), d1 = run({"-d", "--same-owner", t + "/own.stz", t + "/own1"});
+        const out d0 = run({"-d", t + "/own.stz", t + "/own0"}), d1 = run({"-d", "--same-owner", t + "/own.stz", t + "/own1"}), d2 = run({"-d", "--no-hard-links", t + "/own.stz", t + "/own2"});
         const bool linked1 = ino(t + "/own1/a") == ino(t + "/own1/b"), linked0 = ino(t + "/own0/a") == ino(t + "/own0/b");
-        const bool ok = i.contains("may-ignore: owners, hard links") && d0.rc == 0 && d1.rc == 0 && linked1 && (root ? linked0 && uid(t + "/own0/c") == 1234 : !linked0 && uid(t + "/own0/c") == int(::getuid()));
+        const bool ok = i.contains("may-ignore: owners, hard links") && d0.rc == 0 && d1.rc == 0 && d2.rc == 0 && linked1 && linked0 && ino(t + "/own2/a") != ino(t + "/own2/b") && rdall(t + "/own2/b") == "linked\n" && uid(t + "/own0/c") == (root ? 1234 : int(::getuid()));
         const out dn = run({"-d", t + "/own.stz", t + "/ownn"}, {"STRATAZIP_ATAGS=none"}), ln = run({"--list", t + "/own.stz"}, {"STRATAZIP_ATAGS=none"});
         chk(ok && dn.rc == 0 && ln.rc == 0 && ino(t + "/ownn/a") != ino(t + "/ownn/b") && rdall(t + "/ownn/b") == "linked\n",
-            QString("F5: owners and hard links stored; given back under --same-owner%1; a reader that knows none of the area's tags lists and extracts it (the link two files)")
+            QString("F5: owners and hard links stored; the links given back to anyone (R1b-2; apart with --no-hard-links), the owners under --same-owner%1; a reader that knows none of the area's tags lists and extracts it (the link two files)")
                 .arg(root ? " and, as root, always (uid 1234 back)" : ", left alone without it"));
     }
 #endif

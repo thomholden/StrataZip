@@ -115,6 +115,7 @@ public:
         int                                                        chg_        = 0;       //   changed (written)
         int                                                        pat_        = 0;       //   of chg_, patched
         int                                                        sam_        = 0;       //   as same data (content already held: a copy, a move, a mode or a time)
+        int                                                        hln_        = 0;       //   R1b-2: their hard links alone (one file now, or no longer): no file data
         int                                                        own_        = 0;       //   R1e-2: their owner alone (another's now, or not recorded before): no file data
         int                                                        onw_        = 0;       //   R1e-2: paths given an owner in an archive that held none (a note: names enter it)
         int                                                        del_        = 0;       //   tombstones

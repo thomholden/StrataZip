@@ -143,6 +143,14 @@ Given to a sync into an archive that has owners, it leaves them out of what that
 ways (`--two-way`) neither looks at owners nor records any past the first archive it makes; a file it changes is without one until
 a one-way sync.
 
+**What is private.** An archive that holds, in clear, a file or folder not everyone may read is its owner's alone (mode
+`600`), and the command says so once (`arcprvnte`). A sync, a merge, an unsealing or the drive closes an archive when it puts such
+a thing in it, and nothing opens it again: `chmod` it if others are to read it. What is sealed does not count, since whoever has the archive
+cannot read it without the key.
+
+**Hard links.** Two names of one file come back as one file, whoever extracts, and a one-way sync keeps them so ("N by their hard
+links alone" when nothing else changed). `--no-hard-links` writes a file for each name.
+
 ---
 
 ## 3. An archive you use as a drive, with one folder locked
@@ -710,8 +718,10 @@ options, reading one:
                                  archive being read is never written over. With -d and --get.
   --skip-existing                those files are left as they are, named (status 4), and the rest is
                                  written. With -d and --get.
-  --same-owner                   owners (by name, else number) and hard links given back, as root
-                                 always. With -d and --get.
+  --same-owner                   owners (by name, else number) given back, as root always. With -d
+                                 and --get.
+  --no-hard-links                a file with several names written once for each, not linked. With
+                                 -d and --get.
   --jsonl, --csv                 the listing as a table, a row a line, the same columns always
                                  (docs/GUIDE.md names them); what is omitted is said on standard
                                  error with its code (status 4), never as a row. With --list,
@@ -900,6 +910,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `arcnewrfs` | REFUSED-NEWER-ARCHIVE | 2 | the archive holds what a later version wrote, which this version cannot read, or cannot write back without losing it | update StrataZip; this version still reads what it can, and writes nothing over what it cannot keep |
 | `arcnotrfs` | REFUSED-NOT-ARCHIVE | 2 | the file named is not a StrataZip archive | check the path; a damaged header is --repair's or --salvage's |
 | `arcoldrfs` | REFUSED-OLDER-ARCHIVE | 2 | the archive is format 9 (StrataZip 1.1's), which has no journal, lock, sync, writable mount, index or merge | --compact <archive> makes it format 11 (StrataZip 1.1 then no longer opens it) |
+| `arcprvnte` | NOTE-PRIVACY-ARCHIVE | 0 | the archive holds, in clear, a file or folder that not everyone may read, so the archive was made readable by its owner alone | chmod it if others may read what it holds: it is not changed again until something private is added; --seal keeps it from whoever holds a copy |
 | `arctrnfal` | FAILED-TRUNCATED-ARCHIVE | 1 | the archive ends before its records do: a copy cut short, or a write that stopped | copy it whole again; -v says where it ends, --salvage keeps what is there |
 | `arcunrfal` | FAILED-UNREADABLE-ARCHIVE | 1 | the archive could not be read once reading had begun (an I/O error, or a seek it refused) | check the disk or the device it is on; -v reads it all |
 | `arcunrrfs` | REFUSED-UNREADABLE-ARCHIVE | 2 | the archive cannot be opened for reading | check its permissions |

@@ -59,6 +59,10 @@ unsigned                devmin(quint64 d);
 // fsync does not ("fsync + ask the drive to flush to the media", xnu's fcntl.h). Where a file
 // system refuses F_FULLFSYNC (some network and FAT volumes), fsync. Never weaker than Linux.
 bool                    syncfd(int fd);
+// R1b-2: whether one flush (synctree) puts a whole tree written under dir on the disk: known of the file system, by its
+// kind, not assumed. ecryptfs has no flush of its own, so its syncfs stops above the disk; FUSE's and a network's may.
+bool                    treesyn(const QByteArray& dir);
+bool                    synctree(const QByteArray& dir);
 
 // ---- random bytes ----
 // From the kernel: getrandom on Linux, getentropy on a Mac (256 bytes a call). False if none.

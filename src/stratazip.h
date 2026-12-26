@@ -358,6 +358,8 @@ public:
     void                                            setfm9(bool f) { fm9_ = f; }
     // F5: owners and hard links given back on extraction (--same-owner); as root always.
     void                                            setsow(bool f) { sow_ = f; }
+    // R1b-2: --no-hard-links: files the archive holds as one, under several names, written apart. Else they are made one again, for any user.
+    void                                            setnhl(bool f) { nhl_ = f; }
     void                                            setstr(bool f) { str_ = f; }   // R1a: --strict
     void                                            setmnw(int w) { mnw_ = w; }   // R1a: mounts inside a tree (scnmnw)
     bool                                            fm9() const { return fm9_; }
@@ -1343,6 +1345,12 @@ public:
     bool                                            spcfil(
          const QString&                                             p
     );
+    // R1b-2 (the eighth pass, 3): whether m, in clear, is something not everyone may read; and f, a file being written that
+    // holds it, made its owner's alone (said once, arcprvnte). Never the other way.
+    static bool                                     prvmbr(const mbr& m) { return m.knd_ != mlnk && !m.spc_ && (m.mod_ & 044) != 044; }
+    static void                                     prvarc(int fd, const QByteArray& pth);
+    // The same for bytes that came in as they are (another archive's tail, or the whole of one): what they put in clear, against was (null: all of it).
+    static void                                     prvraw(QFile& f, const idx* was);
     // The file p leads to where p is a link (the system resolves it, never we), so that a rename onto it takes the
     // file's place and not the link's; p itself where it is no link, or leads nowhere (lnkbad).
     static QString                                  lnkrl(const QString& p);
@@ -1609,6 +1617,7 @@ public:
     static void                                     ownfgt();       // the names looked up so far, forgotten (a watch runs for months)
     static bool                                     ownsam(const mbr& a, const mbr& b);
     static QString                                  ownstr(const mbr& x);
+    static quint64                                  hlnid(quint64 dev, quint64 ino);       // a hard link's group, from the file's number; never 0
     static void                                     owncpy(mbr& x, const mbr& from);
     // -c --shards: only the members whose path this keeps are archived (a directory is
     // kept when it is, or when a kept member lies under it); unset, all.
@@ -1942,6 +1951,7 @@ private:
     bool                                            pad_        = false;    // new locks padded
     bool                                            fm9_        = false;    // --format 9, 1.1's format at levels 1 to 3
     bool                                            sow_        = false;    // --same-owner
+    bool                                            nhl_        = false;    // R1b-2: --no-hard-links
     bool                                            str_        = false;    // R1a: --strict: what would be left out refuses the run, before writing
     int                                             mnw_        = 0;        // R1a: 0 network and FUSE mounts left out, 1 every mount entered, 2 none
     bool                                            nown_       = false;    // --no-owners

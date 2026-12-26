@@ -241,8 +241,10 @@ options, reading one:
                                  archive being read is never written over. With \-d and \-\-get.
   \-\-skip\-existing                those files are left as they are, named (status 4), and the rest is
                                  written. With \-d and \-\-get.
-  \-\-same\-owner                   owners (by name, else number) and hard links given back, as root
-                                 always. With \-d and \-\-get.
+  \-\-same\-owner                   owners (by name, else number) given back, as root always. With \-d
+                                 and \-\-get.
+  \-\-no\-hard\-links                a file with several names written once for each, not linked. With
+                                 \-d and \-\-get.
   \-\-jsonl, \-\-csv                 the listing as a table, a row a line, the same columns always
                                  (docs/GUIDE.md names them); what is omitted is said on standard
                                  error with its code (status 4), never as a row. With \-\-list,

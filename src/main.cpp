@@ -8049,6 +8049,7 @@ mainrun(int argc, char* argv[]) {
     // search's options.
     bool ixf = false, snp = false, brf = false;
     QStringList ats;                                      // --at, in order (--diff: the old side, then the new)
+    bool nhl = false;                                     // R1b-2: --no-hard-links
     bool rpl = false, ovw = false, skx = false;           // R1b: --replace, --overwrite, --skip-existing
     bool qck = false, nown = false, rbk = false;          // --quick, --no-owners, --read-back
     bool yown = false;                                    // R1e-2: --owners
@@ -8185,6 +8186,7 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--no-group-alike")          grpa = -1;                //   never (the default at levels 7 to 10)
         else if (a == "--read-back")               rbk = true;               //
         else if (a == "--replace")                 rpl = true;               // R1b
+        else if (a == "--no-hard-links")           nhl = true;               // R1b-2
         else if (a == "--overwrite")               ovw = true;               // R1b
         else if (a == "--skip-existing")           skx = true;               // R1b
         else if (a == "--pubkey" && vfy && i + 1 < arg.size()) pbk = arg[++i];   // -v [--quick] --pubkey <key>: the signatures checked too
@@ -8453,6 +8455,7 @@ mainrun(int argc, char* argv[]) {
     stratazip::Archiver zip(lvl, blk, thr, rcv);
     zip.setall(all);
     zip.setsow(sow);
+    zip.setnhl(nhl);                                      // R1b-2
     zip.setstr(strict); zip.setmnw(mnw);                  // R1a
     // R1b (22.150): no command takes the place of a file it was not told it may.
     if (skx && (ovw || rpl)) return say("optcmbusg", QString("--skip-existing leaves what is there and %1 replaces it: one or the other").arg(ovw ? "--overwrite" : "--replace"));
@@ -8603,6 +8606,7 @@ mainrun(int argc, char* argv[]) {
             if (!f.open(QIODevice::ReadOnly) || !zip.idxopn(f, x).oky_ || !x.prp_.hid_ || x.prp_.id_ != sh.id_) return say("shddfrrfs", fp + ": another archive, not the shard listed");
         }
         pos[0] = fp;
+        if (stratazip::Archiver::samfil(pos[0], pos[2])) return say("outsamrfs", pos[2] + ": a shard of this archive: give the file another name");   // R1b-2
     }
     // shard collections. A catalog's tree is in its shards: a command that does not route
     // through it yet refuses it by name rather than show an empty tree, or write into the catalog.
@@ -8877,6 +8881,7 @@ mainrun(int argc, char* argv[]) {
             err << s.add_ << " new, " << s.chg_ << " changed (" << s.pat_ << " patched), " << s.sam_ << " same data, " << s.del_ << " deleted";
             if (so.two_ || mod == "MG") err << "; into the folder " << s.put_ << " written, " << s.rmv_ << " removed; " << s.cnv_ << " converged, " << s.mrg_ << " merged, " << s.cfl_ << " conflicts kept";
             if (s.own_) err << "; " << s.own_ << " by their owner alone";   // R1e-2
+            if (s.hln_) err << "; " << s.hln_ << " by their hard links alone";   // R1b-2
             if (s.grw_) err << "; " << s.grw_ << " only grew (their new bytes alone)";
             if (s.skp_) err << "; " << s.skp_ << " changed during the pass, left for the next";
             if (s.exd_) err << "; " << s.exd_ << " folder(s) kept for what is left out in them";   // R1f
@@ -9557,6 +9562,7 @@ mainrun(int argc, char* argv[]) {
         const stratazip::Archiver::rsl r = stratazip::shd::catadd(zip, ct, tmps.mid(0, n), msg, made);
         if (!r.oky_) { return undo(rerr(r, QString(r.msg_).replace(ct, pos[1]), 1)); }
         if (QFileInfo::exists(pos[1])) QFile::setPermissions(ct, QFile::permissions(pos[1]));
+        for (int k = 0; k < n; ++k) if (!(QFile::permissions(tmps[k]) & QFileDevice::ReadOther) && !(QFile::permissions(tmps[k]) & QFileDevice::ReadGroup)) { QFile::setPermissions(ct, QFile::permissions(ct) & QFile::permissions(tmps[k])); break; }   // R1b-2: it names what they hold
         for (int k = 0; k <= n; ++k) {                      // nothing is left to write: the names alone
             const QString& to = k < n ? made[k] : pos[1];
             if (::rename(QFile::encodeName(tmps[k]).constData(), QFile::encodeName(to).constData()) != 0) return undo(say("outunwfal", "cannot rename " + tmps[k] + " to " + to));
@@ -9938,14 +9944,25 @@ mainrun(int argc, char* argv[]) {
             return signed_(pos[1]);                         // 1.2.1: --sign-with signs what -c wrote
         }
         if (dirin)          r = zip.direnc(pos[0], *dst, from, &d);
-        else if (mod == "c") r = zip.strenc(src, *dst);
+        else if (mod == "c") {
+            struct stat ss{};
+            const int fd = dst == &sav ? sav.handle() : dst == &rbf ? rbf.handle() : -1;
+            const bool pv = fd >= 0 && pos[0] != "-" && ::fstat(src.handle(), &ss) == 0 && S_ISREG(ss.st_mode) && (ss.st_mode & 044) != 044;   // R1b-2: a private file's archive
+            if (pv) stratazip::Archiver::prvarc(fd, QFile::encodeName(pos[0]));
+            r = zip.strenc(src, *dst);
+        }
         else {
+            struct stat ss{};                               // R1b-2: what comes out of a private archive is no more open than it (one stream keeps no mode)
+            const quint32 am = pos[0] != "-" && dst == &sav && ::fstat(src.handle(), &ss) == 0 && S_ISREG(ss.st_mode) ? quint32(ss.st_mode & 0777) : 0777;
+            auto shy = [&] { struct stat os{}; if (dst == &sav && (am & 044) != 044 && ::fstat(sav.handle(), &os) == 0) ::fchmod(sav.handle(), os.st_mode & (am | 0700)); };
+            shy();
             r = zip.strdec(src, *dst);
             if (!r.oky_ && dst == &sav && mndcod(r.cod_) && mndtry(pos[0])) {   // R1a-3: as above; to standard output what was sent cannot be taken back
                 sav.cancelWriting();
                 sav.commit();
                 sav.setFileName(pos[1]);
                 if (!sav.open(QIODevice::WriteOnly)) return say("outunwfal", "cannot write " + pos[1] + ": " + stratazip::plt::qtwhy(sav));
+                shy();
                 r = zip.strdec(mndsrc(pos[0], src), *dst);
             }
         }
@@ -10037,6 +10054,7 @@ mainrun(int argc, char* argv[]) {
         if (pos[2] == "-") { opn(sto, stdout, QIODevice::WriteOnly); dst = &sto; }
         else if (stratazip::Archiver::spcfil(pos[2])) { sto.setFileName(pos[2]); if (!sto.open(QIODevice::WriteOnly)) return say("outunwrfs", "cannot write " + pos[2] + ": " + stratazip::plt::qtwhy(sto)); dst = &sto; }   //
         else { sav.setFileName(pos[2]); if (!sav.open(QIODevice::WriteOnly)) { return say("outunwrfs", "cannot write " + pos[2] + ": " + stratazip::plt::qtwhy(sav)); } dst = &sav; }
+        if (dst == &sav) ::fchmod(sav.handle(), 0600);      // R1b-2: nobody else's until it is whole
         stratazip::Archiver::mbr m;
         stratazip::Archiver::rsl r = zip.dirget(src, QFile::encodeName(pos[1]), *dst, &m);
         if (!r.oky_ && dst == &sav) if (const auto l = agn(r.cod_)) {
@@ -10046,6 +10064,7 @@ mainrun(int argc, char* argv[]) {
             if (!sav.open(QIODevice::WriteOnly)) return say("outunwfal", "cannot write " + pos[2] + ": " + stratazip::plt::qtwhy(sav));
             r = zip.dirget(*l, QFile::encodeName(pos[1]), *dst, &m);
         }
+        if (r.oky_ && dst == &sav) ::fchmod(sav.handle(), m.mod_ & 07777);   // R1b-2: its own mode, as -d gives it
         if (r.oky_ && dst == &sav && !sav.commit()) { r.oky_ = false; r.cod_ = "outunwfal"; stratazip::cod::put(r, "cannot write the output: " + stratazip::plt::qtwhy(sav)); }
         if (r.oky_ && dst == &sto && !sto.flush()) { r.oky_ = false; r.cod_ = "outunwfal"; stratazip::cod::put(r, "cannot write " + (sto.fileName().isEmpty() ? QStringLiteral("standard output") : sto.fileName()) + ": " + stratazip::plt::qtwhy(sto)); }   // R1a-1's sweep
         if (!r.oky_) { if (dst == &sav) sav.cancelWriting(); if (r.cod_) return sayr(r, nullptr, whyfal(r.msg_, pos[2])); err << "error: " << whyfal(r.msg_, pos[2]) << "\n"; return 1; }

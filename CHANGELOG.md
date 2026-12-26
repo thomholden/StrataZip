@@ -189,6 +189,17 @@ that uses a feature it does not know, and says so; one whose history is coded af
   where others differ they are named, nothing is written (`filxstrfs`, 2), and `--overwrite` replaces them or `--skip-existing` leaves them
   (named, status 4). The archive being read is never written over, whatever was asked. `--sync` is unchanged.
   **A script that runs `-c` over yesterday's archive needs `--replace` now**, or `--sync`, which keeps yesterday's too.
+- **An archive of private things is private.** An archive that holds, in clear, a file or folder not everyone may read (a key at `600`, a `.ssh` at
+  `700`) is made readable by its owner alone, and says so (`arcprvnte`); it followed the umask before, so a backup of private files could be read by
+  everyone. `--sync`, `--merge`, `--unseal` and the drive close an archive when they add such a thing. Nothing opens one again: that is for `chmod`.
+  `--get` gives a file its own mode, as `-d` does (a `600` key came out `644`), and what `-d` takes out of a one-file archive is no more open than it.
+- **Hard links come back for every user**, not only as root or with `--same-owner`, so a restored tree is the size it was; `--no-hard-links` for a
+  file each. A one-way sync keeps them: one that followed a `chmod` lost them.
+- **Holes come back as holes.** A run of 64 KiB of zeros or more takes no room on the disk again; every byte reads the same. A file of 200 MiB with
+  4 KiB on the disk came back taking 200 MiB.
+- **A tree is put on the disk by one flush** on ext4, xfs, btrfs and f2fs, not one a file; a file that replaces another is still on the disk before it
+  takes its place. Other file systems, whose flush is not known to reach the disk, keep one a file. Exit 0 means on the disk, as before.
+- `-c` passes over a temporary name of ours that a kill left (`.stz-tmp-`), as `--sync` does.
 - **An archive given by a link**: `--compact`, `-c --to`, `-c --read-back`, `--repair` and `--salvage` replaced the link by a new file, and
   what it led to stayed old. They write the file it leads to. A link that leads nowhere, or in a circle, is refused, by `--sync` too, so
   a link to a disk that is not mounted no longer gets a new archive in the disk's place.

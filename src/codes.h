@@ -117,6 +117,7 @@ inline constexpr ent all[] = {
     {"diroldnte", "a .stratazip folder an older build left inside the tree: nothing reads it now, and it is left alone", "delete it when you like"},
     {"dirprvomt", "a folder in the tree that macOS's privacy settings keep from this program", "allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access"},
     {"dirrplnte", "the folder is not the one this archive last synced at its path (deleted and made again, or another one): met as a new folder, nothing deleted", "nothing to do, if that is meant"},
+    {"arcprvnte", "the archive holds, in clear, a file or folder that not everyone may read, so the archive was made readable by its owner alone", "chmod it if others may read what it holds: it is not changed again until something private is added; --seal keeps it from whoever holds a copy"},
     {"dirunromt", "a folder in the tree cannot be opened (its permissions)", "give read and search permission, or --exclude it"},
     {"drvblknte", "the drive's archive has large blocks: a random read decodes a whole block", "for an everyday drive, make the archive with -b 4096"},
     {"drvbsyrfs", "the drive cannot be unmounted: something is using it (or it is not a mount): still mounted", "close what is open in it, then --umount again"},

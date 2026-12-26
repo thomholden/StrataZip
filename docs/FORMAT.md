@@ -271,7 +271,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 
 ### Names and time: the cells 1.3 knows
 
-1.3 writes cells of seven features of its own (tag 128 + 4 × feature + rule):
+1.3 writes cells of eight features of its own (tag 128 + 4 × feature + rule):
 
 | Feature | Tag | Rule | Where | Value |
 |---|---|---|---|---|
@@ -282,6 +282,7 @@ must-write bit of its own, so an older writer knows before it starts, and names 
 | 4 | 144 | carry | an entry's cell record | a writer's **arrival**: its index (a varint), its id (16 bytes) and its label (UTF-8, to the end) |
 | 5 | 148 | carry | the base's cell record | the **compaction summary**: what the compactions folded, as counts (below) |
 | 6 | 153 | drop | an entry's cell record | the **commit index, version 2**: feature 0's, with each live file's chains (below). An entry holds one of features 0 and 6, not both |
+| 7 | 157 | drop | an entry's cell record, or a member cell in a sealed file list; the base's cell record | **what a commit says of itself**: a note, an author, an agent (below) |
 
 **A commit's name** is a path: the archive (its id, tag 2 of the properties), the writer, and the
 writer's own count, which never starts again. It is read as `writer:count`, the writer by its label
@@ -304,6 +305,15 @@ twice, and a compaction leaves no journal of its own for the names.
 **The base's attic segment.** A base may hold attic segments (mode 27) after the tree's segments,
 framed as the tree's are; every reader of format 11 frames them, and their data counts in the end
 record's totals. 1.3 writes one there for `.stz-wtr/`; a journal entry's attic segment is as before.
+
+**What a commit says of itself** (feature 7): one or more parts, each a varint kind, a varint length and that many
+bytes of UTF-8. Kind 1 is a **note** (64 KiB at most), 2 the **author**, who answers for the commit, 3 the **agent**, the
+software that made its changes for them (1 KiB each at most); a kind not known is stepped over. It is what the writer
+was told, not something the archive proves. Where every member the entry writes is under a lock (none in clear), the
+cell is not in the entry's cell record but on one member of each lock's sealed list, so it is read with the key alone; the
+member only carries it, and it is the entry's. In the base's cell record it is said of the archive, by the command that
+made it. The rule is drop: a compaction folds the commit, and what it said goes with it. An entry that holds the search
+index alone says nothing.
 
 **Time.** A commit's recorded time (the commit record's) obeys three rules:
 1. it is the writer's clock, **never before the commit before it** (nor the base's time): a writer
@@ -451,8 +461,8 @@ two compactions are merged; folders changed together; the sealed figure.
   to 383), which StrataZip's self-test writes in every place under every rule, and the room `.stz-tst/`,
   which it registers. The self-test writes archives "from the future" with all of them, to prove that
   readers and writers handle what they do not know as this page says.
-- **Features 0 to 6** are 1.3's: the commit index (versions 1 and 2), Names and time, and the compaction
-  summary (above).
+- **Features 0 to 7** are 1.3's: the commit index (versions 1 and 2), Names and time, the compaction
+  summary, and what a commit says of itself (above).
 
 ### A step-over record that is not a cell record
 

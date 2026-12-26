@@ -3724,8 +3724,9 @@ const quint64   cfotm       = 128 + 4 * 3 + 0;
 const quint64   cfwtr       = 128 + 4 * 4 + 0;          // 4, a writer's arrival (carry): its index, its id (16 bytes), its label
 const quint64   cfsum       = 128 + 4 * 5 + 0;          // 5, the compaction summary (carry), in the base's cell record only
 const quint64   cfix2       = 128 + 4 * 6 + 1;          // 6, the commit index with the chains (drop): feature 0's, version 2, so 1.2.90 steps over it
+const quint64   cftld       = 128 + 4 * 7 + 1;          // 7, what a commit says of itself (drop: it goes with the commit): kinds, each a varint, a length and UTF-8
 inline bool
-celkn(quint64 t) { return t == cfidx || t == cfnam || t == cfclk || t == cfotm || t == cfwtr || t == cfsum || t == cfix2; }
+celkn(quint64 t) { return t == cfidx || t == cfnam || t == cfclk || t == cfotm || t == cfwtr || t == cfsum || t == cfix2 || t == cftld; }
 
 // A cell record's payload framed into cells; false if it does not frame.
 bool
@@ -4762,7 +4763,7 @@ sgxput(const std::vector<mbr>& m, size_t a, size_t b) {
     // never reach a writer). Then the test hook's, on every member of the list.
     {
         std::map<quint64, std::vector<std::pair<size_t, const QByteArray*>>> bt;
-        for (size_t i = a; i < b; ++i) for (const auto& c : m[i].cel_) if (stratazip::Archiver::celrul(c.tag_) == 0 && c.tag_ >= 128) bt[c.tag_].push_back({i - a, &c.val_});
+        for (size_t i = a; i < b; ++i) for (const auto& c : m[i].cel_) if ((stratazip::Archiver::celrul(c.tag_) == 0 && c.tag_ >= 128) || c.src_ == 9) bt[c.tag_].push_back({i - a, &c.val_});   // 9, made for this list
         const char* plc = sgxplc == 0 ? "lst" : sgxplc == 1 ? "jrn" : "atc";
         std::vector<std::vector<QByteArray>> hvs;
         hvs.reserve(4);
@@ -8640,6 +8641,7 @@ stratazip::Archiver::idxopn(
         pos += enclen;
     }
     // the base's known cells (its name, when a compaction gave it one)
+    for (const cel& c : x.prp_.kcl_) if (c.tag_ == cftld) x.bsd_ = c.val_;   //
     for (const cel& c : x.prp_.kcl_) if (c.tag_ == cfnam && !nmget(c.val_, x.bnw_, x.bnc_)) { x.bnw_ = x.bnc_ = 0; }
     for (const cel& c : x.prp_.kcl_) if (c.tag_ == cfsum) x.bsm_ = c.val_;   // the compaction summary, decoded where it is shown
     x.prp_.kcl_.clear();
@@ -9782,6 +9784,52 @@ stratazip::Archiver::jrnapp(
 
 // R1c: the last signature an archive holds, whose and how far it reaches; and the archives this process wrote to past
 // theirs without signing. A compaction names the first in its report (R1a-3).
+// ==== what a commit says of itself ====
+stratazip::Archiver::tld& stratazip::Archiver::tldnow() { static tld s; return s; }
+bool& stratazip::Archiver::tldbse() { static bool b = false; return b; }
+QByteArray
+stratazip::Archiver::tldput(const tld& s) {
+    std::vector<quint8> o;
+    int k = 0;
+    for (const QByteArray* v : {&s.not_, &s.aut_, &s.agt_}) { ++k; if (v->isEmpty()) continue; pvput(o, quint64(k)); pvput(o, quint64(v->size())); o.insert(o.end(), v->begin(), v->end()); }
+    return QByteArray(reinterpret_cast<const char*>(o.data()), qsizetype(o.size()));
+}
+bool
+stratazip::Archiver::tldget(const QByteArray& v, tld& s) {
+    const quint8* d = reinterpret_cast<const quint8*>(v.constData());
+    const size_t n = size_t(v.size());
+    for (size_t at = 0; at < n;) {
+        quint64 k = 0, l = 0;
+        if (!pvget(d, n, at, k) || !pvget(d, n, at, l) || l > n - at) return false;
+        QByteArray* t = k == 1 ? &s.not_ : k == 2 ? &s.aut_ : k == 3 ? &s.agt_ : nullptr;   // a kind of a later version: stepped over
+        if (t) *t = QByteArray(reinterpret_cast<const char*>(d + at), qsizetype(l));
+        at += size_t(l);
+    }
+    return true;
+}
+QString
+stratazip::Archiver::tldchk(const QByteArray& v, int kind) {
+    if (v.size() > (kind == 1 ? 65536 : 1024)) return kind == 1 ? QStringLiteral("is longer than 64 KiB") : QStringLiteral("is longer than 1 KiB");
+    if (QString::fromUtf8(v).toUtf8() != v || QString::fromUtf8(v).contains(QChar(QChar::ReplacementCharacter))) return QStringLiteral("is not UTF-8");   // the command line's own reading leaves U+FFFD where it was not
+    for (const QChar c : QString::fromUtf8(v)) if (c.category() == QChar::Other_Control && !(kind == 1 && (c == '\n' || c == '\t'))) return kind == 1 ? QStringLiteral("holds a control character other than a line break or a tab") : QStringLiteral("holds a control character");
+    return v.trimmed().isEmpty() ? QStringLiteral("is empty") : QString();
+}
+std::map<long, stratazip::Archiver::tld>
+stratazip::Archiver::tlds(const idx& x) {
+    std::map<long, tld> o;
+    if (tld s; !x.bsd_.isEmpty() && tldget(x.bsd_, s)) o[-1] = s;
+    for (const auto& [k, v] : x.kcc_) for (const cel& c : v) if (c.tag_ == cftld) { tld s; if (tldget(c.val_, s)) o[long(k)] = s; }
+    for (const ient& e : x.ent_) for (const cel& c : e.m_.cel_) if (c.tag_ == cftld && e.sg_ >= 0) {
+        const qint64 h = x.sgs_[size_t(e.sg_)].hat_;
+        const auto i = std::upper_bound(x.cmt_.begin(), x.cmt_.end(), h, [](qint64 a, const jcmt& b) { return a < b.at_; });
+        tld s;
+        if (i == x.cmt_.end() || !tldget(c.val_, s)) continue;
+        s.lck_ = true;
+        o[long(i - x.cmt_.begin())] = s;
+    }
+    return o;
+}
+
 namespace { std::map<QString, QString> sgnowd; std::mutex sgnmtx; }
 
 QString
@@ -9837,6 +9885,15 @@ stratazip::Archiver::jrnent(
     ,jcmt*                                                      got
 ) const {
     rsl res;
+    // what it says goes under the lock where all it changes is there: each lock's own copy, in its sealed list.
+    if (tldnow().any() && !e00.sdd_ && e00.pln_.empty() && std::any_of(e00.sel_.begin(), e00.sel_.end(), [](const jsel& s) { return !s.ent_.empty(); })) {
+        jent c = e00;
+        c.sdd_ = true;
+        for (jsel& s : c.sel_) if (!s.ent_.empty()) { cel q; q.tag_ = cftld; q.val_ = tldput(tldnow()); q.src_ = 9;
+            auto i = std::find_if(s.ent_.begin(), s.ent_.end(), [](const jmbr& j) { return j.jk_ != jdel; });   // on a member that stays, if there is one
+            (i == s.ent_.end() ? s.ent_.front() : *i).m_.cel_.push_back(std::move(q)); }
+        return jrnent(f, x, c, src00, got);
+    }
     // the phantom path, closed both ways. A writer that opened from a commit index checks each
     // tombstone and patch it writes against the segment header that names the path: an index is a writer's word, and
     // a wrong one (damaged, its cell record's CRC and the commit made good) can hold a path the journal never knew,
@@ -10257,6 +10314,12 @@ stratazip::Archiver::jrnent(
         if (nmx) { const std::vector<quint8> v = nmval(nw, nc); tagput(c, cfnam, v.data(), v.size()); }
         if (ctm != cown) tagput(c, cfclk, quint64(cown), 8);
         for (const auto& [k, t] : otm) { std::vector<quint8> v; pvput(v, k); for (int i = 0; i < 8; ++i) v.push_back(quint8(quint64(t) >> (8 * i))); tagput(c, cfotm, v.data(), v.size()); }
+        if (tld s = tldnow(); s.any() && !e.sdd_) {       // not on an entry of the search index alone; a note not on one of the attic alone (a replica's record)
+            const bool tre = !e.pln_.empty() || !e.krc_.empty() || std::any_of(e.sel_.begin(), e.sel_.end(), [](const jsel& q) { return !q.ent_.empty(); });
+            if (!tre) s.not_.clear();
+            const QByteArray v = tldput(s);
+            if ((tre || !e.atc_.empty()) && s.any()) tagput(c, cftld, reinterpret_cast<const quint8*>(v.constData()), size_t(v.size()));
+        }
         for (const int r : futcs("rec")) { static const quint8 z[5] = {'e', 'n', 't', 'r', 'y'}; tagput(c, celtst + quint64(r), z, 5); }
         if (!ckv.empty()) tagput(c, ckv[0] == 1 ? cfidx : cfix2, ckv.data(), ckv.size());   // the commit index, made above (version 2 in feature 6)
         if (!c.empty() && (!w.rec(0, modcel, c) || !w.rcvchk())) return undo(w.err);
@@ -11273,6 +11336,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
+    if (tldbse() && tldnow().any()) { cel c; c.tag_ = cftld; c.val_ = tldput(tldnow()); c.src_ = 1; p.rcl_.push_back(std::move(c)); }   //
     p.wtr_ = QByteArrayLiteral("StrataZip 1.2.90");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     if (futcmr() || celmax(p.cel_) == 3 || celmax(p.rcl_) == 3) p.ftr_[fmr] |= frcel;   // rules in cells
@@ -11905,13 +11969,15 @@ stratazip::Archiver::arccmp(
             const std::vector<quint8> v = smyput(ns);
             cel q; q.tag_ = cfsum; q.val_ = QByteArray(reinterpret_cast<const char*>(v.data()), qsizetype(v.size())); q.src_ = 1;
             z.pkp_.rcl_.push_back(q);
-            quint64 dk = 0;
+            quint64 dk = 0, nk = 0;
             for (const jcmt& k : x.cmt_) dk += k.nmx_ || k.own_ || !k.otm_.empty();
+            for (const auto& [k, q] : tlds(x)) nk += k >= 0 && !q.not_.isEmpty();   //
             std::map<quint64, wtr> tn = tb;
             c.fld_ = QString("folded %1 to %2 (%3 to %4)").arg(cmtnm(x.cmt_.front().wtr_, x.cmt_.front().cnt_, &tn), cmtnm(x.cmt_.back().wtr_, x.cmt_.back().cnt_, &tn),
                                                            QDateTime::fromMSecsSinceEpoch(x.cmt_.front().tim_ / 1000000).toUTC().toString(Qt::ISODate),
                                                            QDateTime::fromMSecsSinceEpoch(x.cmt_.back().tim_ / 1000000).toUTC().toString(Qt::ISODate))
                    + (dk ? QString("; %1 of them had their own names or times, gone with them").arg(dk) : QString())
+                   + (nk ? QString("; %1 note(s) gone with them").arg(nk) : QString())
                    + QString("; the base's summary (%1 bytes, --log) says what they changed").arg(v.size())
                    + (obad ? QStringLiteral("; the summary before did not frame and was not merged") : QString());
             if (!x.phn_.empty())                          // what the replay took as nothing, said as it is folded away
@@ -15912,7 +15978,10 @@ stratazip::Archiver::dirsel(
         dsts d0;
         Archiver kb(*this);
         kb.setexm({}, !exm_.empty(), false);              // R1f: what is left out is said under the lock; in clear, only that something is
+        const bool sb = tldbse();                         // what is said of it goes under the lock, with the tree's entry: not in this base, which is in clear
+        tldbse() = false;
         const rsl r = kb.dirwrt({}, fsrc(), [](size_t) { return QString(); }, nullptr, t, d0, {}, true);
+        tldbse() = sb;
         if (!r.oky_) return undo(stratazip::cod::txt(r));
     }
     if (!t.flush()) return undo("cannot write " + tmp);
@@ -16487,12 +16556,14 @@ stratazip::Archiver::jrnlog(
 ) const {
     out.clear();
     std::map<long, jlg> acc;
+    std::map<long, tld> del;                               // read from a sealed list whose first member is a deletion (no ent_ of the index holds it)
     jlhk h;
     auto inu = [&](const QByteArray& p) { return !under.isEmpty() && (p == under || (p.startsWith(under) && p.size() > under.size() && p[under.size()] == '/')); };
     h.f = [&](const idxt& t, const std::vector<jmbr>& jm) {
         if (h.k < 0) return;
         jlg& g = acc[h.k];
         if (h.atc) { g.atc_ += int(jm.size()); return; }
+        for (const jmbr& j : jm) for (const cel& c : j.m_.cel_) if (c.tag_ == cftld) { tld s; if (tldget(c.val_, s)) { s.lck_ = true; del[h.k] = s; } }
         for (const jmbr& j : jm) {
             const bool had = t.byp_.count(j.m_.pth_) != 0;
             char w;
@@ -16511,9 +16582,12 @@ stratazip::Archiver::jrnlog(
     for (const isg& g : x.sgs_) if (g.opq_ && g.lck_ >= 0) { const long k = cmof(g.hat_); if (k >= 0) ++acc[k].shut_; }
     for (const idx::ilk& L : x.lks_) for (const auto& kr : L.krc_) { const long k = cmof(kr.first); if (k >= 0) ++acc[k].lck_; }
     qint64 prv = x.cmt_.empty() ? x.end_ : x.cmt_[0].at_ - qint64(x.cmt_[0].len_);
+    std::map<long, tld> sd = tlds(x);
+    sd.insert(del.begin(), del.end());
     for (size_t i = 0; i < x.cmt_.size(); ++i) {
         const jcmt& c = x.cmt_[i];
         jlg g = acc[long(i)];
+        if (const auto q = sd.find(long(i)); q != sd.end()) g.tld_ = q->second;
         g.num_ = c.num_; g.tim_ = c.tim_; g.at_ = c.at_; g.mbn_ = c.mbn_; g.dat_ = c.dat_;
         g.wtr_ = c.wtr_; g.cnt_ = c.cnt_; g.own_ = c.own_; g.otm_ = c.otm_;   //
         const qint64 e = i + 1 < x.cmt_.size() ? x.cmt_[i + 1].at_ - qint64(x.cmt_[i + 1].len_) : x.end_;

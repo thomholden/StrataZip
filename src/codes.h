@@ -44,6 +44,7 @@ inline constexpr tla sbj[] = {
     {"own", "OWNER"},                                                               // R1e-2
     {"exc", "EXCLUSION"},                                                           // R1f
     {"stt", "STATE"},                                                               //
+    {"whr", "WHERE"},                                                               //
 };
 // What about it.
 inline constexpr tla dtl[] = {
@@ -176,7 +177,7 @@ inline constexpr ent all[] = {
     {"mbrdmgfal", "a file read from the archive is not what was archived: its bytes do not give its SHA-256 (nothing wrong is written; the drive refuses the read)", "-v says what else is damaged; --repair if the archive has recovery records"},
     {"mbrkndrfs", "the member named is a folder or a link where a file is needed", "--get a folder into a directory; a link is listed by --list"},
     {"mbrkptwrn", "a mode or an owner given to one path on both sides of a merge, and not the same: a path has one, so the first copy's (or, in a sync both ways, the folder's) was kept, and the other is named", "set it again if the other was meant; the next sync records it"},
-    {"mbrmisfal", "no member by that path in the archive (at the commit read)", "--list shows what it holds"},
+    {"mbrmisfal", "no member by that path in the archive (at the commit read), or nothing that answers --where", "--list shows what it holds"},
     {"mbrmisrfs", "the member the command starts from is not in the archive: nothing done", "name a path --list shows"},
     {"mbrnewomt", "a member holds a field a later version wrote that this version must read to extract it faithfully: omitted, the rest extracted", "update StrataZip to extract it; --strict refuses instead"},
     {"memalcfal", "memory could not be had for a buffer the work needs", "close something, or run it again with fewer threads (-j)"},
@@ -263,6 +264,7 @@ inline constexpr ent all[] = {
     {"wchnetnte", "the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass", "nothing to do, or --poll for a pass every interval"},
     {"wchpasfal", "a pass of --watch failed (named above with its own code); the watch kept going", "see each pass's code; the next pass retries"},
     {"wchpolnte", "inotify could not be started, so --watch polls: a pass every interval", "raise fs.inotify.max_user_instances, or leave it polling"},
+    {"whrunknte", "--where: some versions answer neither yes nor no, and are not shown: they stood in the archive's base, which does not say who made it, nor, after a compaction, since when and after what", "nothing to do; leave out the question they cannot answer (changed, new, grew, writer ...) to see them"},
     {"wtrdmgfal", "the writer table (.stz-wtr/) does not read, or does not hold a writer whose commits are in the archive", "-v the archive; --salvage keeps every file"},
     {"wtrdmgnte", "the writer table could not be read: writers shown by number", "-v the archive"},
 };

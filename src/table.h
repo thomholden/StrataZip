@@ -30,7 +30,10 @@
 
 namespace stratazip::tab {
 
-enum fmt : int { non = 0, jsl = 1, csv = 2 };
+enum fmt : int { non = 0, jsl = 1, csv = 2, tsv = 3 };   // tsv (--show alone): a row's values with a tab between, no names of columns, no "escaped"
+
+// --show: the columns wanted, in their order; empty: all.
+inline std::vector<QByteArray>& shw() { static std::vector<QByteArray> v; return v; }
 
 struct val {                                              // one field
     enum knd : quint8 { nul, raw, str, nam } k_ = nul;    // raw: a number or a word, as it is; str: text; nam: a name (escaped, if the form asks)
@@ -77,10 +80,25 @@ class wrt {
 public:
     // cols: the columns' names; esc: the last of them is "escaped", and row() gives it
     wrt(QIODevice& o, fmt f, std::vector<QByteArray> cols, bool esc) : o_(o), f_(f), c_(std::move(cols)), e_(esc) {
+        if (!shw().empty()) {                             //
+            std::vector<QByteArray> c;
+            for (const QByteArray& w : shw()) for (size_t i = 0; i < c_.size(); ++i) if (c_[i] == w) { p_.push_back(i); c.push_back(w); }
+            if (e_) c.push_back(c_.back());
+            c_.swap(c);
+        }
         if (f_ == csv) o_.write(c_.empty() ? QByteArray("\n") : [&] { QByteArray l; for (const auto& n : c_) { if (!l.isEmpty()) l += ','; l += n; } return l + '\n'; }());
     }
     void
-    row(const std::vector<val>& v) {
+    row(const std::vector<val>& v0) {
+        std::vector<val> v1;
+        for (size_t i : p_) v1.push_back(i < v0.size() ? v0[i] : val());
+        const std::vector<val>& v = p_.empty() ? v0 : v1;
+        if (f_ == tsv) {
+            QByteArray l;
+            for (size_t i = 0; i + (e_ ? 1 : 0) < c_.size(); ++i) { if (i) l += '\t'; if (i < v.size()) l += v[i].k_ == val::nam || v[i].k_ == val::str ? stratazip::Archiver::escnam(v[i].b_).toUtf8() : v[i].b_; }
+            o_.write(l + '\n');
+            return;
+        }
         bool x = false;                                   // this row's names in the printer's form
         for (const val& a : v) if (a.k_ == val::nam && nmk(a.b_) >= (f_ == jsl ? 2 : 1)) x = true;
         QByteArray l;
@@ -132,6 +150,7 @@ private:
     fmt                     f_;
     std::vector<QByteArray> c_;
     bool                    e_;
+    std::vector<size_t>     p_;                           // --show's, by their places among all
 };
 
 // ---- a member's fields, one meaning for every table ----

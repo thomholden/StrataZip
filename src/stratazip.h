@@ -754,6 +754,7 @@ public:
         quint64                                                    bnw_        = 0;
         quint64                                                    bnc_        = 0;
         std::map<size_t, std::vector<cel>>                         kcc_;
+        QByteArray                                                 bsd_;                  // what the base says of itself, as stored
         QString                                                    old_;                  // why no writer goes on from it: an older copy than this machine left at its path (stt)
         QByteArray                                                 bsm_;                  // the base's compaction summary (feature 5) as stored, empty none
         // the properties and step-over records the journal's entries hold (an amendment, a cell
@@ -1032,7 +1033,26 @@ public:
         std::vector<std::vector<quint8>>                           srh_;                  // search segments sealed under the lock (their payloads); ent_ may then be empty
         std::vector<jmbr>                                          atc_;                  // attic members sealed under the lock (src's part -(3 + k))
     };
+    // what a commit says of itself: a note, who answers for it (the author), and the software that made
+    // its changes for them (the agent); each UTF-8 as given, none where it was not. Written in the entry's cell record; or, where all
+    // that the commit changes is under locks, in the sealed file list of each (lck_: read from there).
+    struct                                          tld {
+        QByteArray                                                 not_;
+        QByteArray                                                 aut_;
+        QByteArray                                                 agt_;
+        bool                                                       lck_        = false;
+        bool                                                       any() const { return !not_.isEmpty() || !aut_.isEmpty() || !agt_.isEmpty(); }
+    };
+    static tld&                                     tldnow();                               // what the commits of this run say
+    static bool&                                    tldbse();                               // that an archive made now says it in its base
+    static QByteArray                               tldput(const tld& s);
+    static bool                                     tldget(const QByteArray& v, tld& s);
+    static QString                                  tldchk(const QByteArray& v, int kind);  // why it cannot be one ("" it can): 1 a note, 2 an author, 3 an agent
+    // Each commit's, by its place in idx::cmt_ (-1 the base's), read from a whole replay (jrnlog's, jrnvrs's).
+    static std::map<long, tld>                      tlds(const idx& x);
+
     struct                                          jent {
+        bool                                                       sdd_        = false;   // what it says is in its members already
         bool                                                       huse_       = false;   // Decide Late: write this record of use in the entry's properties amendment
         std::vector<std::array<quint32, 3>>                        use_;
         bool                                                       cls_        = false;   // 1b: close the spread recovery group at this commit (the drive at unmount)
@@ -1482,6 +1502,7 @@ public:
         QString                                                    lbl_;
         qint64                                                     own_        = 0;       //   the writer's own clock, where rule 1 dragged its time
         std::vector<std::pair<quint64, qint64>>                    otm_;
+        tld                                                        tld_;                  //
         std::vector<std::pair<char, QByteArray>>                   pth_;                  // with a path asked: 'A', 'M' or 'D' and each path under it
     };
     // under: only paths equal to it or below it are kept in pth_ (and a commit that touched none

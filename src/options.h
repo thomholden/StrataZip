@@ -197,6 +197,18 @@ inline constexpr opt opts[] = {
         "the archive as it stood after that commit (0 the base; now; a time, 2026-11-18T23:15 local or with Z, or @<seconds>: the last "
         "commit at or before it). A time before the archive began is refused, with when it began. --diff takes it twice: the old "
         "side's, then the new side's (one: what changed since). A mount at a commit is read-only.", "", "", "reading one"},
+    {"--where", "<question>", "L S VR d",
+        "only what answers: 'path:**/*.csv & size>1M & changed:2026-12'. Where: path, under, depth. When: at, during, changed, new, gone, "
+        "modified, version, writer. What: kind, size, hash, same-as, grew, shrank, renamed, copied, reverted, lock. Joined by & (both), "
+        "| (either), ^ (one and not the other), ! (not) and parentheses; docs/GUIDE.md has each. --list, --sums and -d ask it of the paths there "
+        "now (or --at), --versions of every version held. Status 1 where nothing answers."},
+    {"--sort", "<column,...>", "L S VR d", "by path, kind, size, mtime, from, to (the commits it began and ended at); - before one that goes down: -size,path. With --by: its columns."},
+    {"--by", "<key,...>", "L VR",
+        "a row a group: how many versions, paths and contents, and their bytes. dir (every folder with all beneath it), dir:2 (the first two names), "
+        "kind, type (a name's ending), lock, writer, year, month, day (of the commit it began at), content."},
+    {"--show", "<column,...>", "L S VR", "only those columns of the table (docs/GUIDE.md names them), in that order; with neither --jsonl nor --csv, bare values with a tab between."},
+    {"--distinct", "content", "L S VR d", "one file for each content: the first, by path."},
+    {"--skip", "<n>", "L S VR d", "without the first n (after --sort, before --top)."},
     {"--overwrite", nullptr, "d g",
         "files in the folder that are not as the archive has them are replaced. Without it, or --skip-existing, they are named and "
         "nothing is written; a file with the same bytes is none of them. The archive being read is never written over."},
@@ -237,6 +249,9 @@ inline constexpr opt opts[] = {
     {"--replica", "<name>", "SY WA", "names the folder (else machine and path).", "--two-way"},
     {"--confirm-deletions", nullptr, "SY WA", "allow a sync that deletes more than half of the tree's files."},
     {"--rehash", nullptr, "SY WA c:d", "read every file: without it, one whose size and time are as the archive has them is taken as unchanged.", "--from", "c"},
+    {"-m --note", "<text>", "c:d c:s SY MG s u R O", "a note kept with the commit this makes (or with the archive -c makes), and shown by --log; under the lock where all that changes is under one, in clear otherwise.", "", "", "what a commit says of itself"},
+    {"--author", "<text>", "c:d c:s SY WA MG M:w s u R O", "who answers for the commit, as --log shows it. Without it, STRATAZIP_AUTHOR of the environment; without either, none is written.", "", "", "what a commit says of itself"},
+    {"--agent", "<text>", "c:d c:s SY WA MG M:w s u R O", "the software that made its changes for them: claude-opus-5-6 via Code, say (else STRATAZIP_AGENT; else none).", "", "", "what a commit says of itself"},
     {"--new", nullptr, "SY WA", "the archive given is this folder's from now on, though this machine remembers another one for it, or that one is missing (a new one is made then)."},
     {"--accept-older", nullptr, "SY WA MG M:w s u R O G IX ER", "go on from an archive that has come less far than this machine remembers (an older copy put back)."},
     {"--confirm-changes", nullptr, "SY WA", "allow a sync that takes in more than half of the tree's files changed at once, most of them turned to noise (as a program that encrypts them leaves them)."},
@@ -274,7 +289,7 @@ inline constexpr opt opts[] = {
     {"--sign-every", "<seconds>", "M:w", "how often the drive signs (300; 0: every commit).", "--sign-with"},
     // search
     {"--index", nullptr, "c:d c:s c:h SY", "index the text files as it archives (every commit after keeps the index current; compaction writes it again).", "", "", "search"},
-    {"--top", "<n>", "SR SM", "how many (20 files, 10 passages; 0: all)."},
+    {"--top", "<n>", "SR SM L S VR d", "how many (--search: 20 files, 10 passages; 0: all)."},
     {"--snippets", nullptr, "SR", "each hit's best line, decoded."},
     {"--brute", nullptr, "SR SM", "from the files themselves, no index needed: slow, and what the index is checked against."},
     {"--passages", nullptr, "SR",

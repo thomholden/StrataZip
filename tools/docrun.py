@@ -51,12 +51,18 @@ def research():
     c = ["date,close", "2026-11-24,101.50", "2026-11-25,103.00"]
     put("research/candles.csv", "\n".join(c) + "\n"); z("-c", "research", "research.stz")
     c[2] = "2026-11-25,102.00"; put("research/candles.csv", "\n".join(c + ["2026-11-26,99.00"]) + "\n"); z("--sync", "research", "research.stz")
+def work():
+    seq = lambda n: "".join("%d\n" % i for i in range(1, n + 1))
+    put("work/data/prices.csv", seq(1000)); put("work/data/old/rates.csv", "date,rate\n" + "2026-01-01,1.25\n" * 7 + "2026-02-01,1.5\n"[:13]); put("work/notes/draft.md", "a first draft\n"); put("work/notes/old.md", "old news\n"); z("--sync", "work", "work.stz")
+    put("work/data/prices.csv", seq(5000)); z("--sync", "work", "work.stz")
+    os.rename("work/notes/draft.md", "work/notes/final.md"); z("--sync", "work", "work.stz")
+    os.remove("work/notes/old.md"); z("--sync", "work", "work.stz")
 def z(*a): subprocess.run([BIN, *a], check=True, capture_output=True)
 
 MADE = [("README.md", "$ stratazip -l 9 -c prices.csv", prices), ("GUIDE.md", "## 1.", station), ("GUIDE.md", "## 2.", project), ("GUIDE.md", "## 3.", office), ("GUIDE.md", "## 4.", laptop),
-        ("GUIDE.md", "### The data as it was known then", research), ("GUIDE.md", "## 5.", manuals), ("GUIDE.md", "## 6.", project), ("GUIDE.md", "## Listings as tables", site)]
+        ("GUIDE.md", "### The data as it was known then", research), ("GUIDE.md", "## 5.", manuals), ("GUIDE.md", "## 6.", project), ("GUIDE.md", "## Asking for files", work), ("GUIDE.md", "## Listings as tables", site)]
 SUBS = [k for _, k, _ in MADE if k.startswith("### ")]
-BEFORE = {"stratazip --sync project backup.stz": night}   # what the page's words say happened just before a command
+BEFORE = {"stratazip --sync project backup.stz --sign-with": night, "stratazip --sync project backup.stz -m": lambda: put("project/notes.md", "# Notes\nbrought up to date\n")}   # what the page's words say happened just before a command
 FIRST = ("--search", "--info")                          # what these print is the material's own words and make-up: their first line alone
 
 def shape(l):
@@ -104,7 +110,7 @@ def blocks(t):
             i = j
         i += 1
 
-env = dict(os.environ, HOME=W, PATH=W + "/bin:" + os.environ["PATH"], LC_ALL="C.UTF-8", TZ="UTC")
+env = dict({k: v for k, v in os.environ.items() if not k.startswith(("STRATAZIP_", "XDG_"))}, HOME=W, PATH=W + "/bin:" + os.environ["PATH"], LC_ALL="C.UTF-8", TZ="UTC")
 os.makedirs(W + "/bin"); os.symlink(BIN, W + "/bin/stratazip")
 fuse = os.path.exists("/dev/fuse") and shutil.which("fusermount3")
 bg = None

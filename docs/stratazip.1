@@ -239,6 +239,29 @@ options, reading one:
                                  when it began. \-\-diff takes it twice: the old side's, then the new
                                  side's (one: what changed since). A mount at a commit is read\-only.
                                  With \-d, \-\-get, \-\-list, \-\-sums, \-\-diff, \-\-info and \-\-mount.
+  \-\-where <question>             only what answers: 'path:**/*.csv & size>1M & changed:2026\-12'.
+                                 Where: path, under, depth. When: at, during, changed, new, gone,
+                                 modified, version, writer. What: kind, size, hash, same\-as, grew,
+                                 shrank, renamed, copied, reverted, lock. Joined by & (both), |
+                                 (either), ^ (one and not the other), ! (not) and parentheses;
+                                 docs/GUIDE.md has each. \-\-list, \-\-sums and \-d ask it of the paths
+                                 there now (or \-\-at), \-\-versions of every version held. Status 1
+                                 where nothing answers. With \-\-list, \-\-sums, \-\-versions and \-d.
+  \-\-sort <column,...>            by path, kind, size, mtime, from, to (the commits it began and
+                                 ended at); \- before one that goes down: \-size,path. With \-\-by: its
+                                 columns. With \-\-list, \-\-sums, \-\-versions and \-d.
+  \-\-by <key,...>                 a row a group: how many versions, paths and contents, and their
+                                 bytes. dir (every folder with all beneath it), dir:2 (the first two
+                                 names), kind, type (a name's ending), lock, writer, year, month,
+                                 day (of the commit it began at), content. With \-\-list and
+                                 \-\-versions.
+  \-\-show <column,...>            only those columns of the table (docs/GUIDE.md names them), in that
+                                 order; with neither \-\-jsonl nor \-\-csv, bare values with a tab
+                                 between. With \-\-list, \-\-sums and \-\-versions.
+  \-\-distinct content             one file for each content: the first, by path. With \-\-list, \-\-sums,
+                                 \-\-versions and \-d.
+  \-\-skip <n>                     without the first n (after \-\-sort, before \-\-top). With \-\-list,
+                                 \-\-sums, \-\-versions and \-d.
   \-\-overwrite                    files in the folder that are not as the archive has them are
                                  replaced. Without it, or \-\-skip\-existing, they are named and
                                  nothing is written; a file with the same bytes is none of them. The
@@ -301,6 +324,26 @@ options, the sync:
   \-\-rehash                       read every file: without it, one whose size and time are as the
                                  archive has them is taken as unchanged. With \-\-sync, \-\-watch and \-c
                                  of a folder.
+
+options, what a commit says of itself:
+  \-m, \-\-note <text>              a note kept with the commit this makes (or with the archive \-c
+                                 makes), and shown by \-\-log; under the lock where all that changes
+                                 is under one, in clear otherwise. With \-c of a folder, \-c of a
+                                 folder given \-p or \-\-to, \-\-sync, \-\-merge, \-\-seal, \-\-unseal,
+                                 \-\-relock and \-\-rotate.
+
+options, what a commit says of itself:
+  \-\-author <text>                who answers for the commit, as \-\-log shows it. Without it,
+                                 STRATAZIP_AUTHOR of the environment; without either, none is
+                                 written. With \-c of a folder, \-c of a folder given \-p or \-\-to,
+                                 \-\-sync, \-\-watch, \-\-merge, \-\-mount \-\-rw, \-\-seal, \-\-unseal, \-\-relock
+                                 and \-\-rotate.
+
+options, what a commit says of itself:
+  \-\-agent <text>                 the software that made its changes for them: claude\-opus\-5\-6 via
+                                 Code, say (else STRATAZIP_AGENT; else none). With \-c of a folder,
+                                 \-c of a folder given \-p or \-\-to, \-\-sync, \-\-watch, \-\-merge, \-\-mount
+                                 \-\-rw, \-\-seal, \-\-unseal, \-\-relock and \-\-rotate.
   \-\-new                          the archive given is this folder's from now on, though this machine
                                  remembers another one for it, or that one is missing (a new one is
                                  made then). With \-\-sync and \-\-watch.
@@ -379,8 +422,8 @@ options, search:
   \-\-index                        index the text files as it archives (every commit after keeps the
                                  index current; compaction writes it again). With \-c of a folder, \-c
                                  of a folder given \-p or \-\-to, \-c with \-\-shards and \-\-sync.
-  \-\-top <n>                      how many (20 files, 10 passages; 0: all). With \-\-search and
-                                 \-\-similar.
+  \-\-top <n>                      how many (\-\-search: 20 files, 10 passages; 0: all). With \-\-search,
+                                 \-\-similar, \-\-list, \-\-sums, \-\-versions and \-d.
   \-\-snippets                     each hit's best line, decoded. With \-\-search.
   \-\-brute                        from the files themselves, no index needed: slow, and what the
                                  index is checked against. With \-\-search and \-\-similar.

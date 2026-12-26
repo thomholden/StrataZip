@@ -2547,7 +2547,9 @@ S::sync(
         res.cod_ = "arcmisrfs"; stratazip::cod::put(res, arc + " is not there any more (moved or deleted, or its disk is not mounted): no new archive is made in its place"
             + (o.who_.mem_ ? QString(". This folder last synced with it on %1, at commit #%2: put it back, or --new to make a new one").arg(memday(o.who_.mem_)).arg(o.who_.cmt_) : QString())); return res;
     }
+    struct bse { bool w_ = Z::tldbse(); ~bse() { Z::tldbse() = w_; } } bse_;   // put back as it was
     if (!QFileInfo::exists(arc)) {
+        Z::tldbse() = true;                                 // what the run says is said of the archive it makes
         if (!o.nex_.isEmpty()) { stratazip::cod::put(res, stratazip::cod::cer("excmisrfs", "--no-exclude " + o.nex_.front() + ": " + arc + " is not there yet, and remembers nothing")); return res; }
         Z zn = z;                                         // R1f: made remembering what was left out of it
         zn.setexc(o.exc_);
@@ -2650,6 +2652,7 @@ S::sync(
         Z::cmps c;
         Z cz = z;
         if (o.rng_) cz.setrng(o.rng_);
+        { arv Q; Z::tldbse() = st.cmt_ && arcopn(z, arc, false, Q).isEmpty() && Q.x.lks_.empty(); }   // the commit just made is folded: what it says goes to the new base (in clear: not where there are locks)
         const Z::rsl r = cz.arccmp(arc, 0, &c);
         if (!r.oky_) { stratazip::cod::put(res, stratazip::cod::cer("cmpunwfal", "synced, but not compacted: " + stratazip::cod::cln(r.msg_))); return res; }   // batch 5
         st.cmp_ = !c.non_;
@@ -3248,6 +3251,34 @@ S::merge(
     const Z::rsl ro = zr.idxopn(pv, O);
     if (!ro.oky_) { res.cod_ = "arcunrfal"; stratazip::cod::put(res, "the common commit: " + stratazip::cod::txt(ro)); return res; }
     Z jz = jzmak(z, A, o);
+    // what the second copy's own commits say, into the one that takes them in, after what this run was given to say. Not what was
+    // said under a lock: this commit may be in clear.
+    struct sdw { Z::tld w_ = Z::tldnow(); ~sdw() { Z::tldnow() = w_; } } sdw_;
+    {
+        std::map<quint64, Z::wtr> wt;
+        QString we;
+        if (!z.wtrtbl(B.f, B.x, wt, we)) wt.clear();
+        QByteArrayList l;
+        int lk = 0;
+        std::set<QByteArray> as;
+        const auto sb = Z::tlds(B.x);
+        for (const auto& [i, q] : sb) {
+            if (i < long(k)) continue;
+            if (q.lck_) { ++lk; continue; }
+            if (!q.aut_.isEmpty()) as.insert(q.aut_);
+            if (q.not_.isEmpty()) continue;
+            const Z::jcmt& c = B.x.cmt_[size_t(i)];
+            l << (Z::cmtnm(c.wtr_, c.cnt_, &wt).toUtf8() + (q.aut_.isEmpty() ? QByteArray() : " (" + q.aut_ + ")") + ": " + q.not_);
+        }
+        if (lk) l << QByteArray::number(lk) + " commit(s) said something under a lock, not repeated here";
+        Z::tld& s0 = Z::tldnow();
+        if (!l.isEmpty()) {
+            QByteArray t = (s0.not_.isEmpty() ? QByteArray() : s0.not_ + "\n") + "merged: " + l.join("\nmerged: ");
+            if (t.size() > 65536) { t.truncate(65500); while (!t.isEmpty() && (quint8(t.back()) & 0xC0) == 0x80) t.chop(1); if (!t.isEmpty() && quint8(t.back()) >= 0xC0) t.chop(1); t += "\n..."; }
+            s0.not_ = t;
+        }
+        if (s0.aut_.isEmpty() && as.size() == 1) s0.aut_ = *as.begin();
+    }
     Z::bcache cc(quint64(64) << 20);
     bld bl;
     std::set<QByteArray> all;

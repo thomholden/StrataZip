@@ -206,6 +206,21 @@ that uses a feature it does not know, and says so; one whose history is coded af
   (`arcrplwrn`). A writable drive went on committing into an archive that had been deleted, and all of it was lost at the unmount: it now
   says so at once (`arcmisfal`), and the unmount writes everything it held to a new file beside the path. What a drive has to say it says as
   it happens; a commit that failed was said only at the unmount.
+- **An archive with a long history opens in far fewer reads.** Every reader took the journal a few bytes at a time; it goes through a window of
+  1 MiB now, no byte read twice. `--list` of a 49 MB archive of 20,000 commits made 1.35 million system calls and makes about a thousand; on this disk it
+  takes 0.5 s where it took 1.2, and where each read is a round trip (a network or cloud mount) the difference is the calls.
+- **A commit can say why, and whose it is.** `-m "text"` keeps a note with it, `--author` who answers for it and `--agent` the software that
+  made the change for them (`STRATAZIP_AUTHOR` and `STRATAZIP_AGENT` give those two for every command); `--log`, its tables and its JSON show
+  them. Where all that a commit changes is under a lock, so is what it says. A merge carries what the second copy's commits said; a compaction
+  folds the notes with their commits and says how many. An archive with them reads in 1.2, which steps over them.
+- **`--where`: files by where, when and what.** `--versions`, `--list`, `--sums` and `-d` take a question, `'path:**/*.csv & size>1M &
+  changed:2026-12'`, joined by `&`, `|`, `^` (one and not the other: `at:#100 ^ at:#200` is what differs between them) and `!`: by path, by
+  commit or time, by size, kind, content and writer, and by what became of a file (`new`, `gone`, `grew`, `renamed`, `copied`, `reverted`).
+  What a compaction folded is answered with neither yes nor no, and said (`whrunknte`). `--sort`, `--top` and `--skip` order and cut it;
+  `--by dir` (or `kind`, `type`, `month`, `writer`, `content`) adds it up, `--show` picks a table's columns, `--distinct content` takes one file of
+  each content. On an
+  archive of 20,000 commits a question of all 20,300 versions takes as long as listing them. Nothing in the format changes: it asks archives 1.2 made too.
+- **`-v` printed a stray byte** before "the base's digest", in builds of `main` only.
 - **The machine remembers which archive a folder syncs with**, and how far it had come. A `--sync` whose archive is missing (a disk not
   mounted), another, or an older copy put back made a new archive, or committed into whatever stood there, with status 0. It now writes nothing, says
   which, and ends with status 2 (`arcmisrfs`, `arcrplrfs`, `cmtoldrfs`), as does the first pass of a `--watch`; over ssh too, where the

@@ -331,6 +331,8 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
 - **What counts as changed.** A file whose size and modification time are as the archive has
   them is not read, unless its change time is later than the last sync: a program can put the
   first two back after a change, and not the third. `--rehash` reads every file.
+- **A commit can say why**: `-m` a note, `--author` who answers for it, `--agent` the software that
+  made the change for them; `--log` shows them, and `--where` asks for them.
 - `--compact` keeps what a replica that is behind will need; `--replica-age <days>` (180)
   forgets one not synced for longer, and `--compact --forget-replicas` forgets them all, for
   an archive about to be given away (the records name the folders' paths and machines).
@@ -340,6 +342,10 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
 `-c <dir> <archive> --index` (or `--index <archive>` later) indexes the text files; every
 commit after keeps the index current. The index is 13 to 19% of a text archive at level 4.
 
+- `--where '<question>'` picks files, and versions of files, by where they are, when they were and
+  what they hold: `--versions`, `--list`, `--sums` and `-d` take one, such as
+  `'path:**/*.csv & size>1M & changed:2026-12'`; `^` gives what is there at one time and not at
+  another ([the guide](docs/GUIDE.md#asking-for-files-by-where-when-and-what)).
 - `--search "words" <archive>` ranks the files by BM25 without decoding any of them;
   `--snippets` adds each one's best line; `--json` for tools.
 - `--search "words" <archive> --passages` is for feeding a language model: the best files'

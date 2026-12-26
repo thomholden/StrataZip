@@ -132,6 +132,20 @@ backup.stz: OK, 52 files, 0 directories, 0 links, 2922254 bytes; 0 stored once f
 650. `--watch` commits at most every 30 seconds (`--commit-interval`), so a folder that changes all day long adds under
 2 MB a day in commits. `--compact` folds them in, and with them the history they hold.
 
+**Saying why.** `-m` keeps a note with a commit, `--author` who answers for it, and `--agent` the software that made its
+changes for them, such as a coding assistant; `--log` shows all three. `STRATAZIP_AUTHOR` and `STRATAZIP_AGENT` in the
+environment give the last two for every command, so a tool that runs StrataZip can name itself once. Nothing is written that
+is not given, and nothing checks it: it is the writer's word. `--compact` folds the commits, and says how many notes
+went with them.
+
+```
+$ stratazip --sync project backup.stz -m "Notes brought up to date" --author "Ada Holt" --agent "an assistant" --sign-with me.key --sign-pwfile pw.txt
+synced: 0 new, 1 changed (0 patched), 0 same data, 0 deleted; 31 bytes in; quick check spared 51, hashed 1 (31 bytes); commit #2; 0.02 s
+```
+
+A note is under a lock where everything its commit changes is under one (or several: under each), and in clear otherwise, so
+don't put in one what a lock is meant to hide.
+
 **To run it every night:** put the `--sync` line in a cron job or a systemd timer, or let
 `stratazip --watch project backup.stz --unit` write a systemd user unit that syncs on every
 change. A sync that would delete more than half of the files stops and asks for
@@ -506,6 +520,113 @@ bad sector from lost files into a repair.
 
 ---
 
+## Asking for files by where, when and what
+
+An archive holds every version of every file since it was made or last compacted. `--where` takes a question and gives
+the versions that answer it: `--versions` asks it of all of them, `--list`, `--sums` and `-d` of the files there now, or
+at `--at`.
+
+```
+$ stratazip --versions work.stz --where 'path:*.csv & size>1K'
+work.stz: 2 version(s) of 1 path(s) of the 9 held, over 3 commit(s) since the archive was made
+#0 until #1  - 0644         3893 data/prices.csv
+#1 and now   - 0644        23893 data/prices.csv
+$ stratazip --versions work.stz --where 'gone | renamed'
+work.stz: 3 version(s) of 3 path(s) of the 9 held, over 3 commit(s) since the archive was made
+#0 until #2  - 0644           14 notes/draft.md
+#2 and now   = 0644           14 notes/final.md
+#0 until #3  - 0644            9 notes/old.md
+$ stratazip --versions work.stz --where 'at:#1 ^ at:now'
+work.stz: 3 version(s) of 3 path(s) of the 9 held, over 3 commit(s) since the archive was made
+#0 until #2  - 0644           14 notes/draft.md
+#2 and now   = 0644           14 notes/final.md
+#0 until #3  - 0644            9 notes/old.md
+$ stratazip --list work.stz --where 'kind:file' --sort -size --top 1
+- 0644        23893 data/prices.csv
+1 of 6 path(s) (3 answer), 23893 bytes
+$ stratazip -d work.stz csv --where 'path:data/**/*.csv'
+2 files, 0 directories, 0 links, 24028 bytes; 0 stored once for more than one path
+```
+
+Each part of a question is a name and what is asked of it:
+
+| Where | |
+|---|---|
+| `path:<pattern>` | the path; a pattern with no `/` is held against the name alone. `*` and `?` stay within a name, `**` crosses folders, `[a-c]` is one of a set, `[!a-c]` none of it |
+| `under:<folder>` | that folder and all in it |
+| `depth<=2` | how many names the path has |
+
+| When | |
+|---|---|
+| `at:<time>` | there at that time; a day or a month means its end, as with `--at` |
+| `during:<a..b>` | there at any time of it |
+| `changed:<a..b>` | became what it is in that time: new, or with another content, mode, time, owner or link |
+| `new`, `new:<a..b>` | the path was not there just before |
+| `gone`, `gone:<a..b>` | deleted, and nothing took its place |
+| `modified:<a..b>` | by the file's own modification time |
+| `version:3` | its place among the versions held of its path, 1 the oldest |
+| `writer:<pattern>` | the machine that committed it, by its name or number |
+| `author:<pattern>`, `agent:<pattern>` | who answers for the commit, and the software that made it, where that was said |
+| `note:<words>` | the commit's note holds these words, in any case |
+
+| What | |
+|---|---|
+| `kind:<kind>` | `file`, `folder`, `link`, `pipe`, `socket` or `device` |
+| `size>1M` | a file's length; `K`, `M`, `G` and `T` are of 1024; `size:1K..2K` is a range |
+| `hash:<digits>` | its SHA-256 begins with these (four or more) |
+| `same-as:<path>` | the content that some version of that path had |
+| `grew`, `shrank` | than the version before it; `grew>50%`, `grew>1M` |
+| `renamed` | its content left another path in the same commit |
+| `copied` | its content was at another path already, and stayed there |
+| `reverted` | its content is one the path had before, with another in between |
+| `lock:<pattern>` | under that lock, its key given |
+
+**Joining them:** `&` both, `|` either, `^` one and not the other, `!` not, with parentheses where they are needed; `!`
+binds first, then `&`, `^` and `|`. So `at:#1 ^ at:now` is what differs between two times. `>`, `>=`, `<`, `<=` and `!=`
+work where a number is asked for. Put a value with a space, a bracket or a sign in it in double quotes, and the whole
+question in single ones, so the shell leaves it alone: `--where 'path:"my notes/*"'`.
+
+**Times:** `now`, a commit (`#12`, or its name in `--log`), a year, a month, a day, a minute (`2026-12-26T09:30`, local
+unless it ends in `Z`), or `@<seconds>`. `a..b` takes in all of both, `a..<b` stops before `b`, and `a..` and `..b` are
+open.
+
+**What it can't answer.** A compaction folds the history before it: a file that stood in the new base came from
+somewhere, but the archive no longer says when or from what. `new`, `changed`, `grew`, `renamed` and the like are then
+neither yes nor no of it. It isn't shown, and the count of such files is said (`whrunknte`). What a closed lock holds is
+not asked at all, and that is said too.
+
+`--sort` takes `path`, `kind`, `size`, `mtime`, `from` and `to`, joined by commas, `-` before one that goes down; `--skip`
+and `--top` cut the list. With nothing to show, the status is 1. All of these work without a question too.
+
+**Adding up:** `--by` gives a row a group instead of a row a file: `dir` (every folder with all beneath it, as `du` adds
+them), `dir:2` (the first two names of the path), `kind`, `type` (a name's ending), `lock`, `writer`, `year`, `month`,
+`day` (of the commit a version began at) and `content`, joined by commas.
+
+```
+$ stratazip --versions work.stz --by dir --sort -bytes
+  versions    paths  contents           bytes  dir
+         9        8         5           27958  .
+         5        4         3           27921  data
+         2        2         1             135  data/old
+         4        4         2              37  notes
+$ stratazip --list work.stz --by type --where 'kind:file'
+  versions    paths  contents           bytes  type
+         2        2         2           24028  .csv
+         1        1         1              14  .md
+```
+
+`--versions` counts history: here `data` holds two versions of `prices.csv`. A folder's bytes are what its files hold, not
+what they take in the archive.
+
+**For a script:** `--show` names the columns wanted, in order. With `--jsonl` or `--csv` it cuts the table to them; alone,
+it prints bare values with a tab between. `--distinct content` keeps one file for each content.
+
+```
+$ stratazip --list work.stz --where 'path:*.csv' --show size,path
+135	data/old/rates.csv
+23893	data/prices.csv
+```
+
 ## Listings as tables
 
 `--list`, `--sums`, `--diff`, `--log`, `--versions` and `--status` give their rows for another program with
@@ -812,6 +933,29 @@ options, reading one:
                                  when it began. --diff takes it twice: the old side's, then the new
                                  side's (one: what changed since). A mount at a commit is read-only.
                                  With -d, --get, --list, --sums, --diff, --info and --mount.
+  --where <question>             only what answers: 'path:**/*.csv & size>1M & changed:2026-12'.
+                                 Where: path, under, depth. When: at, during, changed, new, gone,
+                                 modified, version, writer. What: kind, size, hash, same-as, grew,
+                                 shrank, renamed, copied, reverted, lock. Joined by & (both), |
+                                 (either), ^ (one and not the other), ! (not) and parentheses;
+                                 docs/GUIDE.md has each. --list, --sums and -d ask it of the paths
+                                 there now (or --at), --versions of every version held. Status 1
+                                 where nothing answers. With --list, --sums, --versions and -d.
+  --sort <column,...>            by path, kind, size, mtime, from, to (the commits it began and
+                                 ended at); - before one that goes down: -size,path. With --by: its
+                                 columns. With --list, --sums, --versions and -d.
+  --by <key,...>                 a row a group: how many versions, paths and contents, and their
+                                 bytes. dir (every folder with all beneath it), dir:2 (the first two
+                                 names), kind, type (a name's ending), lock, writer, year, month,
+                                 day (of the commit it began at), content. With --list and
+                                 --versions.
+  --show <column,...>            only those columns of the table (docs/GUIDE.md names them), in that
+                                 order; with neither --jsonl nor --csv, bare values with a tab
+                                 between. With --list, --sums and --versions.
+  --distinct content             one file for each content: the first, by path. With --list, --sums,
+                                 --versions and -d.
+  --skip <n>                     without the first n (after --sort, before --top). With --list,
+                                 --sums, --versions and -d.
   --overwrite                    files in the folder that are not as the archive has them are
                                  replaced. Without it, or --skip-existing, they are named and
                                  nothing is written; a file with the same bytes is none of them. The
@@ -874,6 +1018,26 @@ options, the sync:
   --rehash                       read every file: without it, one whose size and time are as the
                                  archive has them is taken as unchanged. With --sync, --watch and -c
                                  of a folder.
+
+options, what a commit says of itself:
+  -m, --note <text>              a note kept with the commit this makes (or with the archive -c
+                                 makes), and shown by --log; under the lock where all that changes
+                                 is under one, in clear otherwise. With -c of a folder, -c of a
+                                 folder given -p or --to, --sync, --merge, --seal, --unseal,
+                                 --relock and --rotate.
+
+options, what a commit says of itself:
+  --author <text>                who answers for the commit, as --log shows it. Without it,
+                                 STRATAZIP_AUTHOR of the environment; without either, none is
+                                 written. With -c of a folder, -c of a folder given -p or --to,
+                                 --sync, --watch, --merge, --mount --rw, --seal, --unseal, --relock
+                                 and --rotate.
+
+options, what a commit says of itself:
+  --agent <text>                 the software that made its changes for them: claude-opus-5-6 via
+                                 Code, say (else STRATAZIP_AGENT; else none). With -c of a folder,
+                                 -c of a folder given -p or --to, --sync, --watch, --merge, --mount
+                                 --rw, --seal, --unseal, --relock and --rotate.
   --new                          the archive given is this folder's from now on, though this machine
                                  remembers another one for it, or that one is missing (a new one is
                                  made then). With --sync and --watch.
@@ -952,8 +1116,8 @@ options, search:
   --index                        index the text files as it archives (every commit after keeps the
                                  index current; compaction writes it again). With -c of a folder, -c
                                  of a folder given -p or --to, -c with --shards and --sync.
-  --top <n>                      how many (20 files, 10 passages; 0: all). With --search and
-                                 --similar.
+  --top <n>                      how many (--search: 20 files, 10 passages; 0: all). With --search,
+                                 --similar, --list, --sums, --versions and -d.
   --snippets                     each hit's best line, decoded. With --search.
   --brute                        from the files themselves, no index needed: slow, and what the
                                  index is checked against. With --search and --similar.
@@ -1108,7 +1272,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `mbrdmgfal` | FAILED-DAMAGED-MEMBER | 1 | a file read from the archive is not what was archived: its bytes do not give its SHA-256 (nothing wrong is written; the drive refuses the read) | -v says what else is damaged; --repair if the archive has recovery records |
 | `mbrkndrfs` | REFUSED-KIND-MEMBER | 2 | the member named is a folder or a link where a file is needed | --get a folder into a directory; a link is listed by --list |
 | `mbrkptwrn` | WARNING-KEPT-MEMBER | 0 | a mode or an owner given to one path on both sides of a merge, and not the same: a path has one, so the first copy's (or, in a sync both ways, the folder's) was kept, and the other is named | set it again if the other was meant; the next sync records it |
-| `mbrmisfal` | FAILED-MISSING-MEMBER | 1 | no member by that path in the archive (at the commit read) | --list shows what it holds |
+| `mbrmisfal` | FAILED-MISSING-MEMBER | 1 | no member by that path in the archive (at the commit read), or nothing that answers --where | --list shows what it holds |
 | `mbrmisrfs` | REFUSED-MISSING-MEMBER | 2 | the member the command starts from is not in the archive: nothing done | name a path --list shows |
 | `mbrnewomt` | OMITTED-NEWER-MEMBER | 4 | a member holds a field a later version wrote that this version must read to extract it faithfully: omitted, the rest extracted | update StrataZip to extract it; --strict refuses instead |
 | `memalcfal` | FAILED-ALLOCATION-MEMORY | 1 | memory could not be had for a buffer the work needs | close something, or run it again with fewer threads (-j) |
@@ -1195,6 +1359,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `wchnetnte` | NOTE-NETWORK-WATCH | 0 | the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass | nothing to do, or --poll for a pass every interval |
 | `wchpasfal` | FAILED-PASS-WATCH | 1 | a pass of --watch failed (named above with its own code); the watch kept going | see each pass's code; the next pass retries |
 | `wchpolnte` | NOTE-POLLING-WATCH | 0 | inotify could not be started, so --watch polls: a pass every interval | raise fs.inotify.max_user_instances, or leave it polling |
+| `whrunknte` | NOTE-UNKNOWN-WHERE | 0 | --where: some versions answer neither yes nor no, and are not shown: they stood in the archive's base, which does not say who made it, nor, after a compaction, since when and after what | nothing to do; leave out the question they cannot answer (changed, new, grew, writer ...) to see them |
 | `wtrdmgfal` | FAILED-DAMAGED-WRITER | 1 | the writer table (.stz-wtr/) does not read, or does not hold a writer whose commits are in the archive | -v the archive; --salvage keeps every file |
 | `wtrdmgnte` | NOTE-DAMAGED-WRITER | 0 | the writer table could not be read: writers shown by number | -v the archive |
 <!-- /codes -->

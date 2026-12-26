@@ -227,6 +227,10 @@ words(const chkf& chk) {
     QTemporaryDir td;
     const QString no = td.path() + "/not-there.stz";
     auto val = [](const char* v) -> QString {
+        if (QLatin1String(v) == QLatin1String("<question>")) return "new";   //
+        if (QLatin1String(v) == QLatin1String("<column,...>")) return "path";
+        if (QLatin1String(v) == QLatin1String("<key,...>")) return "dir";
+        if (QLatin1String(v) == QLatin1String("content")) return "content";
         const QByteArray t(v);
         if (t == "<1-10>" || t == "<1-9>") return "3";
         if (t == "<9|11>") return "11";
@@ -593,6 +597,40 @@ knows(const chkf& chk) {
     chk(ok && rc == 2 && all(a) == b0, "R1c: a watch whose archive is gone makes no other in its place, says so once, and goes on when it is back; another archive at the path is left byte for byte, and the watch ends with status 2");
 }
 
+// what the machine remembers of a folder's archive; a question of an archive; what a commit says of itself.
+static void
+asks(const chkf& chk) {
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", a = D + "/a.stz";
+    const QStringList me = {"STRATAZIP_STATE=" + D + "/state"};
+    const auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    bool ok = QDir().mkpath(t + "/d") && put(t + "/a.csv", QByteArray(3000, 'x')) && put(t + "/d/n", "one\n") && run({"--sync", t, a, "-q"}, me).rc == 0;
+    ok = ok && put(t + "/a.csv", QByteArray(9000, 'x')) && run({"--sync", t, a, "-q", "-m", "longer", "--author", "Ada", "--agent", "bot"}, me).rc == 0;
+    ok = ok && QFile::rename(t + "/d/n", t + "/d/m") && run({"--sync", t, a, "-q"}, me).rc == 0;
+    // --where
+    const auto w = [&](const char* q) { const out r = run({"--versions", a, "--where", q, "--show", "path,from_commit"}); return r.rc == 0 ? r.o.trimmed().replace('\n', ' ').replace('\t', ':') : QByteArray("rc ") + QByteArray::number(r.rc); };
+    const std::vector<std::pair<const char*, const char*>> qs = {
+        {"path:*.csv", "a.csv:0 a.csv:1"}, {"grew>50% & size>8K", "a.csv:1"}, {"gone | renamed", "d/m:2 d/n:0"}, {"at:#1 ^ at:now", "d/m:2 d/n:0"}, {"kind:file & !(new | gone)", "a.csv:1"},
+        {"author:A* & note:LONGER & agent:bot", "a.csv:1"}, {"new &", "rc 2"}, {"path:none", "rc 1"}, {"at:#9", "rc 2"}};
+    QStringList bad;
+    for (const auto& [q, e] : qs) if (w(q) != e) bad << QString("%1: %2").arg(q, QString::fromUtf8(w(q)));
+    const out by = run({"--list", a, "--by", "dir", "--show", "dir,bytes"});
+    if (by.o != ".\t9004\nd\t4\n") bad << "--by: " + QString::fromUtf8(by.o);
+    chk(ok && bad.isEmpty(), "--where answers by where, when and what (nine questions), and --by adds up the folders" + (bad.isEmpty() ? QString() : ": " + bad.join(" | ")));
+    const out l = run({"--log", a});
+    chk(ok && l.o.contains("    by Ada, with bot\n    | longer\n"), "a commit's note, author and agent, under its line of --log");
+    // the memory
+    QFile::copy(a, D + "/old");
+    ok = ok && put(t + "/new", "new\n") && run({"--sync", t, a, "-q"}, me).rc == 0 && QFile::copy(a, D + "/now") && QFile::remove(a);
+    const out g = run({"--sync", t, a, "-q"}, me);
+    ok = ok && g.rc == 2 && g.e.contains("[arcmisrfs]") && !QFileInfo::exists(a) && QFile::copy(D + "/old", a) && put(t + "/later", "later\n");
+    const out o = run({"--sync", t, a, "-q"}, me), x = run({"--index", a}, me), r = run({"--list", a}, me);
+    ok = ok && o.rc == 2 && o.e.contains("[cmtoldrfs]") && x.rc == 2 && x.e.contains("[cmtoldrfs]") && r.rc == 0 && r.e.contains("[cmtoldwrn]") && all(a) == all(D + "/old");
+    ok = ok && run({"--sync", t, a, "-q", "--accept-older"}, me).rc == 0 && run({"--sync", t, a, "-q"}, me).rc == 0;
+    const out s = run({"--status", "--jsonl"}, me);
+    chk(ok && s.rc == 0 && s.o.contains("\"state\":\"as it was left\""), "a sync whose archive is missing, or an older copy, writes nothing and says which; every writer refuses the older one, a reader says it once; --accept-older; --status");
+}
+
 void
 run(const chkf& chk) {
     tables(chk);
@@ -605,6 +643,7 @@ run(const chkf& chk) {
     overs(chk);
     privs(chk);
     knows(chk);
+    asks(chk);
 }
 
 }  // namespace r01

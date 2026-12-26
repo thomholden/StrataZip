@@ -294,6 +294,12 @@ options, the sync:
   \-\-replica <name>               names the folder (else machine and path). With \-\-sync and \-\-watch.
   \-\-confirm\-deletions            allow a sync that deletes more than half of the tree's files. With
                                  \-\-sync and \-\-watch.
+  \-\-rehash                       read every file: without it, one whose size and time are as the
+                                 archive has them is taken as unchanged. With \-\-sync, \-\-watch and \-c
+                                 of a folder.
+  \-\-confirm\-changes              allow a sync that takes in more than half of the tree's files
+                                 changed at once, most of them turned to noise (as a program that
+                                 encrypts them leaves them). With \-\-sync and \-\-watch.
   \-\-compact                      compact after it. With \-\-sync and \-\-watch.
   \-\-prefer <newer|local|archive>
                                  which side keeps the name in a conflict. With \-\-sync, \-\-watch and

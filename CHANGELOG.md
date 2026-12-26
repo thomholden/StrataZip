@@ -200,6 +200,24 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **A tree is put on the disk by one flush** on ext4, xfs, btrfs and f2fs, not one a file; a file that replaces another is still on the disk before it
   takes its place. Other file systems, whose flush is not known to reach the disk, keep one a file. Exit 0 means on the disk, as before.
 - `-c` passes over a temporary name of ours that a kill left (`.stz-tmp-`), as `--sync` does.
+- **A watch and a drive know their archive.** `--watch` made a new archive where its own had gone (its disk unmounted, say), and
+  committed into whatever stood at the path. It now waits for its own and says so (`arcmisrfs`); stops, with status 2, at another archive
+  or an older copy of its own (`arcrplrfs`, `cmtoldrfs`); and goes on with a version another machine wrote, as a sync service puts there
+  (`arcrplwrn`). A writable drive went on committing into an archive that had been deleted, and all of it was lost at the unmount: it now
+  says so at once (`arcmisfal`), and the unmount writes everything it held to a new file beside the path. What a drive has to say it says as
+  it happens; a commit that failed was said only at the unmount.
+- **What was written is read.** A file rewritten at its old size and time (a VeraCrypt container, a file restored over itself) passed the
+  quick check, in a running `--watch` too. A watch now reads every file whose change time has moved since its last pass, which no program can
+  set. `--rehash` reads every file, for `--sync`, `--watch` (its first pass) and `-c --from`.
+- **A tree turned to noise is not taken in unasked.** A sync that finds more than half of the archive's files changed at once (five at
+  least), and most of those it looks at turned to noise, as files are that a program has encrypted, writes nothing and says so (`filchgrfs`,
+  status 2); `--confirm-changes` when it is meant. `-n` now says when the run it plans would be refused, by this or by `--confirm-deletions`.
+- **A signed archive says when it no longer is.** A command that writes into an archive that was signed, without `--sign-with`, says whose the
+  signature was and how far it reaches, and ends with status 4 (`sgnmisomt`); a watch and a drive say it once.
+- **`--watch` says what the system does not tell it**: folders past the number a user may watch (`wchlimwrn`), and a folder on a network
+  or FUSE file system (`wchnetnte`). A pass every 10 minutes finds what was not reported.
+- **A sync over ssh says that it keeps a whole copy of the far archive** on this machine, once, and where (`cchaddnte`); one that failed left the
+  copy it had made behind.
 - **An archive given by a link**: `--compact`, `-c --to`, `-c --read-back`, `--repair` and `--salvage` replaced the link by a new file, and
   what it led to stayed old. They write the file it leads to. A link that leads nowhere, or in a circle, is refused, by `--sync` too, so
   a link to a disk that is not mounted no longer gets a new archive in the disk's place.

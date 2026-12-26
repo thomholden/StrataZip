@@ -321,7 +321,7 @@ S::slftst(
         const cli bad = run1({"--sync", d1, a1, "--sign-with", t + "/me.key", "--pwfile", lp, "-p"});
         const cli g2 = run1({"--sync", d1, a1, "--sign-with", t + "/me.key", "--sign-pwfile", pf, "--pwfile", lp, "--plain-ok"});   // --plain-ok: lock v, emptied above, is not open
         const cli v2 = run1({"--verify-sig", t + "/me.pub", a1}), l2 = run1({"--list", a1, "--pwfile", lp});
-        chk(s2.rc == 0 && bad.rc == 2 && bad.e.contains("--sign-pwfile") && g2.rc == 0 && v2.rc == 0 && v2.o.contains("good") && l2.o.contains("vault2/q2b.bin") && rd(a1).indexOf("Q2-SEALED-MARKER-B") < 0,
+        chk(s2.rc == 4 && bad.rc == 2 && bad.e.contains("--sign-pwfile") && g2.rc == 0 && v2.rc == 0 && v2.o.contains("good") && l2.o.contains("vault2/q2b.bin") && rd(a1).indexOf("Q2-SEALED-MARKER-B") < 0,
             "--sync signing with one password and opening a lock with another (--sign-pwfile, --pwfile): signed, the new file sealed; with one file for both and -p it stops and names --sign-pwfile");
         run1({"--unseal", a1, "vault2", "--pwfile", lp});
     }

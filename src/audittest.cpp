@@ -16,9 +16,13 @@
 
 #include "stratazip.h"
 #include "audit.h"
+#include "codes.h"
 #include "options.h"
+#include "platform.h"
 #include "seal.h"
+#include "sync.h"
 #include "table.h"
+#include "testswitch.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
@@ -29,9 +33,14 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QTemporaryDir>
 
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <mutex>
+#include <thread>
 
 namespace r01 {
 
@@ -511,9 +520,77 @@ privs(const chkf& chk) {
     ok = ok && run({"--get", a, "key", D + "/k"}).rc == 0 && (st(D + "/k").st_mode & 0777) == 0600;
     chk(ok, "R1b-2: a private file makes the archive its owner's alone, by -c and by a sync that adds one, said once; --get gives it its own mode");
     ok = run({"-d", s, o, "-q"}).rc == 0 && st(o + "/a").st_ino == st(o + "/c").st_ino && st(o + "/a").st_nlink == 2 && all(o + "/b") == all(t + "/b");
-    ok = ok && quint64(st(o + "/b").st_blocks) * 512 < (1 << 20);
+    bool hol = false;                                       // asked of the file system: some (ecryptfs) keep no holes
+    { QFile h(D + "/h"); if (h.open(QIODevice::WriteOnly) && h.resize(1 << 20)) { h.close(); hol = quint64(st(D + "/h").st_blocks) * 512 < (1 << 19); } }
+    ok = ok && (!hol || quint64(st(o + "/b").st_blocks) * 512 < (1 << 20));
     ::umask(um);
     chk(ok, QString("R1b-2: a sync keeps a hard link and -d makes it again for any user; a run of zeros comes back as a hole (%1 of 1048580 bytes on the disk)").arg(quint64(st(o + "/b").st_blocks) * 512));
+}
+
+// R1c (22.152): a writer knows its archive, and its folder.
+static void
+knows(const chkf& chk) {
+    using S = stratazip::Sync;
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", a = D + "/a.stz";
+    auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
+    auto txt = [](int k) { QByteArray b; for (int i = 0; i < 300; ++i) b += QByteArray::number(k * 1000 + i) + "\n"; return b; };
+    auto nz = [](int k) { QByteArray b(1500, 0); QRandomGenerator g(quint32(k) + 7); for (char& c : b) c = char(g.generate() & 0xFF); return b; };
+    bool ok = true;
+    for (int i = 0; i < 6; ++i) ok = ok && put(t + QString("/n%1").arg(i), txt(i));
+    ok = ok && run({"--sync", t, a, "-q"}).rc == 0;
+    // the change guard, and what it lets by
+    const QByteArray a0 = all(a);
+    for (int i = 0; i < 6; ++i) ok = ok && put(t + QString("/n%1").arg(i), nz(i));
+    const out g1 = run({"--sync", t, a, "-q"}), g2 = run({"--sync", t, a, "-q", "-n"});
+    ok = ok && g1.rc == 2 && g1.e.contains("[filchgrfs]") && g2.rc == 2 && all(a) == a0;
+    const out g3 = run({"--sync", t, a, "-q", "--confirm-changes"});
+    for (int i = 0; i < 6; ++i) ok = ok && put(t + QString("/n%1").arg(i), nz(i + 50));
+    ok = ok && g3.rc == 0 && run({"--sync", t, a, "-q"}).rc == 0;                       // noise before: no question
+    for (int i = 0; i < 6; ++i) ok = ok && put(t + QString("/n%1").arg(i), txt(i + 9));
+    ok = ok && run({"--sync", t, a, "-q"}).rc == 0;                                     // noise to text: none
+    chk(ok, "R1c: a sync that takes in most of a tree's files turned to noise at once is held (filchgrfs, the archive byte for byte as it was, -n says so too), and goes with --confirm-changes; noise that was noise, and text, pass");
+    // --rehash: a file rewritten at its old size and time
+    struct stat x{};
+    ok = ::stat(QFile::encodeName(t + "/n3").constData(), &x) == 0;
+    QByteArray w = all(t + "/n3"); w[5] = 'Z';
+    ok = ok && put(t + "/n3", w);
+    const struct timespec tm[2] = {stratazip::plt::mtims(x), stratazip::plt::mtims(x)};
+    ok = ok && ::utimensat(AT_FDCWD, QFile::encodeName(t + "/n3").constData(), tm, 0) == 0;
+    ok = ok && run({"--sync", t, a, "-q", "--rehash"}).rc == 0 && run({"--get", a, "n3", D + "/g", "--replace"}).rc == 0 && all(D + "/g") == w;
+    chk(ok, "R1c: --rehash reads a file whose size and time are as they were, and finds it changed");
+    // the watch, in this process: with no folder watched by the kernel the regular pass finds a change; its archive gone, it
+    // waits, makes no other, and goes on when it is back; another archive there ends it
+    stratazip::Archiver z(4, 4096, 2);
+    S::opt o;
+    o.reg_ = 1;
+    QStringList lg;
+    std::mutex mx;
+    std::atomic<bool> stp{false};
+    auto codof = [](QString q) { const char* c = stratazip::cod::cut(q); return c ? QString::fromLatin1(c) : QString(); };
+    auto has = [&](const char* c) { const std::lock_guard<std::mutex> l(mx); int n = 0; for (const QString& q : lg) n += codof(q) == QLatin1String(c); return n; };
+    auto til = [](const std::function<bool()>& f) { for (int k = 0; k < 200; ++k) { if (f()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } return false; };
+    auto in = [&](const char* p) { return run({"--list", a, "-q"}).o.contains(p); };
+    int rc = -1;
+    stratazip::tst::put("STRATAZIP_NOWCH", "1");
+    std::thread th([&] { rc = S::watch(z, t, a, o, 1, 0, [&](const QString& l) { const std::lock_guard<std::mutex> g(mx); lg << l; }, [&] { return stp.load(); }); });
+    ok = til([&] { const std::lock_guard<std::mutex> l(mx); for (const QString& q : lg) if (q.startsWith("watching")) return true; return false; });
+    ok = ok && put(t + "/late", "late\n") && til([&] { return in("late"); });
+#if defined(__linux__)
+    ok = ok && has("wchlimwrn") == 1;
+#endif
+    chk(ok, "R1c: a watch the kernel does not tell (its limit reached) says so once, and finds a change by its regular pass");
+    ok = ::rename(QFile::encodeName(a).constData(), QFile::encodeName(D + "/aside").constData()) == 0 && put(t + "/later", "later\n") && til([&] { return has("arcmisrfs") > 0; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    ok = ok && !QFileInfo::exists(a) && has("arcmisrfs") == 1;
+    ok = ok && ::rename(QFile::encodeName(D + "/aside").constData(), QFile::encodeName(a).constData()) == 0 && til([&] { return in("later"); });
+    ok = ok && run({"-c", t, D + "/b.stz", "-q"}).rc == 0;
+    const QByteArray b0 = all(D + "/b.stz");
+    ok = ok && ::rename(QFile::encodeName(D + "/b.stz").constData(), QFile::encodeName(a).constData()) == 0 && put(t + "/last", "last\n") && til([&] { return has("arcrplrfs") > 0; });
+    stp = true;
+    th.join();
+    stratazip::tst::del("STRATAZIP_NOWCH");
+    chk(ok && rc == 2 && all(a) == b0, "R1c: a watch whose archive is gone makes no other in its place, says so once, and goes on when it is back; another archive at the path is left byte for byte, and the watch ends with status 2");
 }
 
 void
@@ -527,6 +604,7 @@ run(const chkf& chk) {
     mends(chk);
     overs(chk);
     privs(chk);
+    knows(chk);
 }
 
 }  // namespace r01

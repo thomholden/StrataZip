@@ -233,6 +233,8 @@ inline constexpr opt opts[] = {
         "files); one change propagates, the same change converges, texts merge (diff3), other conflicts keep both."},
     {"--replica", "<name>", "SY WA", "names the folder (else machine and path).", "--two-way"},
     {"--confirm-deletions", nullptr, "SY WA", "allow a sync that deletes more than half of the tree's files."},
+    {"--rehash", nullptr, "SY WA c:d", "read every file: without it, one whose size and time are as the archive has them is taken as unchanged.", "--from", "c"},
+    {"--confirm-changes", nullptr, "SY WA", "allow a sync that takes in more than half of the tree's files changed at once, most of them turned to noise (as a program that encrypts them leaves them)."},
     {"--compact", nullptr, "SY WA", "compact after it."},
     {"--prefer", "<newer|local|archive>", "SY WA MG", "which side keeps the name in a conflict.", "--two-way", "SY WA"},
     {"--no-merge", nullptr, "SY WA MG", "no text merge: a file changed on both sides is a conflict.", "--two-way", "SY WA"},

@@ -68,6 +68,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace stratazip {
@@ -80,6 +81,21 @@ public:
     using rsl   = Z::rsl;
     using h256  = std::array<quint8, 32>;
     using say   = std::function<void(const QString&)>;
+
+    // R1c: an archive as a writer knows it: its id, and every state it has been through that this writer saw. A compaction
+    // keeps the id; a copy of it is the same archive in another file; one that ends where this one had ended before is an
+    // older copy put back; one that ends where this one never did was written elsewhere (a sync service, with two machines
+    // writing at once, puts one's version in place of the other's), and is no older copy.
+    struct                                          wid {
+        bool                                                       set_        = false;
+        bool                                                       hid_        = false;
+        std::array<quint8, 16>                                     id_{};
+        QByteArray                                                 sid_;                  // where it has no id of its own: its base's
+        quint64                                                    gen_        = 0;       // compactions
+        quint64                                                    cmt_        = 0;       // commits since
+        QByteArray                                                 tip_;                  // where it ends: its base's id, and its last commit's SHA-256
+        std::shared_ptr<std::set<QByteArray>>                      tps_;                  //   every such state seen
+    };
 
     // ---- Options ----
     struct                                          opt {
@@ -105,6 +121,12 @@ public:
         std::shared_ptr<sel::kys>                                  sgk_;                  // --sign-with: every commit signed
         bool                                                       vrb_        = false;   // a line a path as it is done
         QString                                                    rpn_;                  // --replica <name>: the replica named by it, not by machine and path
+        // R1c: a writer knows its archive, and its folder
+        bool                                                       rhs_        = false;   // --rehash: every file read, whatever its size and time say
+        qint64                                                     cts_        = 0;       //   a file changed at or after this (ns, by its own file system's clock) is read (0: none): a watch's, since its last pass
+        bool                                                       cfc_        = false;   // --confirm-changes: a sync may take in a tree most of whose files turned to noise
+        wid                                                        who_;                  // the archive this must be (a watch's, after its first pass): missing, another, or an older copy of it is refused
+        int                                                        reg_        = 600;     // --watch: a pass at least this often (s), whatever the kernel reported
         bool                                                       cfd_        = false;   // --confirm-deletions: a sync may delete more than half of the tree's files
     };
 
@@ -151,6 +173,9 @@ public:
         bool                                                       new_        = false;   // the archive was made by this pass
         bool                                                       cmp_        = false;   // compacted after
         double                                                     sec_        = 0;
+        wid                                                        who_;                  // R1c: the archive as this pass left it
+        bool                                                       rpl_        = false;   //   it was another version of it, without this writer's last commits
+        qint64                                                     ctm_        = 0;       //   the latest change time seen in the folder, ns
         // 1.2.1
         QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said; R1a: tagged with its code, and the files changed while read
         QStringList                                                nte_;                  // R1a: the walk's notes (a mount entered or stopped at), tagged
@@ -257,6 +282,7 @@ public:
         quint64                                                    old_        = 0;       // R1a-3 (the tenth pass, item 8): commits sent that an earlier run, cut off, could not
         int                                                        lkn_        = -1;      // R1a-3: the far archive's locks (-1: not known)
         quint64                                                    snt_        = 0;       //   sent
+        QString                                                    kpc_;                  // R1c: the whole copy of the far archive kept here, where this run made it ("" it was there)
         int                                                        try_        = 0;       // pushes tried (the server moved: fetched, merged, again)
         bool                                                       all_        = false;   // fetched whole (no cache, or the server's archive compacted)
         sts                                                        st_;

@@ -1604,6 +1604,14 @@ public:
     void                                            setexc(const QStringList& g);
     // --no-owners: no member written carries an owner (numbers or names), so the bit is not set.
     void                                            setnown(bool f) { nown_ = f; }
+    // R1c: --rehash on -c --from: no file taken as unchanged by its size and time.
+    void                                            setrhs(bool f) { rhs_ = f; }
+    // R1c: an archive that was signed, written to since by a writer that did not sign: said once by the program, at its end
+    // (or by a watch or a drive as it happens). jrnent marks it, arcsgn and a compaction take the mark off. "signed by key K
+    // through commit #n", from the last signature x holds; "" for none.
+    static QString                                  sgnrch(QIODevice& f, const idx& x);
+    static QString                                  sgntak(const QString& arc);              // the mark on arc, taken off ("" none)
+    static std::map<QString, QString>               sgntak();                                //   every one
     // R1e-2: --owners: an archive that keeps them out (prp::now_) records them again. nownof: whether what this
     // object writes into an archive of these properties has none.
     void                                            setyown(bool f) { yown_ = f; }
@@ -1954,6 +1962,7 @@ private:
     bool                                            nhl_        = false;    // R1b-2: --no-hard-links
     bool                                            str_        = false;    // R1a: --strict: what would be left out refuses the run, before writing
     int                                             mnw_        = 0;        // R1a: 0 network and FUSE mounts left out, 1 every mount entered, 2 none
+    bool                                            rhs_        = false;    // R1c: --rehash
     bool                                            nown_       = false;    // --no-owners
     bool                                            yown_       = false;    // R1e-2: --owners
     std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)

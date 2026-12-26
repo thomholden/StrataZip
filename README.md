@@ -307,7 +307,8 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
   propagates, the same change converges, texts merge, other conflicts keep both (the
   second as `name.stz-conflict-<date>-<time>-<side>`, then `-2`, `-3` if that is taken).
   `--watch` syncs on every change; `ssh://host/path` syncs with an archive elsewhere,
-  sending only its tail.
+  sending only its tail, and keeps a whole copy of that archive on this machine to do so
+  (in `~/.cache/stratazip`, or `$STRATAZIP_CACHE`).
 - **Nothing is written in a synced folder but its files.** What each folder last agreed to
   is a record in the archive itself, so it travels with every copy of the archive. A pass
   that changes both sides commits twice (signed once); a pass with nothing to do writes
@@ -318,6 +319,12 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
 - Two guards: a folder deleted and made again is met as new, never as a folder whose files
   were all deleted; and a sync that would delete more than half of the tree's files (at
   least five) stops and asks for `--confirm-deletions`.
+- A third: a sync that finds more than half of the files changed at once, most of those it
+  looks at turned to noise, as a program that encrypts them would leave them, writes nothing
+  and asks for `--confirm-changes`.
+- **What counts as changed.** A file whose size and modification time are as the archive has
+  them is not read. A program can put both back after a change; `--rehash` reads every file,
+  and a running `--watch` reads whatever was written since its last pass.
 - `--compact` keeps what a replica that is behind will need; `--replica-age <days>` (180)
   forgets one not synced for longer, and `--compact --forget-replicas` forgets them all, for
   an archive about to be given away (the records name the folders' paths and machines).

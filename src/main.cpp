@@ -1459,6 +1459,7 @@ public:
 
     QString                                     err;            // why it could not open
     QStringList                                 log;            // what the mount says as it goes (commits, cuts)
+    std::function<void()>                       tell;           // R1c: says it (set by the program that serves)
     quint64                                     ncm     = 0;    // commits made
     quint64                                     ncl     = 0;    // closing entries written (quiet or unmount)
     quint64                                     njb     = 0;    // journal bytes appended
@@ -1858,6 +1859,9 @@ public:
         return true;
     }
     void tick() override {
+        if (o_.rw && gne_ != 1 && std::chrono::steady_clock::now() - lok_ >= std::chrono::seconds(1)) look();   // R1c
+        if (!log.isEmpty() && tell) tell();                 // R1c: said as it happens (a commit that failed was said at the unmount)
+        if (gne_ == 1) return;
         if (usg_) sign();                                   // the interval may have passed with commits unsigned
         if (gop_ && std::chrono::steady_clock::now() - lcm_ >= std::chrono::seconds(qui_)) grpcls("quiet");   //
         // The clock first: tick comes after every request, and dirty() looks at every node.
@@ -1873,7 +1877,63 @@ public:
     // plain one leaves the plain one as it is.
     // only (--fast-fsync): one file alone, at its committed path; deletions and every other node wait
     // for the next whole commit.
+    // R1c (the ninth pass, item 2): is the archive this drive holds open still the file at its path? Deleted, or
+    // another file put in its place: the open file is the last copy, so no commit goes into it (it would be lost with it)
+    // until the unmount, which writes it all to a new file. Moved: it goes on, in the file where it is now.
+    int look() {
+        if (!o_.rw || gne_ == 1) return gne_;
+        lok_ = std::chrono::steady_clock::now();
+        struct stat a, b;
+        const QByteArray p = QFile::encodeName(arc_);
+        if (::fstat(f_.handle(), &a) != 0) return gne_;
+        const bool at = ::stat(p.constData(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+        if (at) { gne_ = 0; return 0; }
+        QString now;
+        { std::vector<char> l(4097, 0); const ssize_t n = ::readlink(("/proc/self/fd/" + QByteArray::number(f_.handle())).constData(), l.data(), 4096); if (n > 0) now = QFile::decodeName(QByteArray(l.data(), qsizetype(n))); }
+        const QString nm = QFileInfo(now).fileName();
+        if (a.st_nlink && !now.isEmpty() && now == QFileInfo(arc_).canonicalFilePath()) { gne_ = 0; return 0; }   // a file system whose inode numbers do not last (some FUSE ones): it is there
+        // no name left; or none known, where a file system does not count them (another hard link of it would do: a copy too many, never one too few)
+        if (a.st_nlink == 0 || nm.startsWith(".nfs") || nm.startsWith(".fuse_hidden") || (nm.endsWith(" (deleted)") && !QFileInfo::exists(now))) {
+            gne_ = 1;
+            log << stratazip::cod::cer("arcmisfal", arc_ + " was deleted, or another file put in its place, while this drive has it open. The drive still serves all of it, and keeps what is written; nothing is committed any more. "
+                                 "Unmount it (--umount): it then writes everything to a new file beside that path");
+            return 1;
+        }
+        if (gne_ != 2) log << stratazip::cod::cer("arcmiswrn", arc_ + " was moved while this drive has it open" + (now.isEmpty() ? QString() : ", to " + now) + ": the drive goes on writing into it there");
+        gne_ = 2;
+        return 2;
+    }
+    int gone() const { return gne_; }
+    // The archive as it is held open, written whole to a new file: beside its path, or in the home folder.
+    bool keep(QString& at, QString& why) {
+        struct stat a;
+        if (::fstat(f_.handle(), &a) != 0) { why = QString::fromLocal8Bit(std::strerror(errno)); return false; }
+        const QFileInfo fi(arc_);
+        const QString nm = "/" + fi.completeBaseName() + "-kept-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss") + ".stz";
+        for (const QString& d : {fi.absolutePath(), QDir::homePath()}) {
+            const QByteArray t = QFile::encodeName(d + nm);
+            const int o = ::open(t.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (o < 0) { why = d + ": " + QString::fromLocal8Bit(std::strerror(errno)); continue; }
+            std::vector<char> b(size_t(4) << 20);
+            off_t q = 0;
+            bool ok = true;
+            while (ok && q < a.st_size) {
+                const ssize_t n = ::pread(f_.handle(), b.data(), b.size(), q);
+                if (n <= 0) { ok = false; why = "reading it: " + QString::fromLocal8Bit(n < 0 ? std::strerror(errno) : "cut short"); break; }
+                for (ssize_t w = 0; w < n;) { const ssize_t m = ::write(o, b.data() + w, size_t(n - w)); if (m <= 0) { ok = false; why = d + ": " + QString::fromLocal8Bit(std::strerror(errno)); break; } w += m; }
+                q += n;
+            }
+            if (ok && !stratazip::plt::syncfd(o)) { ok = false; why = d + ": " + QString::fromLocal8Bit(std::strerror(errno)); }
+            if (ok) ::fchmod(o, a.st_mode & 07777);
+            ::close(o);
+            if (ok) { at = d + nm; return true; }
+            ::unlink(t.constData());
+        }
+        return false;
+    }
+
     bool cmt(const char* why, const std::set<std::uint64_t>* only = nullptr) {
+        if (look() == 1 && std::strcmp(why, "unmount") != 0) return false;   // R1c
         rah_.waitForDone();                                 // the index changes below: read-ahead quiet first
         if (!only) lst_ = std::chrono::steady_clock::now();
         if (!o_.rw || !dirty()) return true;
@@ -1999,6 +2059,8 @@ public:
             if (e.huse_) { x_.prp_.use_ = e.use_; x_.prp_.huse_ = true; cch_.hits(true); }
             if (c.cut_) log << QString("cut a torn tail of %1 bytes").arg(c.cut_);
             excsay(e);                                      // R1f
+            if (!o_.sgk)                                    // R1c: a commit into a signed archive, not signed: said once
+                if (const QString t = Z::sgntak(f_.fileName()); !t.isEmpty() && !sgs_) { sgs_ = true; log << stratazip::cod::cer("sgnmisomt", arc_ + " was " + t + "; what this drive writes is not signed (--sign-with <key> as it mounts, or --sign <key> after)"); }
             ++ncm; njb += c.len_ + 93;
             lcm_ = std::chrono::steady_clock::now(); gop_ = grpopn();   //
             ++usg_;
@@ -2063,6 +2125,9 @@ private:
     quint64                                     stb_    = 0;    // bytes staged
     bool                                        dty_    = false;    // something was deleted or moved
     int                                         bad_    = 0;
+    bool                                        sgs_    = false;    // R1c: said that its commits are not signed
+    int                                         gne_    = 0;        // R1c: the archive at its path: 0 there, 1 deleted, 2 moved
+    std::chrono::steady_clock::time_point       lok_    = std::chrono::steady_clock::now();   //   when that was last looked at
     QFile                                       pf_;            // read-ahead's own handle on the archive (stage 4)
     QThreadPool                                 rah_;           //   its threads
     int                                         rht_    = 0;    //   how many; 0 none
@@ -2846,10 +2911,14 @@ mount(const QString& arc, const QString& dir, const opt& o) {
     sigaction(SIGINT, &sa, nullptr);
     sigaction(SIGTERM, &sa, nullptr);
     int rc = 0;
-    for (;;) {
-        const int r = stratazip::mnt::srv(fd, f, o.rw, &stp, 1000, &why);
+    f.tell = [&]() {
         for (const QString& l : f.log) sayany(err, l, 0, false);
         f.log.clear();
+        err.flush();
+    };
+    for (;;) {
+        const int r = stratazip::mnt::srv(fd, f, o.rw, &stp, 1000, &why);
+        f.tell();
         err.flush();
         if (r == 1) {                                       // Ctrl-C: unmount, then serve until the kernel lets go
             stp = 0;
@@ -2869,7 +2938,21 @@ mount(const QString& arc, const QString& dir, const opt& o) {
         else if (!f.grpcls("unmount")) rc = sayout(err, "arcunwfal", "the closing recovery record failed; the archive holds the last commit, its group uncovered");   //
         f.signnow();                                        // the signature at unmount, over the whole mount
         for (const QString& l : f.log) sayany(err, l, 0, false);
+        if (!o.sgk) Z::sgntak(arc);                         // R1c: said by the drive already
         if (const QString l = f.excend(); !l.isEmpty()) sayany(err, l, 0, false);   // R1f
+        if (f.gone() == 1) {                                // R1c: the open file is the last copy: written out before it is let go, tried until it is (Ctrl-C gives it up)
+            QString at, wy, wl;
+            stp = 0;
+            while (!f.keep(at, wy)) {
+                if (wy != wl) { sayout(err, "arcunwfal", "what " + arc + " held could not be written to a new file (" + wy + "): tried again every 5 s, as this program holds the last copy; Ctrl-C gives it up"); wl = wy; }
+                for (int k = 0; k < 50 && !stp; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (stp) break;
+            }
+            if (at.isEmpty()) return sayout(err, "arcunwfal", "given up: what " + arc + " held is gone with this mount");
+            rc = sayout(err, "arcmisfal", arc + " was deleted, or another file put in its place, while it was mounted: all the drive held" + (cok ? QStringLiteral(", what was written since included,") : QStringLiteral(" at its last commit")) + " is now in " + at);
+            err << QString("unmounted; %1 commit(s) this time\n").arg(f.ncm);
+            return rc;
+        }
         QFile a(arc);
         const qint64 sz = a.size();
         const qint64 jr = std::max<qint64>(0, f.index().end_ - f.index().bse_);
@@ -2877,7 +2960,8 @@ mount(const QString& arc, const QString& dir, const opt& o) {
         err << QString("unmounted; %1 commit(s) this time; journal %2 MB, %3% of the archive").arg(f.ncm).arg(jr / 1e6, 0, 'f', 1).arg(sz ? 100.0 * double(jr) / double(sz) : 0.0, 0, 'f', 0);
         // v11, stage 4: --compact-on-unmount, under the lock the mount still holds; otherwise
         // the way to fold the journal in, when there is one.
-        if (cok && o.cmp) {
+        if (cok && o.cmp && f.gone() == 2) err << "; not compacted, as it was moved: --compact it where it is now\n";   // R1c
+        else if (cok && o.cmp) {
             err << "\n";
             err.flush();
             QElapsedTimer tc;
@@ -7754,6 +7838,10 @@ main(int argc, char* argv[]) {
         const QByteArray a(argv[i]);
         own = own || a == "-t" || a == "--test" || a.startsWith("--test-") || a.startsWith("--test=") || a.startsWith("--jrn-") || a == "-v" || a == "--verify" || a == "-x" || a == "--repair" || a == "--salvage" || a == "-h" || a == "--help";
     }
+    if (!own) for (const auto& [p, t] : stratazip::Archiver::sgntak()) {   // R1c: a signed archive written to, and not signed again: by whichever command
+        QTextStream e(stderr);
+        sayout(e, "sgnmisomt", p + " was " + t + "; what was written now is not signed (--sign-with <key> signs as it writes; --sign <key> " + p + " signs it as it stands)");
+    }
     quint64 dmg = 0;
     int cpb = 0;
     stratazip::Archiver::jstget(dmg, cpb);
@@ -8154,6 +8242,8 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--plain-ok")                so.pok_ = true;
         else if (a == "--replica" && i + 1 < arg.size()) so.rpn_ = arg[++i];          //
         else if (a == "--confirm-deletions")       so.cfd_ = true;                  //
+        else if (a == "--confirm-changes")         so.cfc_ = true;                  // R1c
+        else if (a == "--rehash")                  so.rhs_ = true;                  // R1c
         else if (a == "--forget-replicas")         rfg = true;                       //
         else if (a == "--replica-age" && i + 1 < arg.size()) {                       //
             bool ok = false;
@@ -8482,6 +8572,7 @@ mainrun(int argc, char* argv[]) {
     so.str_ = strict; so.mnw_ = mnw;
     zip.setpad(pad);                                      //
     zip.setnown(nown);                                    // --no-owners
+    zip.setrhs(so.rhs_);                                  // R1c: -c --from
     zip.setyown(yown);                                    // R1e-2: --owners
     zip.setgrp(grpa);                                     //
     for (const QString& r : refs) { const QString e = zip.addref(r); if (!e.isEmpty()) return saye(e, 2); }   // batch 5: by its code
@@ -8954,6 +9045,9 @@ mainrun(int argc, char* argv[]) {
             report(rm.st_, QString("synced with %1 (%2 bytes fetched%3, %4 sent%5)").arg(pos[1]).arg(rm.got_).arg(rm.all_ ? ", whole" : "").arg(rm.snt_)
                                .arg(rm.old_ ? QString(": with them %1 commit(s) an earlier sync made and was cut off before sending").arg(rm.old_) : QString()));   // R1a-3 (the tenth pass, item 8)
             rptnte(rm.st_);
+            if (!rm.kpc_.isEmpty() && QFileInfo::exists(rm.kpc_))   // R1c (the tenth pass, item 7)
+                say("cchaddnte", QString("a whole copy of that archive is kept on this machine too, %1 bytes: %2. With it a later sync fetches and sends only what is new").arg(QFileInfo(rm.kpc_).size()).arg(rm.kpc_));
+            for (const auto& [p, t] : stratazip::Archiver::sgntak()) say("sgnmisomt", pos[1] + " was " + t + "; what was sent now is not signed (--sign-with <key> signs as it writes)");   // R1c
             if (mo.rng && rm.lkn_ == 0) say("lckmiswrn", pos[1] + " has no locks: the password or key given opened nothing, and what is written is in clear");
             newprn(rm.st_);                                  // R1e-1
             lftprn(rm.st_.lft_, rm.st_.nte_);

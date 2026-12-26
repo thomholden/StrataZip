@@ -39,11 +39,15 @@ namespace plt {
 #if defined(__APPLE__)
 inline struct timespec  mtims(const struct stat& s) { return s.st_mtimespec; }
 inline struct timespec  atims(const struct stat& s) { return s.st_atimespec; }
+inline struct timespec  ctims(const struct stat& s) { return s.st_ctimespec; }
 #else
 inline struct timespec  mtims(const struct stat& s) { return s.st_mtim; }
 inline struct timespec  atims(const struct stat& s) { return s.st_atim; }
+inline struct timespec  ctims(const struct stat& s) { return s.st_ctim; }
 #endif
 inline qint64           mtimns(const struct stat& s) { const struct timespec t = mtims(s); return qint64(t.tv_sec) * 1000000000 + t.tv_nsec; }
+// R1c: when it last changed in any way: no program can set it.
+inline qint64           ctimns(const struct stat& s) { const struct timespec t = ctims(s); return qint64(t.tv_sec) * 1000000000 + t.tv_nsec; }
 
 // A folder's identity: its inode, device and birth time (0 where the file system keeps none).
 // statx on Linux; stat's st_birthtimespec on a Mac.

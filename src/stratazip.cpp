@@ -9684,6 +9684,52 @@ stratazip::Archiver::jrnapp(
     return jrnent(f, x, e, [&src](int, size_t i, quint8* p, qint64 n) { return src(i, p, n); }, got);
 }
 
+// R1c: the last signature an archive holds, whose and how far it reaches; and the archives this process wrote to past
+// theirs without signing. A compaction names the first in its report (R1a-3).
+namespace { std::map<QString, QString> sgnowd; std::mutex sgnmtx; }
+
+QString
+stratazip::Archiver::sgnrch(
+     QIODevice&                                                 f
+    ,const idx&                                                 x
+) {
+    if (x.sgr_.empty()) return {};
+    const auto& sr = x.sgr_.back();
+    const qint64 n = sr.second / 2 - qint64(rechdr);
+    QString kid = QStringLiteral("a key not read");
+    for (int k = 0; k < 2 && n > 0; ++k) {                 // either copy
+        std::vector<quint8> q(size_t(n), 0);
+        sel::sgr g;
+        if (f.seek(sr.first + k * (sr.second / 2) + qint64(rechdr)) && rdful(f, q.data(), n) == n && sel::sgrget(q.data(), q.size(), g).isEmpty() && !g.sig_.empty()) {
+            kid = "key " + QString::fromLatin1(g.sig_.front().kid_.toHex());
+            break;
+        }
+    }
+    quint64 far = 0;
+    for (const jcmt& k : x.cmt_) if (cmtend(k) <= sr.first) far = k.num_;
+    return QString("signed by %1 through %2").arg(kid, far ? "commit #" + QString::number(far) : QStringLiteral("its base"));
+}
+
+QString
+stratazip::Archiver::sgntak(
+     const QString&                                             arc
+) {
+    const std::lock_guard<std::mutex> g(sgnmtx);
+    const auto i = sgnowd.find(arc);
+    if (i == sgnowd.end()) return {};
+    const QString t = i->second;
+    sgnowd.erase(i);
+    return t;
+}
+
+std::map<QString, QString>
+stratazip::Archiver::sgntak() {
+    const std::lock_guard<std::mutex> g(sgnmtx);
+    std::map<QString, QString> m;
+    m.swap(sgnowd);
+    return m;
+}
+
 // v11,one entry in general: key records, records copied as they are, the plain
 // segment, then each lock's sealed segment, under one commit.
 stratazip::Archiver::rsl
@@ -10358,6 +10404,7 @@ stratazip::Archiver::jrnent(
     }
     for (const jmbr& j : e.pln_) if (j.jk_ != jdel && prvmbr(j.m_)) { prvarc(f.handle(), j.m_.pth_); break; }   // R1b-2: a private file added in clear
     if (got) *got = c;
+    if (!x.sgr_.empty()) { const QString t = sgnrch(f, x); const std::lock_guard<std::mutex> g(sgnmtx); sgnowd.emplace(f.fileName(), t); }   // R1c: written past its last signature
     // an archive with a search index gets the index's change as one more commit, read from what
     // this one wrote. If it fails the commit above still stands, and the index still answers only
     // for files whose content it has: said, not an error.
@@ -11233,7 +11280,7 @@ stratazip::Archiver::direnc(
         if (x.siz_ == 0) { x.sha_ = emp; continue; }
         if (hasb) {
             const auto q = b.qck.find(x.pth_);
-            if (q != b.qck.end() && q->second.siz == x.siz_ && q->second.mtm == x.mtm_ && x.mtm_ != 0) { x.sha_ = q->second.sha; ++d.qck_; continue; }
+            if (!rhs_ && q != b.qck.end() && q->second.siz == x.siz_ && q->second.mtm == x.mtm_ && x.mtm_ != 0) { x.sha_ = q->second.sha; ++d.qck_; continue; }
         }
         hsh.push_back(i);
     }
@@ -11656,22 +11703,8 @@ stratazip::Archiver::arccmp(
 
     // R1a-3 (the eleventh pass, item 2): the signatures go with the bytes they covered. The last one is named here,
     // whose it was and how far it reached, for the caller to say where it does not sign the new archive.
-    if (!x.sgr_.empty()) {
-        const auto& sr = x.sgr_.back();
-        const qint64 n = sr.second / 2 - qint64(rechdr);
-        QString kid = QStringLiteral("a key not read");
-        for (int k = 0; k < 2 && n > 0; ++k) {             // either copy
-            std::vector<quint8> q(size_t(n), 0);
-            sel::sgr g;
-            if (f.seek(sr.first + k * (sr.second / 2) + qint64(rechdr)) && rdful(f, q.data(), n) == n && sel::sgrget(q.data(), q.size(), g).isEmpty() && !g.sig_.empty()) {
-                kid = "key " + QString::fromLatin1(g.sig_.front().kid_.toHex());
-                break;
-            }
-        }
-        quint64 far = 0;
-        for (const jcmt& k : x.cmt_) if (cmtend(k) <= sr.first) far = k.num_;
-        c.sgx_ = QString("signed by %1 through %2").arg(kid, far ? "commit #" + QString::number(far) : QStringLiteral("its base"));
-    }
+    c.sgx_ = sgnrch(f, x);
+    sgntak(f.fileName());                                 // R1c: said by the compaction's own line
 
     // The tree at the last commit, in path order (the index's map is the order scan sorts in);
     // the same content twice stored once, the later path referring to the earlier, as direnc does.
@@ -15921,6 +15954,7 @@ stratazip::Archiver::arcsgn(
     if (!f.seek(plc) || !wrful(f, r.data(), r.size()) || !fsyncd(f)) { f.resize(plc); stratazip::cod::put(res, stratazip::cod::cer("sgnunwfal", "cannot write the signature: " + stratazip::plt::qtwhy(f))); return res; }
     if (end) *end = plc + qint64(r.size());
     if (run) { run->h_ = keep; run->at_ = plc; }
+    sgntak(f.fileName());                                 // R1c
     res.oky_ = true;
     return res;
 }

@@ -80,9 +80,10 @@ h256 shaof(const QByteArray& d) {
 // a link or a special file. a pipe, a socket or a device is an empty file whose list
 // says what it is (as -c keeps one); it is never opened (read from /dev/null).
 // R1e-2: with own, its owner too (a one-way pass records owners, as -c does).
-bool stt(const QByteArray& abs, Z::mbr& x, bool own = false, bool hln = false) {
+bool stt(const QByteArray& abs, Z::mbr& x, bool own = false, bool hln = false, qint64* ctm = nullptr) {
     struct stat s;
     if (::lstat(abs.constData(), &s) != 0) return false;
+    if (ctm) *ctm = stratazip::plt::ctimns(s);                    // R1c
     if (own && !stratazip::tst::set("STRATAZIP_NOOWN")) Z::ownput(x, quint32(s.st_uid), quint32(s.st_gid));
     x.mod_ = quint32(s.st_mode & 07777);
     x.mtm_ = stratazip::plt::mtimns(s);
@@ -172,6 +173,7 @@ struct fen {
     bool    hk  = false;
     quint64 pln = 0;                                        // the length of its first bytes hashed apart (the old version's size), 0 none
     h256    psh{};                                          //   their SHA-256: equal to the old version's, the file only grew
+    qint64  ctm = 0;                                        // R1c: when it last changed in any way
 };
 using ftr = std::map<QByteArray, fen>;
 
@@ -231,7 +233,7 @@ QString scan(const QString& root, const exs& ex, ftr& out, int& skp, QStringList
                 continue;
             }
             fen f;
-            if (!stt(rb + "/" + rel, f.m, own, hln)) {
+            if (!stt(rb + "/" + rel, f.m, own, hln, &f.ctm)) {
                 const int en = errno;
                 if (en != ENOENT) lft(rel, rel, QString("an entry it cannot look at (%1)").arg(stratazip::plt::errwhy(en, rb + "/" + rel)), en == ENAMETOOLONG ? "pthlngomt" : "filunromt");
                 continue;                                   // gone meanwhile: as if never seen
@@ -647,6 +649,77 @@ QString sgnend(const Z& jz, arv& A, const S::opt& o, const S::sts& s, Z::sgrun* 
 // the second guard. A sync that would delete more than half of the tree's files (and at
 // least five) stops and asks for --confirm-deletions: a folder emptied by mistake, a drive not
 // mounted under it, must not empty the archive.
+// R1c: the archive a writer holds open, as wid says it; and the check of one that must be the archive it was.
+S::wid whomak(arv& A) {
+    S::wid w;
+    w.set_ = true;
+    w.hid_ = A.x.prp_.hid_;
+    if (w.hid_) std::memcpy(w.id_.data(), A.x.prp_.id_.data(), 16);
+    w.sid_ = S::sid(A.f, A.x);
+    w.gen_ = A.x.prp_.gen_;
+    w.cmt_ = A.x.cmt_.size();
+    w.tps_ = std::make_shared<std::set<QByteArray>>();
+    w.tip_ = w.sid_;
+    w.tps_->insert(w.tip_);
+    for (const Z::jcmt& c : A.x.cmt_) { w.tip_ = w.sid_ + shk(c.sha_); w.tps_->insert(w.tip_); }
+    return w;
+}
+QString whochk(arv& A, const S::opt& o, S::sts& s) {
+    const S::wid& w = o.who_;
+    if (!w.set_) return {};
+    const QString arc = A.f.fileName();
+    const QByteArray sd = S::sid(A.f, A.x);
+    if (w.hid_ ? !A.x.prp_.hid_ || std::memcmp(w.id_.data(), A.x.prp_.id_.data(), 16) != 0 : sd != w.sid_)
+        return stratazip::cod::cer("arcrplrfs", "another archive stands at " + arc + " than the one written there until now: nothing was written into it");
+    const quint64 g = A.x.prp_.gen_, n = A.x.cmt_.size();
+    const QByteArray tip = n ? sd + shk(A.x.cmt_.back().sha_) : sd;
+    if (tip == w.tip_) return {};
+    if (w.tps_ && w.tps_->count(tip))
+        return stratazip::cod::cer("cmtoldrfs", QString("%1 went back: it had come to commit #%2, and %3. An older copy of it was put in its place; nothing was written into it")
+            .arg(arc).arg(w.cmt_).arg(g < w.gen_ ? QString("is as it was before %1 compaction(s), at commit #%2").arg(w.gen_ - g).arg(n) : QString("ends at #%1").arg(n)));
+    s.rpl_ = g < w.gen_ || (g == w.gen_ && (n < w.cmt_ || (w.cmt_ && sd + shk(A.x.cmt_[size_t(w.cmt_ - 1)].sha_) != w.tip_)));
+    return {};
+}
+
+// R1c, the change guard (the thirteenth pass): files rewritten in place as noise, which is what a program that
+// encrypts them leaves. A sample of a file's bytes is noise where its byte counts are as even as chance makes them (chi-square
+// over 256 values: 255 give or take 23 for random bytes, whatever the length; any text, table or picture is far above).
+bool nzbyt(const quint8* p, size_t n) {
+    if (n < 32) return false;
+    std::array<double, 256> c{};
+    for (size_t i = 0; i < n; ++i) c[p[i]] += 1;
+    double q = 0;
+    for (double v : c) q += v * v;
+    return q * 256 / double(n) - double(n) < 360;
+}
+// Held where more than half of the archive's files change in one pass, five at least, and most of those looked at were
+// something and are noise now. At most 32 are looked at, spread over them all: the new one's first 16 KiB, then the old one's.
+QString chggrd(const Z& z, arv& A, const QString& dir, const std::vector<std::pair<QByteArray, const Z::ient*>>& chg, const S::opt& o) {
+    if (o.cfc_ || chg.size() < 5) return {};
+    size_t fil = 0;
+    for (int T : A.trs) for (const auto& [p, i] : A.lay(T)) if (A.x.ent_[i].m_.knd_ == Z::mfil) ++fil;
+    if (chg.size() * 2 <= fil) return {};
+    const size_t n = std::min<size_t>(chg.size(), 32), cap = 16384;
+    size_t trn = 0;
+    QStringList nms;
+    Z::bcache cc(quint64(32) << 20);
+    for (size_t k = 0; k < n; ++k) {
+        if (trn + (n - k) <= n / 2) return {};             // most of them can no longer be
+        const auto& [p, e] = chg[k * chg.size() / n];
+        QFile f(QFile::decodeName(nat(jn(dir, p))));
+        if (!f.open(QIODevice::ReadOnly)) continue;
+        const QByteArray b = f.read(qint64(cap));
+        if (!nzbyt(reinterpret_cast<const quint8*>(b.constData()), size_t(b.size()))) continue;
+        std::vector<quint8> d;
+        if (!z.dirread(A.f, A.x, *e, 0, std::min<quint64>(e->m_.siz_, cap), d, cc).oky_ || d.size() < 32 || nzbyt(d.data(), d.size())) continue;
+        ++trn;
+        if (nms.size() < 3) nms << Z::escnam(p);
+    }
+    if (trn * 2 <= n) return {};
+    return stratazip::cod::cer("filchgrfs", QString("%1 of the archive's %2 files changed at once, and %3 of the %4 looked at turned to noise (%5, ...), as files do that a program has encrypted: nothing was done, "
+                   "and the archive holds them as they were. If that is meant, run it again with --confirm-changes").arg(chg.size()).arg(fil).arg(trn).arg(n).arg(nms.join(", ")));
+}
+
 QString delgrd(int del, const arv& A, const S::opt& o) {
     if (o.cfd_ || del < 5) return {};
     int fil = 0;
@@ -1429,6 +1502,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         arv A;
         QString er = arcopn(z, arc, !o.dry_, A);
         if (!er.isEmpty()) return er;
+        if (er = whochk(A, o, s); !er.isEmpty()) return er;    // R1c
         if (er = arvopt(z, A, o); !er.isEmpty()) return er;   // R1e-1
         if (A.closed() && !o.pok_) return lkmsg(A);
         exl xl;                                             // R1f: with what the archive remembers
@@ -1453,6 +1527,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         std::map<QByteArray, int> trk;
         s.tsl_ = s.npl_ = 0; s.npn_.clear();
         bool mny = false;                                   // R1e-1: a lock not known
+        const auto again = [&](const fen& f) { s.ctm_ = std::max(s.ctm_, f.ctm); return o.rhs_ || (o.cts_ && f.ctm >= o.cts_); };   // R1c: read whatever its size and time say
         for (auto& [p, f] : F) {
             int T = A.own(p);
             if (T == -2) { T = A.trkof(p); mny = mny || T < -1; A.newp(p, T, s); }
@@ -1461,7 +1536,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             const auto& L = A.lay(T);
             const auto i = L.find(p);
             const Z::ient* e = i == L.end() ? nullptr : &A.x.ent_[i->second];
-            if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ == f.m.siz_ && e->m_.mtm_ == f.m.mtm_) { f.m.sha_ = e->m_.sha_; f.hk = true; ++s.qck_; }
+            if (e && e->m_.knd_ == Z::mfil && e->m_.siz_ == f.m.siz_ && e->m_.mtm_ == f.m.mtm_ && !again(f)) { f.m.sha_ = e->m_.sha_; f.hk = true; ++s.qck_; }
             else {
                 // a file larger than its old version: its first bytes hashed apart on the way,
                 // so a file that only grew is seen without decoding the old one
@@ -1499,6 +1574,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         Z jz = jzmak(z, A, o);
         if (!s.exb_) if (er = excwrt(A, xl, jz); !er.isEmpty()) return er;
         Z::bcache cc(quint64(64) << 20);
+        std::vector<std::pair<QByteArray, const Z::ient*>> cgd;   // R1c: files whose content changed, for the guard
         for (const auto& [p, f] : F) {
             const int T = trk[p];
             const auto& L = A.lay(T);
@@ -1553,6 +1629,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 }
             }
             if (ms.how == 1) { ms.abs = jn(dir, p); ms.st = m; }
+            if (e && e->m_.knd_ == Z::mfil && m.knd_ == Z::mfil && e->m_.siz_ && m.siz_ && e->m_.sha_ != m.sha_) cgd.push_back({p, e});
             if (tag == "A") ++s.add_; else if (tag == "S") ++s.sam_; else if (tag == "O") ++s.own_; else if (tag == "H") ++s.hln_; else { ++s.chg_; if (tag == "P") ++s.pat_; }
             if (pln) pln->append(tag + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
             if (non && j.m_.own_) ++s.onw_;
@@ -1572,8 +1649,14 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 if (pln) pln->append("D " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString()));
             }
         }
-        if (o.dry_ || (b.size() == 0 && !yow && !xl.chg)) { bsyset(dir, bad, s); return {}; }   // R1a: a busy file named even when it was the only change
+        if (o.dry_) {                                       // R1c: the plan says too that the run would be refused
+            er = delgrd(fdel, A, o);
+            if (er.isEmpty()) er = chggrd(jz, A, dir, cgd, o);
+            if (!er.isEmpty()) return er;
+        }
+        if (o.dry_ || (b.size() == 0 && !yow && !xl.chg)) { bsyset(dir, bad, s); s.who_ = whomak(A); return {}; }   // R1a: a busy file named even when it was the only change
         er = delgrd(fdel, A, o);
+        if (er.isEmpty()) er = chggrd(jz, A, dir, cgd, o);  // R1c
         if (!er.isEmpty()) return er;
         std::set<QByteArray> nb;
         Z::sgrun srn;
@@ -1584,7 +1667,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             s.cmt_ = c.num_; ++s.ncm_;
         }
         er = commit(jz, A, b, o, s, nb, o.sgk_ ? &srn : nullptr, nullptr, nullptr, nullptr, &xl.w);
-        if (er.isEmpty()) { bsyset(dir, bad, s); return sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr); }
+        if (er.isEmpty()) { bsyset(dir, bad, s); s.who_ = whomak(A); return sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr); }
         if (nb.empty() || tryn >= 3) return er;
         // A file changed while it was read: the commit was undone; again without it.
         bad.insert(nb.begin(), nb.end());
@@ -1622,6 +1705,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     arv A;
     QString er = arcopn(z, arc, !o.dry_, A);
     if (!er.isEmpty()) return er;
+    if (er = whochk(A, o, s); !er.isEmpty()) return er;        // R1c
     if (er = arvopt(z, A, o); !er.isEmpty()) return er;     // R1e-1
     if (A.closed() && !o.pok_) return lkmsg(A);
     if (!A.x.prp_.hid_) return arc + " has no id of its own (an archive of an older format): --compact " + arc + " makes it format 11, with one";
@@ -1696,11 +1780,12 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     fldset(F, s.fld_, s.fln_);
     s.nod_ = int(F.size());
     // The folder's flows: the quick check against the context's size and time (snc).
+    const auto again = [&](const fen& f) { s.ctm_ = std::max(s.ctm_, f.ctm); return o.rhs_ || (o.cts_ && f.ctm >= o.cts_); };   // R1c
     std::vector<QByteArray> todo;
     for (auto& [p, f] : F) {
         if (f.m.knd_ != Z::mfil) continue;
         const auto c = crec.find(p);
-        if (c != crec.end() && c->second.knd == Z::mfil && c->second.siz == f.m.siz_ && c->second.mtm == f.m.mtm_) { f.m.sha_ = c->second.sha; f.hk = true; ++s.qck_; }
+        if (c != crec.end() && c->second.knd == Z::mfil && c->second.siz == f.m.siz_ && c->second.mtm == f.m.mtm_ && !again(f)) { f.m.sha_ = c->second.sha; f.hk = true; ++s.qck_; }
         else {
             const Z::ient* ea = A.x.find(p);                // grown? its first bytes hashed apart on the way
             if (ea && ea->m_.knd_ == Z::mfil && ea->m_.siz_ < f.m.siz_ && ea->m_.siz_ >= std::min(o.gmn_, o.pmn_) && ea->m_.siz_ > 0) f.pln = ea->m_.siz_;
@@ -1726,9 +1811,11 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
     // The archive's member for a path, written from the folder's file.
     bool mny = false;                                       // R1e-1: a lock not known
+    std::vector<std::pair<QByteArray, const Z::ient*>> cgd; // R1c: files whose content changed here, for the guard
     auto toarc = [&](const QByteArray& p, const fen& f, int T, const Z::ient* old, int md = -1) {   // md: R1e-2: its mode there, where it is not the file's
         mny = mny || T < -1;
         if (!old) A.newp(p, T, s);
+        else if (old->m_.knd_ == Z::mfil && f.m.knd_ == Z::mfil && old->m_.siz_ && f.m.siz_ && old->m_.sha_ != f.m.sha_) cgd.push_back({p, old});   // R1c
         Z::jmbr j; j.m_ = f.m; msr ms;
         if (md >= 0) j.m_.mod_ = quint32(md);
         if (f.m.knd_ == Z::mfil && f.m.siz_ && A.byc(T).count(shk(f.m.sha_))) { j.jk_ = Z::jsam; j.ref_ = f.m.sha_; j.m_.ref_ = 1; ++s.sam_; }
@@ -1984,9 +2071,10 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         else { fo.emplace_back('x', p); ++s.rmv_; plan("x", p, A.trkof(p)); }
     }
     if (mny) return mnyrfs(A, s);
-    if (o.dry_) return {};
     er = delgrd(fdel, A, o);
-    if (!er.isEmpty()) return er;
+    if (er.isEmpty()) er = chggrd(jz, A, dir, cgd, o);      // R1c
+    if (!er.isEmpty()) return er;                           //   the plan says so too
+    if (o.dry_) return {};
     // What the archive may not take is refused before the folder is given anything: "nothing done" is said of both.
     if (!fo.empty()) if (const QString b = Z::jrnbad(A.x, A.f.fileName()); !b.isEmpty()) return b;
     // The new context: what both now hold; a path left out keeps what the last context said of it.
@@ -2045,7 +2133,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     };
     Z::sgrun srn;
     Z::sgrun* sr = o.sgk_ ? &srn : nullptr;
-    auto done = [&](const QString& e) -> QString { const QString g = sgnend(jz, A, o, s, sr); return e.isEmpty() ? g : e; };
+    auto done = [&](const QString& e) -> QString { s.who_ = whomak(A); const QString g = sgnend(jz, A, o, s, sr); return e.isEmpty() ? g : e; };
     auto last = [&]() -> quint64 { return A.x.cmt_.empty() ? 0 : A.x.cmt_.back().num_; };
     // The archive first: one commit. When the folder needs nothing, the records go in with it: they
     // agree with the trees that commit leaves. Otherwise the folder, then the records in an entry of
@@ -2186,14 +2274,21 @@ std::atomic<bool> quit{false};
 void onsig(int) { quit = true; }
 
 #if defined(__linux__)
-void addw(int fd, const QString& root, const exs& ex) {
+// R1c (the fifth pass): how many folders it could not watch, and why (errno): the system lets a user watch so many.
+struct wmis { int all = 0, mis = 0, why = 0; };
+wmis addw(int fd, const QString& root, const exs& ex) {
+    wmis w;
     std::vector<QByteArray> ds{QByteArray()};
     const QByteArray rb = nat(root);
     while (!ds.empty()) {
         const QByteArray d = ds.back();
         ds.pop_back();
         const QByteArray full = d.isEmpty() ? rb : rb + "/" + d;
-        inotify_add_watch(fd, full.constData(), IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MODIFY);
+        ++w.all;
+        if (stratazip::tst::set("STRATAZIP_NOWCH") || inotify_add_watch(fd, full.constData(), IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB | IN_DELETE_SELF | IN_MODIFY) < 0) {
+            const int en = stratazip::tst::set("STRATAZIP_NOWCH") ? ENOSPC : errno;
+            if (en != ENOENT && en != ENOTDIR) { ++w.mis; w.why = en; }   // gone meanwhile: nothing to watch
+        }
         DIR* dp = ::opendir(full.constData());
         if (!dp) continue;
         while (struct dirent* de = ::readdir(dp)) {
@@ -2206,6 +2301,7 @@ void addw(int fd, const QString& root, const exs& ex) {
         }
         ::closedir(dp);
     }
+    return w;
 }
 #endif
 
@@ -2426,6 +2522,9 @@ S::sync(
     if (!QFileInfo(dir).isDir()) { res.cod_ = "srckndrfs"; stratazip::cod::put(res, "not a folder: " + dir); return res; }
     // A missing archive is made: from the folder at once when nothing in it is left out, else an
     // empty base the pass then fills (and compacts).
+    if (o.who_.set_ && !QFileInfo::exists(arc)) {             // R1c: a watch's archive: never made afresh in its place
+        res.cod_ = "arcmisrfs"; stratazip::cod::put(res, arc + " is not there any more (moved or deleted, or its disk is not mounted): no new archive is made in its place"); return res;
+    }
     if (!QFileInfo::exists(arc)) {
         if (!o.nex_.isEmpty()) { stratazip::cod::put(res, stratazip::cod::cer("excmisrfs", "--no-exclude " + o.nex_.front() + ": " + arc + " is not there yet, and remembers nothing")); return res; }
         Z zn = z;                                         // R1f: made remembering what was left out of it
@@ -2501,7 +2600,8 @@ S::sync(
             st.sgd_ = true;
             return true;
         };
-        if (whole && !o.two_) { st.sec_ = now() - t0; if (!sgnmade()) return res; res.oky_ = true; return res; }
+        auto who = [&]() { arv Q; if (arcopn(z, arc, false, Q).isEmpty()) st.who_ = whomak(Q); };   // R1c
+        if (whole && !o.two_) { for (const auto& [p, f] : F) st.ctm_ = std::max(st.ctm_, f.ctm); st.sec_ = now() - t0; if (!sgnmade()) return res; who(); res.oky_ = true; return res; }
         sts s2;
         const QString e2 = o.two_ ? two(z, dir, arc, o, s2, whole ? nullptr : pln) : one(z, dir, arc, o, s2, pln);
         if (!e2.isEmpty()) { stratazip::cod::put(res, e2); return res; }
@@ -2515,7 +2615,9 @@ S::sync(
         st.qck_ = s2.qck_; st.hsh_ = s2.hsh_; st.red_ = s2.red_;
         st.lft_ = s2.lft_; st.nte_ = s2.nte_; st.skp_ = s2.skp_;
         st.fld_ = s2.fld_; st.fln_ = s2.fln_;
+        st.ctm_ = s2.ctm_;
         if (!sgnmade()) return res;
+        who();
         st.sec_ = now() - t0;
         res.oky_ = true;
         return res;
@@ -2584,12 +2686,29 @@ S::watch(
     QStringList lfl;                                        // M1a-2: the pairs of folding names last said
     bool alf = false;                                       //   anything left out in this watch: it ends with status 4
     const char* lfc = nullptr;                              // batch 4: the last failed pass's code
+    // R1c: what the first pass makes known, the later ones keep to: the archive it is (S::wid), and since when a file that
+    // changed is read whatever its size and time say. ctime is the file system's own clock and no program can set it; the bound
+    // past the latest one seen, or the pass's start less two seconds where that is earlier, so a file server's clock may differ.
+    opt po = o;
+    QString lmg;                                            //   the last failed pass's words: said once while they stay the same
+    bool sgs = false;                                       //   that what is written is not signed: said once
     // R1a-1's sweep, batch 4: a line that carries a code is said by it (the caller writes word, sentence, tag)
     auto pass = [&](const char* why) {
         sts s;
-        const rsl r = sync(z, dir, arc, o, &s);
+        const qint64 t0 = QDateTime::currentMSecsSinceEpoch() * 1000000;
+        const rsl r = sync(z, dir, arc, po, &s);
+        if (r.oky_) {
+            po.rhs_ = false;
+            if (s.rpl_) log(stratazip::cod::cer("arcrplwrn", "another version of " + arc + " was put in its place, written elsewhere, without the last commits made here: this goes on with that one, and what the folder holds went into it again"));
+            if (s.who_.set_) { if (po.who_.tps_) s.who_.tps_->insert(po.who_.tps_->begin(), po.who_.tps_->end()); po.who_ = s.who_; }
+            po.cts_ = s.ctm_ && s.ctm_ < t0 - 2000000000 ? s.ctm_ + 1 : t0 - 2000000000;
+            if (!lmg.isEmpty()) log(lfc && !std::strcmp(lfc, "arcmisrfs") ? arc + " is there again: going on" : QStringLiteral("going on"));
+            lmg.clear(); lfc = nullptr;
+            if (const QString g = Z::sgntak(arc); !g.isEmpty() && !sgs) { sgs = true; alf = true; log(stratazip::cod::cer("sgnmisomt", arc + " was " + g + "; what is written since is not signed (--sign-with <key> signs each commit)")); }
+        }
         if (r.oky_ && s.exl_ != exn) { exn = s.exl_; ex = exsmak(dir, arc, exn); }
-        if (!r.oky_) { lfc = r.cod_; log(r.cod_ ? stratazip::cod::cer(r.cod_, QString("pass (%1): %2").arg(why, r.msg_)) : QString("pass (%1) failed: %2").arg(why, r.msg_)); ++bad; return false; }
+        if (!r.oky_ && r.msg_ == lmg) return false;
+        if (!r.oky_) { lfc = r.cod_; lmg = r.msg_; log(r.cod_ ? stratazip::cod::cer(r.cod_, QString("pass (%1): %2").arg(why, r.msg_)) : QString("pass (%1) failed: %2").arg(why, r.msg_)); if (std::strcmp(lfc ? lfc : "", "arcmisrfs") != 0) ++bad; return false; }
         if (s.lft_ != llf) {
             for (const QString& l : s.lft_) log("omitted: " + l);
             if (s.lft_.isEmpty() && !llf.isEmpty()) log(QStringLiteral("nothing omitted now"));
@@ -2616,7 +2735,7 @@ S::watch(
             lcmp = now();
             if (k.oky_ && !c.non_) {
                 log(QString("compacted: %1 -> %2 bytes, %3 commits folded in").arg(c.old_).arg(c.new_).arg(c.cmt_));
-                if (!c.sgx_.isEmpty() && !o.sgk_) { log(stratazip::cod::cer("sgnmisomt", "the archive was " + c.sgx_ + "; the compaction folded what that covered, and the new archive is not signed (--sign-with signs it)")); alf = true; }   // R1a-3
+                if (!c.sgx_.isEmpty() && !o.sgk_ && !sgs) { sgs = true; log(stratazip::cod::cer("sgnmisomt", "the archive was " + c.sgx_ + "; the compaction folded what that covered, and the new archive is not signed (--sign-with signs it)")); alf = true; }   // R1a-3
                 // a compaction makes a new base, unsigned; with --sign-with it is
                 // signed at once, so the archive is never left unsigned until the next pass that commits.
                 if (o.sgk_) {
@@ -2636,6 +2755,11 @@ S::watch(
     // Batch 4: a first pass refused ends the watch with its status (a folder not there, a stream archive),
     // unless another writer holds the archive, which the next pass may find gone.
     auto fin = [&]() { return lfc && stratazip::cod::status(lfc) == 2 && std::strcmp(lfc, "arcbsyrfs") != 0; };
+    // R1c: another archive at the path, or an older copy of this one: not a thing the next pass mends; the watch ends (status 2).
+    auto oth = [&]() { return lfc && (!std::strcmp(lfc, "arcrplrfs") || !std::strcmp(lfc, "cmtoldrfs")); };
+    auto awy = [&]() { return lfc && !std::strcmp(lfc, "arcmisrfs"); };   //   its archive gone: it waits for it
+    if (stratazip::plt::cloud(nat(dir)) == 1 && !o.pol_ && stratazip::plt::hasinotify())
+        log(stratazip::cod::cer("wchnetnte", QString("%1 is on a network or FUSE file system: only what this machine changes there is seen as it happens; the rest by a pass every %2 s (--poll makes one every interval)").arg(dir).arg(std::max(ivl, o.two_ ? 60 : o.reg_))));
     auto fst = [&]() { return lfc && stratazip::cod::status(lfc) > 0 ? stratazip::cod::status(lfc) : 2; };
 #if defined(__linux__)
     int fd = -1;
@@ -2654,15 +2778,27 @@ S::watch(
         double last = now();
         while (!quit && !(stop && stop())) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            if (now() - last >= double(pev)) { pass("poll"); last = now(); }
+            if (now() - last >= double(pev)) { pass("poll"); last = now(); if (oth()) break; }
         }
-        pass("stop");
+        if (!oth()) pass("stop");
     } else {
 #if defined(__linux__)
     // The watches first, then the first pass: a change made while it runs is not missed.
-    addw(fd, dir, ex);
+    wmis wm;
+    bool wms = false;
+    // R1c: folders not watched: said once, how many and what raises the limit; a pass every o.reg_ finds their changes
+    auto wsy = [&]() {
+        if (!wm.mis || wms) return;
+        wms = true;
+        QFile lf(QStringLiteral("/proc/sys/fs/inotify/max_user_watches"));
+        const QString lm = lf.open(QIODevice::ReadOnly) ? QString::fromLatin1(lf.readAll()).trimmed() : QString();
+        log(stratazip::cod::cer("wchlimwrn", QString("%1 of %2 folders are not watched (%3): a change in them is found by the pass every %4 s, or with the next change elsewhere").arg(wm.mis).arg(wm.all)
+            .arg(wm.why == ENOSPC ? QString("the system lets a user watch %1 in all: fs.inotify.max_user_watches raises it").arg(lm.isEmpty() ? QStringLiteral("so many") : lm) : QString::fromLocal8Bit(std::strerror(wm.why))).arg(std::max(ivl, o.two_ ? 60 : o.reg_))));
+    };
+    wm = addw(fd, dir, ex);
     if (!pass("start") && (fin() || !QFileInfo::exists(arc))) { ::close(fd); return fst(); }
-    addw(fd, dir, ex);
+    wm = addw(fd, dir, ex);
+    wsy();
     int afd = -1;
     if (o.two_) {
         afd = inotify_add_watch(fd, nat(QFileInfo(arc).absolutePath()).constData(), IN_CLOSE_WRITE | IN_MODIFY | IN_MOVED_TO | IN_CREATE);
@@ -2690,19 +2826,25 @@ S::watch(
             }
         }
         const double t = now();
-        if ((pend && t - ev > 0.5 && t - last >= double(ivl)) || (o.two_ && t - last > std::max(ivl, 60))) {
+        if (awy() && t - last >= 1 && QFileInfo::exists(arc)) { pend = true; ev = 0; last = 0; }   // R1c: back
+        if ((pend && t - ev > 0.5 && t - last >= double(ivl)) || t - last > std::max(ivl, o.two_ ? 60 : o.reg_)) {
             pend = false;
-            pass(o.two_ && t - ev > double(ivl) ? "interval" : "changes");
+            pass(t - ev > double(ivl) + 1 && !awy() ? "interval" : "changes");
             last = now();
-            addw(fd, dir, ex);                              // new folders get their watches
+            if (oth()) break;
+            wm = addw(fd, dir, ex); wsy();                              // new folders get their watches
             // Events that came during the pass are kept: a change made meanwhile gets the next
             // pass. (Two ways, the pass's own writes into the folder cost one more pass, which
             // finds nothing.)
         }
     }
-    pass("stop");
+    if (!oth()) pass("stop");
     ::close(fd);
 #endif
+    }
+    if (lfc && stratazip::cod::status(lfc) == 2) {                // R1c: it ends with its last pass refused: what changed since is not in the archive
+        log(QString("stopped; the last pass was refused (said above): what changed since the last commit is not in the archive"));
+        return 2;
     }
     log(bad ? stratazip::cod::cer("wchpasfal", QString("stopped; %1 pass(es) failed (named above)").arg(bad))
         : alf ? stratazip::cod::cer("runprtomt", QStringLiteral("stopped; something was omitted (named above)")) : QStringLiteral("stopped"));
@@ -3385,8 +3527,9 @@ S::remote(
     if (rend == 0) {
         // no archive there yet: made here from the folder, then sent whole
         const QString tmp = cdir + "/new-" + QString::number(QRandomGenerator::global()->generate(), 16) + ".stz";
+        struct tmr { QString p; ~tmr() { if (!p.isEmpty()) QFile::remove(p); } } tr{tmp};   // R1c (the tenth pass, item 7): whatever stops this, the copy goes with it
         const rsl r = sync(z, dir, tmp, o, &rs.st_, pln);
-        if (!r.oky_) { QFile::remove(tmp); return fail(stratazip::cod::txt(r)); }
+        if (!r.oky_) return fail(stratazip::cod::txt(r));
         QFile t(tmp);
         Z::idx x;
         if (!t.open(QIODevice::ReadOnly) || !z.idxopn(t, x).oky_) return fail(stratazip::cod::cer("cchunrfal", "cannot read what was made"));
@@ -3400,15 +3543,17 @@ S::remote(
         t.seek(0);
         for (;;) { const QByteArray d = t.read(qint64(4) << 20); if (d.isEmpty()) break; if (!io.put("D" + d)) return fail(stratazip::cod::cer("rmtcnxfal", "the connection broke")); rs.snt_ += quint64(d.size()); }
         if (!io.put("E") || !io.get(f)) return fail(stratazip::cod::cer("rmtcnxfal", "the connection broke"));
-        if (f[0] == 'M') { t.close(); QFile::remove(tmp); return fail(stratazip::cod::cer("rmtchgfal", "another sync made the archive there while this one was sending its own; nothing of this one was written. Run it again: it will sync into the one there")); }   // R1a-3 (the tenth pass, item 8): it printed the reply's bytes
+        if (f[0] == 'M') return fail(stratazip::cod::cer("rmtchgfal", "another sync made the archive there while this one was sending its own; nothing of this one was written. Run it again: it will sync into the one there"));   // R1a-3 (the tenth pass, item 8): it printed the reply's bytes
         if (f[0] != 'K') return fail(stratazip::cod::dft("rmtoldrfs", "the far side refused: " + QString::fromUtf8(f.mid(1))));
         t.close();
-        QFile::rename(tmp, cachenm(cdir, nid, ngen, nsd));
+        rs.kpc_ = cachenm(cdir, nid, ngen, nsd);
+        if (QFile::rename(tmp, rs.kpc_)) tr.p.clear(); else rs.kpc_.clear();
         io.put("Q"); p.closeWriteChannel(); p.waitForFinished(10000);
         res.oky_ = true;
         return res;
     }
     const QString cache = cachenm(cdir, rid, rgen, rsid);
+    if (!QFileInfo::exists(cache)) rs.kpc_ = cache;         // R1c: made below
     // Fetch: from the cache's good end when it is a prefix of the far archive, else whole.
     auto fetch = [&](qint64 from) -> QString {
         QFile c(cache);

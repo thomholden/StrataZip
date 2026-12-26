@@ -428,7 +428,7 @@ run(const chkf& chk) {
         bool ok = run({"--keygen", key, "--pwfile", pw, "--kdf", "interactive"}).rc == 0;
         ok = ok && run({"--sync", di, ai, "-r", "10", "--index"}).rc == 0;
         for (int k = 0; k < 2; ++k) { wrall(di + "/f0.txt", doc(r, v, 6, false)); ok = ok && run({"--sync", di, ai, "--sign-with", key + ".key", "--pwfile", pw}).rc == 0; }
-        for (int k = 0; k < 2; ++k) { wrall(di + "/f1.txt", doc(r, v, 6, false)); ok = ok && run({"--sync", di, ai}).rc == 0; }
+        for (int k = 0; k < 2; ++k) { wrall(di + "/f1.txt", doc(r, v, 6, false)); ok = ok && run({"--sync", di, ai}).rc == 4; }   // R1c: signed, and what is written now is not: 4
         const out it = run({"--info", ai}), ij = run({"--info", "--json", ai}), vs = run({"--verify-sig", key + ".pub", ai});
         const QJsonObject jo = QJsonDocument::fromJson(ij.o).object();
         const QJsonObject jr = jo["journal"].toObject();

@@ -3639,7 +3639,7 @@ cli
 run1(const QStringList& a, const QString& wd = QString()) {
     QProcess p;
     if (!wd.isEmpty()) p.setWorkingDirectory(wd);
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     p.waitForFinished(600000);
     return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.readAllStandardOutput(), p.readAllStandardError()};
 }
@@ -8049,6 +8049,7 @@ mainrun(int argc, char* argv[]) {
     // search's options.
     bool ixf = false, snp = false, brf = false;
     QStringList ats;                                      // --at, in order (--diff: the old side, then the new)
+    bool rpl = false, ovw = false, skx = false;           // R1b: --replace, --overwrite, --skip-existing
     bool qck = false, nown = false, rbk = false;          // --quick, --no-owners, --read-back
     bool yown = false;                                    // R1e-2: --owners
     int grpa = 0;                                         // --group-alike 1, --no-group-alike -1
@@ -8183,6 +8184,9 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--group-alike")             grpa = 1;                 // near-copies grouped tree-wide, at any level
         else if (a == "--no-group-alike")          grpa = -1;                //   never (the default at levels 7 to 10)
         else if (a == "--read-back")               rbk = true;               //
+        else if (a == "--replace")                 rpl = true;               // R1b
+        else if (a == "--overwrite")               ovw = true;               // R1b
+        else if (a == "--skip-existing")           skx = true;               // R1b
         else if (a == "--pubkey" && vfy && i + 1 < arg.size()) pbk = arg[++i];   // -v [--quick] --pubkey <key>: the signatures checked too
         else if (a == "--patch-min" && i + 1 < arg.size()) so.pmn_ = quint64(num(a, arg[++i], 0, mxi, "MiB")) << 20;
         else if (a == "--compact-every" && i + 1 < arg.size()) sev = arg[++i];
@@ -8450,6 +8454,28 @@ mainrun(int argc, char* argv[]) {
     zip.setall(all);
     zip.setsow(sow);
     zip.setstr(strict); zip.setmnw(mnw);                  // R1a
+    // R1b (22.150): no command takes the place of a file it was not told it may.
+    if (skx && (ovw || rpl)) return say("optcmbusg", QString("--skip-existing leaves what is there and %1 replaces it: one or the other").arg(ovw ? "--overwrite" : "--replace"));
+    auto fre = [&](QString& p) -> bool {                  // whether a new file may be written at p, else said; a link's file in p's place
+        if (p == "-") return true;
+        if (stratazip::Archiver::lnkbad(p)) { say("outunwrfs", "cannot write " + p + ": a link that leads nowhere"); return false; }
+        const QString q = p;
+        p = stratazip::Archiver::lnkrl(p);                  // (the eighth pass, 5: a rename goes to the file, never onto the link)
+        if (rpl || ovw) return true;
+        const QFileInfo i(p);
+        if (!i.exists() || !i.isFile() || !i.size()) return true;   // nothing there, nothing in it (mktemp's), or a kind refused or written into elsewhere
+        if (skx) say("filxstomt", stratazip::Archiver::escnam(QFile::encodeName(q)) + ": there already; left as it is, and nothing written");
+        else say("outxstrfs", stratazip::Archiver::escnam(QFile::encodeName(q)) + QString(": there already (%1 bytes); nothing written. --replace puts the new file in its place").arg(i.size()));
+        return false;
+    };
+    auto ovrset = [&](const QStringList& as, bool pln = false) {      // what an extraction does with what stands in its folder; as: the archive's files, never written over
+        stratazip::Archiver::ovr o;
+        o.how_ = skx ? 2 : ovw || rpl ? 3 : 1;
+        o.pln_ = pln;
+        for (const QString& a : as) { struct stat s; if (a != "-" && ::stat(QFile::encodeName(a).constData(), &s) == 0) o.slf_.insert({quint64(s.st_dev), quint64(s.st_ino)}); }
+        zip.setovr(o);
+    };
+    auto ovlprn = [&](const stratazip::Archiver::dsts& d) { for (const QString& l : d.ovl_) err << "  " << l << "\n"; };
     so.str_ = strict; so.mnw_ = mnw;
     zip.setpad(pad);                                      //
     zip.setnown(nown);                                    // --no-owners
@@ -8725,6 +8751,8 @@ mainrun(int argc, char* argv[]) {
             if (dmg) { jstpth = a; mndtry(a); }
         }
     }
+    if ((mod == "SY" || mod == "WA") && pos.size() == 2 && !pos[1].startsWith("ssh://") && stratazip::Archiver::lnkbad(pos[1]))   // R1b: a disk not mounted, say: no new archive here
+        return say("arcunwrfs", "cannot write " + pos[1] + ": a link that leads nowhere (is what it leads to mounted?); nothing done");
     if (jstpth.isEmpty()) jstpth = pos.value(mod == "SY" || mod == "WA" || mod == "G" || mod == "V" ? 1 : 0);
     // --at: a reader's archive as it stood at a commit (or a time). lim -1: as it stands.
     auto atlim = [&](const QString& arc, const QString& at, qint64& lim, quint64& num) -> bool {
@@ -9489,6 +9517,8 @@ mainrun(int argc, char* argv[]) {
         // the shards and the catalog are made beside the old ones and take their names together, when all of them are
         // whole. Each took its name as it was made: a full disk at the second left the first new, the rest old, and half of
         // the old archive gone.
+        if (!fre(pos[1])) return 2;                         // R1b: the catalog's name, and each shard's
+        for (int k = 0; k < n; ++k) { QString sp = stem + ".s" + QString::number(k + 1).rightJustified(wd, '0') + ".stz"; if (!fre(sp)) return 2; }
         QStringList made, tmps;
         auto tnm = [](const QString& p) { const QFileInfo i(p); return i.absolutePath() + "/." + i.fileName() + ".stz-tmp-sh" + QString::number(QCoreApplication::applicationPid()); };
         auto undo = [&](int rc) { zip.setshf({}); for (const QString& t : tmps) QFile::remove(t); return rc; };
@@ -9608,6 +9638,30 @@ mainrun(int argc, char* argv[]) {
         for (const auto& [p, rt] : c.rte_) if (wanted(p)) { by[size_t(rt.shd_)].push_back(p); ++hit; }
         if (!want.empty() && !hit) return say("mbrmisfal", "no routed path is, or is under, what was named");
         Z::dsts tot;
+        QStringList self{pos[0]};
+        for (const auto& s : v) if (s.ok) self << s.fp;
+        if (!skx) {                                         // R1b: one shard's files are not written for another's to be refused
+            Z::rsl rv;
+            QStringList l;
+            ovrset(self, true);
+            for (size_t k = 0; k < by.size(); ++k) {
+                std::vector<QByteArray> have;
+                if (v[k].ok) for (const auto& p : by[k]) if (v[k].x.find(p)) have.push_back(p);
+                QFile sf(v[k].fp);
+                if (have.empty() || !sf.open(QIODevice::ReadOnly)) continue;
+                Z::dsts d;
+                const Z::rsl r = zip.dirsub(sf, have, pos[1], QByteArray(), &d);
+                l << d.ovl_;
+                if (!r.oky_ && r.cod_ && (!std::strcmp(r.cod_, "filxstrfs") || !std::strcmp(r.cod_, "outkndrfs"))) rv = r;
+            }
+            if (rv.cod_) {
+                for (const QString& x : l) err << "  " << x << "\n";
+                return !std::strcmp(rv.cod_, "outkndrfs") ? rerr(rv, rv.msg_, 2) : say("filxstrfs", QString("%1 path(s) in %2 are not as the archive has them, named above; nothing written. --overwrite puts the archive's in their place, --skip-existing leaves them").arg(l.size()).arg(pos[1]));
+            }
+        }
+        ovrset(self);
+        if (!skx) { stratazip::Archiver::ovr o = zip.getovr(); o.how_ = 3; zip.setovr(o); }   // looked at already: what stands there now is a shard's own folder
+        QStringList lft;
         for (size_t k = 0; k < by.size(); ++k) {
             if (by[k].empty()) continue;
             if (!v[k].ok) { miss(k, by[k].size()); continue; }
@@ -9621,9 +9675,11 @@ mainrun(int argc, char* argv[]) {
             Z::dsts d;
             const Z::rsl r = zip.dirsub(sf, have, pos[1], QByteArray(), &d);
             if (!r.oky_) { rerr(r, QString("shard %1 (%2): ").arg(k + 1).arg(QFile::decodeName(c.shd_[k].nam_)) + whyfal(r.msg_, pos[1]), 1); ++bad; continue; }
+            lft << d.lft_;
             tot.fil_ += d.fil_; tot.dir_ += d.dir_; tot.lnk_ += d.lnk_; tot.dup_ += d.dup_; tot.byt_ += d.byt_; tot.own_ += d.own_; tot.hln_ += d.hln_;
         }
         rpt << dstprn(tot) << ", from " << c.shd_.size() << " shard(s)\n";
+        lftprn(lft);
         return bad ? 1 : 0;
     }
     if (mod == "FP" && pos.size() == 1) {                 // the fingerprint a --ref names this archive by
@@ -9773,6 +9829,7 @@ mainrun(int argc, char* argv[]) {
         // R1a: an input that is not there, refused by its code before anything is opened
         if (mod == "c" && pos[0] != "-" && !QFileInfo::exists(pos[0]) && !QFileInfo(pos[0]).isSymLink())
             return say("srcmisrfs", stratazip::Archiver::escnam(QFile::encodeName(pos[0])) + ": no such file or folder; nothing written");
+        if (mod == "c" && !fre(pos[1])) return 2;           // R1b
         QFile src;
         if (!dirin) {
             const bool iok = pos[0] == "-" ? src.open(stdin, QIODevice::ReadOnly) : (src.setFileName(pos[0]), src.open(QIODevice::ReadOnly));
@@ -9791,6 +9848,7 @@ mainrun(int argc, char* argv[]) {
             lv.open(QIODevice::ReadOnly);
             std::vector<QByteArray> sp;
             for (int k = 2; k < pos.size(); ++k) sp.push_back(QFile::encodeName(pos[k]));
+            ovrset({pos[0]});                               // R1b
             stratazip::Archiver::rsl r;
             if (mnds().count(pos[0])) r.cod_ = "jrndmgfal";   // R1a-3: its journal mended already, above: read through the mend
             else r = sp.empty() ? zip.dirdec(lv, pos[1], &d) : zip.dirsub(lv, sp, pos[1], {}, &d);
@@ -9801,6 +9859,7 @@ mainrun(int argc, char* argv[]) {
                 d = stratazip::Archiver::dsts();
                 r = sp.empty() ? zip.dirdec(lm, pos[1], &d) : zip.dirsub(lm, sp, pos[1], {}, &d);
             }
+            ovlprn(d);                                      // R1b: what stands there, named before the refusal
             if (!r.oky_) {
                 // R1a-3 (the eighth pass, item 8): how far it got: a full disk's restore is not a mystery
                 if (r.cod_ && !std::strcmp(r.cod_, "outunwfal")) {
@@ -9826,6 +9885,7 @@ mainrun(int argc, char* argv[]) {
             }
             return 0;
         }
+        if (mod == "d" && !fre(pos[1])) return skx ? 4 : 2;   // R1b
         // One stream: written to a temporary name beside <out>, renamed when whole.
         QSaveFile sav;
         QFile     sto;
@@ -9958,8 +10018,10 @@ mainrun(int argc, char* argv[]) {
                     if (pos[2] == "-" && !gn) { return say("outkndrfs", "a folder cannot go to standard output; name a directory"); }
                     if (pos[2] == "-") return say("mbrmisfal", stratazip::Archiver::escnam(gp) + ": not in the archive");
                     stratazip::Archiver::dsts d;
+                    ovrset({pos[0]});                       // R1b
                     stratazip::Archiver::rsl r = zip.dirsub(src, {gp}, pos[2], gp, &d);
                     if (!r.oky_) if (const auto l = agn(r.cod_)) { d = stratazip::Archiver::dsts(); r = zip.dirsub(*l, {gp}, pos[2], gp, &d); }
+                    ovlprn(d);
                     if (!r.oky_) { if (r.cod_) { for (const QString& x : d.lft_) sayln(x); return sayr(r, nullptr, whyfal(r.msg_, pos[2])); } err << "error: " << whyfal(r.msg_, pos[2]) << "\n"; return d.flr_ ? 2 : 1; }
                     if (!qui) err << dstprn(d) << "\n";
                     lftprn(d.lft_);                         // R1a
@@ -9968,6 +10030,7 @@ mainrun(int argc, char* argv[]) {
             }
             src.seek(0);
         }
+        if (!fre(pos[2])) return skx ? 4 : 2;               // R1b
         QSaveFile sav;
         QFile sto;
         QIODevice* dst = nullptr;
@@ -10272,8 +10335,8 @@ mainrun(int argc, char* argv[]) {
         if (stratazip::Archiver::samfil(pos[0], pos[1])) return say("outsamrfs", pos[1] + ": --repair writes a new file, and this is the archive itself: give the copy another name");
         if (QFileInfo(pos[1]).isDir()) return say("outkndrfs", "cannot write " + pos[1] + ": it is a directory");
         if (stratazip::Archiver::spcfil(pos[1])) return say("outkndrfs", "cannot write " + pos[1] + ": it is a device or a pipe, and this needs a file it can read back");
+        if (!fre(pos[1])) return 2;                         // R1b
         const QFileInfo xo(pos[1]);
-        if (xo.isSymLink() && !xo.exists()) return say("outunwrfs", "cannot write " + pos[1] + ": a link that leads nowhere");
         const QString xt = xo.absolutePath() + "/." + xo.fileName() + ".stz-tmp-rb" + QString::number(QCoreApplication::applicationPid());
         if (QFile::exists(xt)) QFile::remove(xt);
         if (!QFile::copy(pos[0], xt)) return say("outunwrfs", "cannot copy " + pos[0] + " to " + pos[1]);   // batch 6: on stderr, coded
@@ -10333,6 +10396,7 @@ mainrun(int argc, char* argv[]) {
         return 0;
     }
     if (mod == "SAL" && pos.size() == 2) {               // --salvage <archive> <new archive>
+        if (!stratazip::Archiver::samfil(pos[0], pos[1]) && !fre(pos[1])) return 2;   // R1b (the archive itself: refused below, as such)
         stratazip::Archiver::slvs sv;
         const stratazip::Archiver::rsl r = zip.arcslv(pos[0], pos[1], &sv);
         if (!r.oky_) return rerr(r, r.msg_, 2);   // batch 6: on stderr, by its code (outsamrfs and the rest)

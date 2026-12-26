@@ -183,6 +183,15 @@ that uses a feature it does not know, and says so; one whose history is coded af
   the list, and its compaction forgets it.)
 - **A rotated lock compacts, and a file moved into a sealed folder leaves no text in clear** (also in 1.2.6, below), where folders sync
   both ways.
+- **No command takes the place of a file it was not told it may.** `-c`, `-d` to a file, `--get`, `--repair` and `--salvage` refuse an output
+  that is there already (`outxstrfs`, status 2); `--replace` replaces it. An empty file, such as `mktemp`'s, is no obstacle. `-d` and `--get`
+  into a folder first compare what stands there with the archive: a file with the archive's bytes is no conflict, whatever its time or mode;
+  where others differ they are named, nothing is written (`filxstrfs`, 2), and `--overwrite` replaces them or `--skip-existing` leaves them
+  (named, status 4). The archive being read is never written over, whatever was asked. `--sync` is unchanged.
+  **A script that runs `-c` over yesterday's archive needs `--replace` now**, or `--sync`, which keeps yesterday's too.
+- **An archive given by a link**: `--compact`, `-c --to`, `-c --read-back`, `--repair` and `--salvage` replaced the link by a new file, and
+  what it led to stayed old. They write the file it leads to. A link that leads nowhere, or in a circle, is refused, by `--sync` too, so
+  a link to a disk that is not mounted no longer gets a new archive in the disk's place.
 - **`--repair` and `--get` given the archive's own name as their output** deleted it or replaced it (also in 1.2.7, below, with six more
   faults of that kind): refused, `outsamrfs`.
 - **`-v` names a torn tail**, as `--info` does: bytes a write cut short left past the last commit. The status is 0, as before: nothing

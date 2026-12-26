@@ -52,7 +52,7 @@ run(const QStringList& a, const QStringList& env = {}) {
     for (const char* v : {"STRATAZIP_NOHST", "STRATAZIP_HSTSHA", "STRATAZIP_HSTLIN", "STRATAZIP_HSTCAP", "STRATAZIP_HSTNOCM", "STRATAZIP_NONAMES", "STRATAZIP_WRITER", "STRATAZIP_HSTA", "STRATAZIP_HSTWHL", "STRATAZIP_CKPV1", "STRATAZIP_CKPPHN", "STRATAZIP_NOCKPSEE"}) e.remove(v);
     for (const QString& v : env) e.insert(v.section('=', 0, 0), v.section('=', 1));
     p.setProcessEnvironment(e);
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     p.waitForFinished(600000);
     return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.exitStatus() != QProcess::NormalExit, p.readAllStandardOutput(), p.readAllStandardError()};
 }

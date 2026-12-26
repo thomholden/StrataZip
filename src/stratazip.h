@@ -513,6 +513,7 @@ public:
         QStringList                                                nte_;                  // R1a: the walk's notes (a mount entered or stopped at), one line each, tagged
         QStringList                                                fld_;                  // M1a-2: pairs of names a folding file system would take for one (fldprs), the walk's; a note
         int                                                        fln_        = 0;       //   how many such pairs in all
+        QStringList                                                ovl_;                  // R1b: what stands where an extraction writes and is not the archive's, a line each (ovrpln)
         bool                                                       flr_        = false;   // M1a-2: extraction refused before writing anything: names the target folder would fold together
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
@@ -545,6 +546,24 @@ public:
         void                                                       finish();              // folders made and given no mode: as mkdir makes them
         static int                                                 probe(const QByteArray& dir);         // plt::fldprb, 0 when it cannot ask
     };
+    // R1b (22.128, the seventh pass; 22.150): what an extraction does with what already stands in the folder.
+    // A path conflicts when something is there that is not what the archive holds: other bytes, another kind, or a file or a
+    // link where a folder goes. A file with the archive's bytes is none, whatever its time or mode. The archive being read is
+    // never written over, whatever was asked.
+    struct                                          ovr {
+        int                                                        how_        = 0;       // 0 written over, not looked at (the library's default); 1 refuse (filxstrfs); 2 --skip-existing; 3 --overwrite
+        bool                                                       pln_        = false;   // look, and write nothing (a shard catalog: every shard first)
+        std::set<std::pair<quint64, quint64>>                      slf_;                  // the archive's file, a catalog's shards: device, inode
+    };
+    void                                            setovr(ovr o) { ovr_ = std::move(o); }
+    const ovr&                                      getovr() const { return ovr_; }
+    // The conflicts of ms (paths under odr) with what stands there; skp: the paths not to be written.
+    rsl                                             ovrpln(
+         const QByteArray&                                          odr
+        ,const std::vector<std::pair<QByteArray, const mbr*>>&      ms
+        ,std::set<QByteArray>&                                      skp
+        ,dsts&                                                      d
+    ) const;
     // M1a-2: a Mac's quarantine of the archive being read (in, or the file a lim reads), else empty.
     static QByteArray                               arcqrn(const QIODevice& in);
 
@@ -1324,6 +1343,11 @@ public:
     bool                                            spcfil(
          const QString&                                             p
     );
+    // The file p leads to where p is a link (the system resolves it, never we), so that a rename onto it takes the
+    // file's place and not the link's; p itself where it is no link, or leads nowhere (lnkbad).
+    static QString                                  lnkrl(const QString& p);
+    // Whether p is a link that leads nowhere, or in a circle: refused, never written through and never replaced.
+    static bool                                     lnkbad(const QString& p);
     // The pairs of paths among ps that such a file system would take for one, each as
     // "\"a\" and \"b\"" (escnam's text); a pair is named once, at the highest folder where the two
     // part (Docs/ and docs/ are one pair, not one for every file under them). At most max pairs;
@@ -1924,6 +1948,7 @@ private:
     bool                                            yown_       = false;    // R1e-2: --owners
     std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)
     catfn                                           ctl_;                                // setcatlod
+    ovr                                             ovr_;                                // R1b: setovr
     bool                                            spr_        = false;                 // setspread
     bool                                            cat_        = false;                 // writing a shard catalog (setcat)
     int                                             grp_        = 0;        // setgrp

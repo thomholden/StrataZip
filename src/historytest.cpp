@@ -72,7 +72,7 @@ run(const QStringList& a, const QStringList& env = {}) {
         for (const QString& kv : env) pe.insert(kv.section('=', 0, 0), kv.section('=', 1));
         p.setProcessEnvironment(pe);
     }
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     p.waitForFinished(3600000);
     return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.readAllStandardOutput(), p.readAllStandardError()};
 }

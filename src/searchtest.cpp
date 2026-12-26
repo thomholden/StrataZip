@@ -667,7 +667,7 @@ S::slftst(
         const QString bin = QCoreApplication::applicationFilePath(), ac = t + "/c.stz";
         auto run = [&](const QStringList& a, QByteArray* o = nullptr, QByteArray* e = nullptr) {
             QProcess p;
-            p.start(bin, a);
+            p.start(bin, stratazip::tst::rpl(a));
             p.waitForFinished(600000);
             if (o) *o = p.readAllStandardOutput();
             if (e) *e = p.readAllStandardError();

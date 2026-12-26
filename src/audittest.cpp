@@ -437,6 +437,35 @@ owners(const chkf& chk) {
         QString("R1e --merge: an owner only the second copy changed comes across, and the first's new content stays (%1)").arg(QString::fromUtf8(who(c1))));
 }
 
+// No command takes the place of a file it was not told it may (22.150).
+void
+overs(const chkf& chk) {
+    QTemporaryDir td;
+    const QString D = td.path(), t = D + "/t", a = D + "/a.stz", s = D + "/s.stz", o = D + "/o", x = D + "/x";
+    auto all = [](const QString& p) { QFile f(p); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray("gone"); };
+    bool ok = put(t + "/a", "archived\n") && put(t + "/d/b", "deep\n") && run({"-c", t, a, "-q"}).rc == 0 && run({"-c", t + "/a", s, "-q"}).rc == 0;
+    QStringList w;
+    for (const QStringList& c : {QStringList{"-c", t, o}, QStringList{"-c", t + "/a", o}, QStringList{"-c", t, o, "--read-back"}, QStringList{"-d", s, o}, QStringList{"--get", a, "a", o}, QStringList{"--repair", a, o}, QStringList{"--salvage", a, o}}) {
+        put(o, "mine\n");
+        const out r = run(c);
+        const bool kept = r.rc == 2 && r.e.contains("[outxstrfs]") && all(o) == "mine\n";
+        const bool done = run(c + QStringList{"--replace"}).rc == 0 && all(o) != "mine\n";
+        put(o, "");
+        if (!kept || !done || run(c).rc != 0) w << c.join(' ');
+    }
+    chk(ok && w.isEmpty(), "R1b: a new file onto one already there: refused, done with --replace, and an empty file is no obstacle" + (w.isEmpty() ? QString() : ": not " + w.join("; ")));
+    ok = put(x + "/a", "mine too\n") && put(x + "/other", "o\n");
+    const out r1 = run({"-d", a, x});
+    ok = ok && r1.rc == 2 && r1.e.contains("[filxstrfs]") && r1.e.contains("  a: ") && all(x + "/a") == "mine too\n" && !QFile::exists(x + "/d");
+    const out r2 = run({"-d", a, x, "--skip-existing"});
+    ok = ok && r2.rc == 4 && r2.e.contains("[filxstomt]") && all(x + "/a") == "mine too\n" && all(x + "/d/b") == "deep\n";
+    ok = ok && run({"-d", a, x, "--overwrite"}).rc == 0 && all(x + "/a") == "archived\n" && all(x + "/other") == "o\n" && run({"-d", a, x}).rc == 0;
+    chk(ok, "R1b: -d into a folder holding a file that is not the archive's: named, nothing written; --skip-existing leaves it (4), --overwrite replaces it; the archive's own bytes are no conflict");
+    ok = QDir().mkpath(D + "/n") && QFile::rename(a, D + "/n/a.stz") && QFile::link("n/a.stz", a) && run({"--compact", a}).rc == 0 && QFileInfo(a).isSymLink();
+    ok = ok && QFile::link("nowhere", D + "/l") && run({"-c", t, D + "/l"}).rc == 2 && QFileInfo(D + "/l").isSymLink() && !QFile::exists(D + "/nowhere");
+    chk(ok, "R1b: --compact through a link writes the file it leads to and leaves the link; a link that leads nowhere is refused");
+}
+
 // What --repair and --get do to what stands where they write (22.149): the archive itself is never lost.
 void
 mends(const chkf& chk) {
@@ -459,10 +488,10 @@ mends(const chkf& chk) {
     chk(ok && w.isEmpty(), "R1b: --repair, --get and --salvage onto the archive itself, a link or a hard link to it: refused, and the archive as it was" + (w.isEmpty() ? QString() : ": not " + w.join("; ")));
     ok = put(o, "older\n") && run({"--repair", D + "/none.stz", o}).rc == 2 && all(o) == "older\n";
     QFile::remove(h);
-    ok = ok && QFile::setPermissions(a, QFileDevice::ReadOwner) && run({"--repair", a, o}).rc == 0 && all(o) == good && all(a) == bad && !(QFile::permissions(o) & QFileDevice::WriteOwner);
+    ok = ok && QFile::setPermissions(a, QFileDevice::ReadOwner) && run({"--repair", a, o, "--replace"}).rc == 0 && all(o) == good && all(a) == bad && !(QFile::permissions(o) & QFileDevice::WriteOwner);
     chk(ok && QDir(D).entryList({"*stz-tmp*"}, QDir::Files | QDir::Hidden).isEmpty(), "R1b --repair: an older copy stands until the new one is whole, and a read-only archive is mended into a read-only copy");
     const auto oth = QFileDevice::ReadGroup | QFileDevice::ReadOther;
-    ok = QFile::setPermissions(a, QFileDevice::ReadOwner | QFileDevice::WriteOwner) && run({"--salvage", a, D + "/v.stz"}).rc == 0 && run({"-c", t, a, "--read-back", "-q"}).rc == 0;
+    ok = QFile::setPermissions(a, QFileDevice::ReadOwner | QFileDevice::WriteOwner) && run({"--salvage", a, D + "/v.stz"}).rc == 0 && run({"-c", t, a, "--read-back", "-q", "--replace"}).rc == 0;
     chk(ok && !(QFile::permissions(D + "/v.stz") & oth) && !(QFile::permissions(a) & oth), "R1b: a private archive salvaged, or made again with --read-back: private still");
 }
 
@@ -475,6 +504,7 @@ run(const chkf& chk) {
     owners(chk);
     excls(chk);
     mends(chk);
+    overs(chk);
 }
 
 }  // namespace r01

@@ -177,6 +177,9 @@ inline constexpr opt opts[] = {
     {"--group-alike", nullptr, "c:d c:h SY WA C SAL A",
         "near-copies of dense files (images, archives, noise) kept together across the whole tree, so they are coded as one."},
     {"--no-group-alike", nullptr, "c:d c:s c:h SY WA C SAL A", "never (as today, unless --group-alike is given)."},
+    {"--replace", nullptr, "c d g x SAL",
+        "the new file takes the place of the one there. Without it a command that writes a new file refuses a name already taken "
+        "(but for an empty file). An archive replaced takes its history with it: --sync adds to one."},
     {"--read-back", nullptr, "c:f c:d c:s C x SAL",
         "the new archive read back and checked before it takes its name: on a failure the old one stands and the command says why."},
     {"--format", "<9|11>", "c:f c:d c:s c:h k",
@@ -191,6 +194,10 @@ inline constexpr opt opts[] = {
         "the archive as it stood after that commit (0 the base; now; a time, 2026-11-18T23:15 local or with Z, or @<seconds>: the last "
         "commit at or before it). A time before the archive began is refused, with when it began. --diff takes it twice: the old "
         "side's, then the new side's (one: what changed since). A mount at a commit is read-only.", "", "", "reading one"},
+    {"--overwrite", nullptr, "d g",
+        "files in the folder that are not as the archive has them are replaced. Without it, or --skip-existing, they are named and "
+        "nothing is written; a file with the same bytes is none of them. The archive being read is never written over."},
+    {"--skip-existing", nullptr, "d g", "those files are left as they are, named (status 4), and the rest is written."},
     {"--same-owner", nullptr, "d g", "owners (by name, else number) and hard links given back, as root always."},
     {"--jsonl --csv", nullptr, "L S D LG VR",
         "the listing as a table, a row a line, the same columns always (docs/GUIDE.md names them); what is omitted is said on "

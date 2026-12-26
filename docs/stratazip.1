@@ -209,6 +209,10 @@ options, making an archive:
   \-\-no\-group\-alike               never (as today, unless \-\-group\-alike is given). With \-c of a
                                  folder, \-c of a folder given \-p or \-\-to, \-c with \-\-shards, \-\-sync,
                                  \-\-watch, \-\-compact, \-\-salvage and \-\-analyze.
+  \-\-replace                      the new file takes the place of the one there. Without it a command
+                                 that writes a new file refuses a name already taken (but for an
+                                 empty file). An archive replaced takes its history with it: \-\-sync
+                                 adds to one. With \-c, \-d, \-\-get, \-x and \-\-salvage.
   \-\-read\-back                    the new archive read back and checked before it takes its name: on
                                  a failure the old one stands and the command says why. With \-c of
                                  one file, \-c of a folder, \-c of a folder given \-p or \-\-to,
@@ -231,6 +235,12 @@ options, reading one:
                                  when it began. \-\-diff takes it twice: the old side's, then the new
                                  side's (one: what changed since). A mount at a commit is read\-only.
                                  With \-d, \-\-get, \-\-list, \-\-sums, \-\-diff, \-\-info and \-\-mount.
+  \-\-overwrite                    files in the folder that are not as the archive has them are
+                                 replaced. Without it, or \-\-skip\-existing, they are named and
+                                 nothing is written; a file with the same bytes is none of them. The
+                                 archive being read is never written over. With \-d and \-\-get.
+  \-\-skip\-existing                those files are left as they are, named (status 4), and the rest is
+                                 written. With \-d and \-\-get.
   \-\-same\-owner                   owners (by name, else number) and hard links given back, as root
                                  always. With \-d and \-\-get.
   \-\-jsonl, \-\-csv                 the listing as a table, a row a line, the same columns always

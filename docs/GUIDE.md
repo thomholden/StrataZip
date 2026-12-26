@@ -678,6 +678,10 @@ options, making an archive:
   --no-group-alike               never (as today, unless --group-alike is given). With -c of a
                                  folder, -c of a folder given -p or --to, -c with --shards, --sync,
                                  --watch, --compact, --salvage and --analyze.
+  --replace                      the new file takes the place of the one there. Without it a command
+                                 that writes a new file refuses a name already taken (but for an
+                                 empty file). An archive replaced takes its history with it: --sync
+                                 adds to one. With -c, -d, --get, -x and --salvage.
   --read-back                    the new archive read back and checked before it takes its name: on
                                  a failure the old one stands and the command says why. With -c of
                                  one file, -c of a folder, -c of a folder given -p or --to,
@@ -700,6 +704,12 @@ options, reading one:
                                  when it began. --diff takes it twice: the old side's, then the new
                                  side's (one: what changed since). A mount at a commit is read-only.
                                  With -d, --get, --list, --sums, --diff, --info and --mount.
+  --overwrite                    files in the folder that are not as the archive has them are
+                                 replaced. Without it, or --skip-existing, they are named and
+                                 nothing is written; a file with the same bytes is none of them. The
+                                 archive being read is never written over. With -d and --get.
+  --skip-existing                those files are left as they are, named (status 4), and the rest is
+                                 written. With -d and --get.
   --same-owner                   owners (by name, else number) and hard links given back, as root
                                  always. With -d and --get.
   --jsonl, --csv                 the listing as a table, a row a line, the same columns always
@@ -934,6 +944,8 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `filprvomt` | OMITTED-PRIVACY-FILE | 4 | a file in the tree that macOS's privacy settings keep from this program | allow the terminal (or the program running it) in System Settings, Privacy & Security, Files and Folders or Full Disk Access |
 | `filspcomt` | OMITTED-SPECIAL-FILE | 4 | a device node, FIFO or socket that this user cannot make here | extract as root, or with --same-owner where allowed |
 | `filunromt` | OMITTED-UNREADABLE-FILE | 4 | a file in the tree cannot be read (its permissions, or an I/O error) | give read permission, or --exclude it; --strict refuses instead |
+| `filxstomt` | OMITTED-EXISTS-FILE | 4 | a file in the folder is not the archive's, and was left as it is (--skip-existing), or it is the archive being read, which is never written over | --overwrite to have the archive's; extract the archive's own older copy into another folder |
+| `filxstrfs` | REFUSED-EXISTS-FILE | 2 | files in the folder extracted into are not as the archive has them: they are named, and nothing is written | --overwrite replaces them, --skip-existing leaves them, or extract into another folder |
 | `frkskpnte` | NOTE-SKIPPED-FORK | 0 | a file beside the archive looks like a conflicted copy of it, but was not merged (the reason follows): left as it is | if it is not a copy of this archive, move or rename it |
 | `jrndmgfal` | FAILED-DAMAGED-JOURNAL | 1 | the journal is damaged and -v found no way to mend it: the commits after the damage are out of reach | --salvage <archive> <new> keeps every file that still reads; readers show the tree before the damage |
 | `jrndmgrfs` | REFUSED-DAMAGED-JOURNAL | 2 | a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written | --repair <archive> <copy> with recovery records; without, --salvage <archive> <new> |
@@ -989,6 +1001,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `outsamrfs` | REFUSED-SAME-OUT | 2 | the output named is the input itself, and the command writes a new file: nothing done | give the new file another name |
 | `outunwfal` | FAILED-UNWRITABLE-OUT | 1 | the output could not be written once writing had begun (the disk full, an I/O error, something in the way); what was written whole stays | free space, fix the device or move what is in the way, then run it again |
 | `outunwrfs` | REFUSED-UNWRITABLE-OUT | 2 | the output cannot be written there (its permissions, or a folder in the way) | check the folder's permissions |
+| `outxstrfs` | REFUSED-EXISTS-OUT | 2 | the output named is there already, and a new file would take its place: nothing done | --replace to replace it, or give another name; to add to an archive that keeps history, --sync |
 | `ownaddnte` | NOTE-ADDED-OWNER | 0 | a one-way sync into an archive that held no owners records them now, user and group names included (for a sealed path, under the seal) | nothing to do; if the names should not be in it, --compact <archive> --no-owners takes them out, and the archive then keeps them out |
 | `pthkndrfs` | REFUSED-KIND-PATH | 2 | the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done | name what is in it |
 | `pthlngomt` | OMITTED-LONG-PATH | 4 | a path longer than the system lets a program open | shorten the folders above it |

@@ -44,7 +44,7 @@ run(const QStringList& a, const QStringList& env = {}) {
     e.remove("STRATAZIP_CELLS");
     for (const QString& v : env) e.insert(v.section('=', 0, 0), v.section('=', 1));
     p.setProcessEnvironment(e);
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     p.waitForFinished(600000);
     return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.readAllStandardOutput(), p.readAllStandardError()};
 }

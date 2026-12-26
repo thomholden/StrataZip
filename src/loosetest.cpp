@@ -59,7 +59,7 @@ struct out { int rc = -1; QByteArray o, e; };
 out
 run(const QStringList& a) {
     QProcess p;
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     p.waitForFinished(3600000);
     return {p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1, p.readAllStandardOutput(), p.readAllStandardError()};
 }

@@ -46,7 +46,7 @@ QProcessEnvironment envx;
 cli run1(const QStringList& a, int ms = 300000) {
     QProcess p;
     if (!envx.isEmpty()) p.setProcessEnvironment(envx);
-    p.start(QCoreApplication::applicationFilePath(), a);
+    p.start(QCoreApplication::applicationFilePath(), stratazip::tst::rpl(a));
     cli c;
     if (!p.waitForFinished(ms)) { p.kill(); p.waitForFinished(); return c; }
     c.rc = p.exitStatus() == QProcess::NormalExit ? p.exitCode() : -1;

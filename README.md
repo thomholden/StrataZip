@@ -17,7 +17,7 @@ out.
 
 ```
 $ stratazip -l 9 -c prices.csv prices.stz
-$ stratazip -d prices.stz prices.csv
+$ stratazip -d prices.stz prices-back.csv
 ```
 
 ## What it's for

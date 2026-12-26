@@ -10881,6 +10881,21 @@ stratazip::Archiver::fldkey(
     return o;
 }
 
+QString
+stratazip::Archiver::lnkrl(const QString& p) {
+    const QFileInfo i(p);
+    if (!i.isSymLink()) return p;
+    const QString c = i.canonicalFilePath();              // empty where it does not resolve: ELOOP, or nothing there
+    return c.isEmpty() ? p : c;
+}
+
+bool
+stratazip::Archiver::lnkbad(const QString& p) {
+    struct stat x{};
+    const QByteArray e = QFile::encodeName(p);
+    return ::lstat(e.constData(), &x) == 0 && S_ISLNK(x.st_mode) && ::stat(e.constData(), &x) != 0;
+}
+
 bool
 stratazip::Archiver::spcfil(
      const QString&                                             p
@@ -11514,13 +11529,14 @@ stratazip::Archiver::setatk(
 
 stratazip::Archiver::rsl
 stratazip::Archiver::arccmp(
-     const QString&                                             arc
+     const QString&                                             arcn
     ,int                                                        lvl
     ,cmps*                                                      s
     ,QFile*                                                     held
     ,const std::function<bool(quint64)>&                        prg
 ) const {
     rsl res;
+    const QString arc = lnkrl(arcn);                      // R1b: through a link to the archive's own folder: the link was replaced by the new archive
     cmps oc;
     cmps& c = s ? *s : oc;
     c = cmps();
@@ -12169,6 +12185,128 @@ stratazip::Archiver::xout::probe(const QByteArray& dir) {
 }
 
 stratazip::Archiver::rsl
+stratazip::Archiver::ovrpln(
+     const QByteArray&                                          odr
+    ,const std::vector<std::pair<QByteArray, const mbr*>>&      ms
+    ,std::set<QByteArray>&                                      skp
+    ,dsts&                                                      d
+) const {
+    rsl res;
+    res.oky_ = true;
+    skp.clear();
+    if (!ovr_.how_) return res;
+    {                                                     // the usual case: a folder just made, or with nothing in it
+        DIR* q = ::opendir(odr.constData());
+        bool any = false;
+        if (q) { for (const dirent* e; !any && (e = ::readdir(q));) any = std::strcmp(e->d_name, ".") && std::strcmp(e->d_name, ".."); ::closedir(q); }
+        else if (errno != ENOENT) any = true;
+        if (!any) return res;
+    }
+    auto lnk = [](const QByteArray& p) {
+        QByteArray b(4096, 0);
+        const ssize_t n = ::readlink(p.constData(), b.data(), size_t(b.size()));
+        b.truncate(std::max<ssize_t>(0, n));
+        return b;
+    };
+    auto num = [](quint64 n) { return QString::number(n) + (n == 1 ? " byte" : " bytes"); };
+    // what stands at p, in words
+    auto wht = [&](const QByteArray& p, const struct stat& s) -> QString {
+        if (S_ISLNK(s.st_mode)) return "a link to " + escnam(lnk(p));
+        if (S_ISDIR(s.st_mode)) return QStringLiteral("a folder");
+        if (S_ISREG(s.st_mode)) return "a file, " + num(quint64(s.st_size));
+        return QStringLiteral("a device, a pipe or a socket");
+    };
+    // The same bytes as m's: read, not guessed from its time.
+    auto sam = [&](const QByteArray& p, const struct stat& s, const mbr& m) -> bool {
+        if (quint64(s.st_size) != m.siz_) return false;
+        QFile f(QFile::decodeName(p));
+        if (!f.open(QIODevice::ReadOnly)) return false;
+        cryprm::sha256ctx h;
+        QByteArray b(1 << 20, Qt::Uninitialized);
+        for (qint64 n; (n = f.read(b.data(), b.size())) > 0;) h.add(reinterpret_cast<const quint8*>(b.constData()), size_t(n));
+        return h.fin() == m.sha_;
+    };
+    std::map<QByteArray, int> top;                        // a folder on the way to a member: 0 a folder or nothing yet, 1 something else stands there
+    std::set<QByteArray> blk;                             // conflicts no option can write over: the kinds do not go into each other's place
+    int n = 0;
+    auto say = [&](const QByteArray& r, const QString& w) {
+        ++n;
+        if (d.ovl_.size() < 100 || ovr_.how_ != 1) d.ovl_ << escnam(r) + ": " + w;
+    };
+    for (const auto& [r, m] : ms) {
+        if (r.isEmpty() || !pthsaf(r)) continue;          // an unsafe path is the extraction's to refuse
+        bool shut = false;
+        for (int k = int(r.indexOf('/')); k >= 0 && !shut; k = int(r.indexOf('/', k + 1))) {
+            const QByteArray t = r.left(k);
+            auto i = top.find(t);
+            if (i == top.end()) {
+                struct stat s;
+                const QByteArray a = odr + '/' + t;
+                const bool no = ::lstat(a.constData(), &s) == 0 && !S_ISDIR(s.st_mode);
+                i = top.emplace(t, no ? 1 : 0).first;
+                if (no) { blk.insert(t); say(t, wht(a, s) + "; the archive has a folder there"); }
+            }
+            shut = i->second;
+        }
+        if (shut) { skp.insert(r); continue; }
+        struct stat s;
+        const QByteArray a = odr + '/' + r;
+        if (::lstat(a.constData(), &s) != 0) continue;
+        if (S_ISREG(s.st_mode) && ovr_.slf_.count({quint64(s.st_dev), quint64(s.st_ino)})) {
+            skp.insert(r);
+            d.lft_ << escnam(r) + ": the archive being read holds an older file of its own name; it is not written over" + cod::tag("filxstomt");
+            continue;
+        }
+        if (m->knd_ == mdir) {
+            if (S_ISDIR(s.st_mode)) continue;
+            if (!top.count(r)) { top[r] = 1; blk.insert(r); say(r, wht(a, s) + "; the archive has a folder there"); }
+            skp.insert(r);
+            continue;
+        }
+        if (m->knd_ == mlnk) {
+            if (S_ISLNK(s.st_mode) && lnk(a) == m->lnk_) continue;
+            say(r, wht(a, s) + "; the archive has a link to " + escnam(m->lnk_));
+        } else if (m->spc_) {
+            const mode_t f = m->spc_ == 1 ? S_IFIFO : m->spc_ == 2 ? S_IFSOCK : m->spc_ == 3 ? S_IFCHR : S_IFBLK;
+            if ((s.st_mode & S_IFMT) == f && (m->spc_ < 3 || quint64(s.st_rdev) == quint64(m->dev_))) continue;
+            say(r, wht(a, s) + "; the archive has a device, a pipe or a socket");
+        } else {
+            if (S_ISREG(s.st_mode) && sam(a, s, *m)) continue;
+            say(r, wht(a, s) + (S_ISREG(s.st_mode) && quint64(s.st_size) == m->siz_ ? QStringLiteral("; the archive's is another of that size") : "; the archive has a file, " + num(m->siz_)));
+        }
+        if (S_ISDIR(s.st_mode)) blk.insert(r);
+        skp.insert(r);
+    }
+    if (n > d.ovl_.size()) d.ovl_ << QString("... and %1 more").arg(n - d.ovl_.size());
+    const QString o = QFile::decodeName(odr);
+    if (n && ovr_.how_ == 1) {
+        res.oky_ = false;
+        res.cod_ = "filxstrfs";
+        cod::put(res, QString("%1 path(s) in %2 are not as the archive has them, named above; nothing written. --overwrite puts the archive's in their place, --skip-existing leaves them").arg(n).arg(o));
+    } else if (n && str_ && ovr_.how_ == 2) {
+        res.oky_ = false;
+        res.cod_ = "runstrrfs";
+        res.msg_ = QString("--strict, and %1 path(s) in %2 would be left as they are, named above; nothing written").arg(n).arg(o);
+    } else if (ovr_.how_ == 3 && !blk.empty()) {
+        QStringList w;
+        for (const QString& l : std::as_const(d.ovl_)) for (const QByteArray& b : blk) if (l.startsWith(escnam(b) + ": ")) { w << l; break; }
+        d.ovl_ = w;
+        res.oky_ = false;
+        res.cod_ = "outkndrfs";
+        cod::put(res, QString("%1 path(s) in %2 are of another kind than the archive's, named above, and --overwrite takes no folder away; nothing written. Move them, or --skip-existing").arg(blk.size()).arg(o));
+    } else if (ovr_.how_ == 2) {
+        for (const QString& l : std::as_const(d.ovl_)) d.lft_ << l + "; left as it is" + cod::tag("filxstomt");
+        d.ovl_.clear();
+    } else {                                              // --overwrite: all but the archive itself
+        std::set<QByteArray> k;
+        for (const auto& [r, m] : ms) if (skp.count(r)) { struct stat s; if (::lstat((odr + '/' + r).constData(), &s) == 0 && ovr_.slf_.count({quint64(s.st_dev), quint64(s.st_ino)})) k.insert(r); }
+        skp.swap(k);
+        d.ovl_.clear();
+    }
+    return res;
+}
+
+stratazip::Archiver::rsl
 stratazip::Archiver::dirdec(
      QIODevice&                                                 in
     ,const QString&                                             outdir
@@ -12344,6 +12482,7 @@ stratazip::Archiver::dirdec(
         }
         return {};
     };
+    std::set<QByteArray> skp;                             // R1b: the paths left as they stand (ovrpln)
     // v11, stage 2b: an archive with a journal goes through its index, which applies the
     // commits (the record loop sees only the base): every live member in archive order, each
     // file read in pieces of 4 MiB and checked by its SHA-256.
@@ -12370,6 +12509,7 @@ stratazip::Archiver::dirdec(
                 lst->push_back(m);
                 continue;
             }
+            if (wr && skp.count(m.pth_)) continue;        // R1b: left as it stands
             if (!pthsaf(m.pth_)) { r.cod_ = "pthunsfal"; stratazip::cod::put(r, "an unsafe path in the archive: " + QFile::decodeName(m.pth_)); return r; }
             if (wr) {                                     // refusal by scope: a must-read cell of a later version leaves its member out, named; the rest come out
                 const cel* c = nullptr;
@@ -12447,6 +12587,15 @@ stratazip::Archiver::dirdec(
         for (size_t i = 0; i < xo.ent_.size(); ++i) if (xo.live(i)) ps.push_back(xo.ent_[i].m_.pth_);
         const QString e = ox.pre(ps);
         if (!e.isEmpty()) { d.flr_ = true; res.cod_ = "namfldrfs"; stratazip::cod::put(res, e); return res; }
+    }
+    // R1b: what stands there already, before the first byte is written
+    if (wr && ovr_.how_) {
+        std::vector<std::pair<QByteArray, const mbr*>> ps;
+        if (ro.oky_) for (size_t i = 0; i < xo.ent_.size(); ++i) if (xo.live(i)) ps.push_back({xo.ent_[i].m_.pth_, &xo.ent_[i].m_});
+        if (!ro.oky_ && !QDir(outdir).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System)) return ro;   // no index to compare with: what it would write is not known
+        const rsl rv = ovrpln(ox.odr, ps, skp, d);
+        if (!rv.oky_ || ovr_.pln_) return rv;
+        jrn = jrn || !skp.empty();                        // some left out: by the index, which reads each file for itself
     }
     std::function<QString(std::vector<quint8>&)> dfn;
     if (!lst) dfn = dat;
@@ -15487,7 +15636,7 @@ stratazip::Archiver::arcrlk(
 stratazip::Archiver::rsl
 stratazip::Archiver::dirsel(
      const QString&                                             root
-    ,const QString&                                             arc
+    ,const QString&                                             arcn
     ,const QByteArray&                                          lck
     ,const std::vector<const sel::sbf*>&                        pwds
     ,const std::vector<QByteArray>&                             pubs
@@ -15495,6 +15644,7 @@ stratazip::Archiver::dirsel(
     ,dsts*                                                      s
 ) const {
     rsl res;
+    const QString arc = lnkrl(arcn);                      // R1b
     dsts od;
     dsts& d = s ? *s : od;
     d = dsts();
@@ -16699,6 +16849,13 @@ stratazip::Archiver::dirsub(
         const QString e = ox.pre(ps);
         if (!e.isEmpty()) { d.flr_ = true; res.cod_ = "namfldrfs"; stratazip::cod::put(res, e); return res; }
     }
+    std::set<QByteArray> skp;                             // R1b: the paths left as they stand
+    if (ovr_.how_) {
+        std::vector<std::pair<QByteArray, const mbr*>> ps;
+        for (const auto& [p, i] : sel) ps.push_back({rel(p), &x.ent_[i].m_});
+        const rsl rv = ovrpln(ox.odr, ps, skp, d);
+        if (!rv.oky_ || ovr_.pln_) return rv;
+    }
     std::set<QByteArray> mde;
     auto fp = [&](const QByteArray& r) { return odr + '/' + QFile::decodeName(r); };
     // Every folder down to r made, none of them a link (nothing is written through a link).
@@ -16742,6 +16899,7 @@ stratazip::Archiver::dirsub(
         const mbr& m = e.m_;
         const QByteArray r = rel(p);
         if (r.isEmpty()) { if (m.knd_ == mdir) { dirs.push_back({odr, m}); ox.dmd[QByteArray()] = m.mod_; } continue; }
+        if (skp.count(r)) continue;                       // R1b
         {                                                 // refusal by scope, as in extraction
             const cel* c = nullptr;
             if (celmax(m.cel_, &c) == 3) { if (!d.rfd_++) d.rfw_ = QFile::decodeName(m.pth_) + " (" + celnam(c->tag_) + ")"; continue; }

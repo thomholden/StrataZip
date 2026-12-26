@@ -432,6 +432,19 @@ lve(const Z::idx& x, int tre, const S::sdc& d, bool mrg) {
     return j != x.byp_.end() && j->second == i->second;
 }
 
+// R1d (the twelfth pass, 3): a word in its composed form (NFC), so that one typed on a Mac and one typed elsewhere
+// are one word. An index an earlier version wrote holds it as the file had it: a query looks for both (qry), and a count
+// taken over from such an index is folded as it is (invert).
+inline bool nfneed(char32_t c) { return c >= 0x300 && (QChar::isMark(c) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x2126 && c <= 0x212B) || (c >= 0xF900 && c <= 0xFAFF)); }
+std::string nfcwrd(const std::string& w) {
+    if (std::none_of(w.begin(), w.end(), [](char c) { return quint8(c) >= 0x80; })) return w;
+    return QString::fromUtf8(w.data(), qsizetype(w.size())).normalized(QString::NormalizationForm_C).toStdString();
+}
+std::string nfdwrd(const std::string& w) {
+    if (std::none_of(w.begin(), w.end(), [](char c) { return quint8(c) >= 0x80; })) return w;
+    return QString::fromUtf8(w.data(), qsizetype(w.size())).normalized(QString::NormalizationForm_D).toStdString();
+}
+
 // The counts of the documents asked for, by inverting their segments' dictionaries: want[s] the
 // numbers wanted of segment s; out[(s, d)].
 QString
@@ -444,7 +457,7 @@ invert(const Z& z, ldx& L, const std::map<int, std::set<int>>& want, std::map<st
         for (int d : ds) { S::dcw& o = out[{s, d}]; o.flg_ = l.doc[size_t(d)].flg_; o.len_ = l.doc[size_t(d)].len_; w[size_t(d)] = &o; }
         for (const tix& t : l.tp)
             for (size_t k = 0; k < t.t.size(); ++k)
-                pstfor(t, k, [&](quint32 d, quint32 c) { if (w[d]) w[d]->tf_.emplace(t.t[k], c); });
+                pstfor(t, k, [&](quint32 d, quint32 c) { if (w[d]) w[d]->tf_[nfcwrd(t.t[k])] += c; });
     }
     return {};
 }
@@ -519,6 +532,28 @@ secs(const QElapsedTimer& t) { return double(t.nsecsElapsed()) / 1e9; }
 // The words
 // ==============================================================================
 
+// R1d: UTF-16 text, by its mark (Windows' "Unicode" text): what it says, in UTF-8, in v's place. bmo: its byte order (1 little,
+// 2 big, 0 not UTF-16: v as it was). UTF-32's little-endian mark begins the same and is not taken.
+int
+S::u16txt(
+     std::vector<quint8>&                                       v
+) {
+    const size_t n = v.size() & ~size_t(1);
+    if (n < 4) return 0;
+    const int b = v[0] == 0xFF && v[1] == 0xFE && (v[2] || v[3]) ? 1 : v[0] == 0xFE && v[1] == 0xFF ? 2 : 0;
+    if (!b) return 0;
+    QString t(qsizetype(n / 2 - 1), Qt::Uninitialized);
+    for (size_t i = 2; i < n; i += 2) t[qsizetype(i / 2 - 1)] = QChar(b == 1 ? quint16(v[i] | v[i + 1] << 8) : quint16(v[i] << 8 | v[i + 1]));
+    const QByteArray u = t.toUtf8();
+    qsizetype ln = 0;                                      // halves of a pair, alone
+    for (qsizetype i = 0; i < t.size(); ++i) { if (t[i].isHighSurrogate() && i + 1 < t.size() && t[i + 1].isLowSurrogate()) ++i; else ln += t[i].isSurrogate(); }
+    if (ln * 100 > t.size()) return 0;                     // no text: units that are no characters
+    const quint8* p = reinterpret_cast<const quint8*>(u.constData());
+    if (!Z::txtlik(p, size_t(u.size()))) return 0;
+    v.assign(p, p + u.size());
+    return b;
+}
+
 size_t
 S::tpcset(
      size_t                                                     n
@@ -558,11 +593,12 @@ S::tknat(
     std::string cur;
     int u16 = 0, ncp = 0;
     size_t bgn = 0;
-    bool dg1 = false, lng = false;
+    bool dg1 = false, lng = false, cmp = false;           // cmp: R1d: to be composed
     const auto& stp = stpwrd();
     auto end = [&]() {
+        if (cmp && !cur.empty() && !lng) { cur = nfcwrd(cur); u16 = int(QString::fromUtf8(cur.data(), qsizetype(cur.size())).size()); }
         if (!cur.empty() && !lng && (u16 >= 2 || (u16 == 1 && dg1)) && !stp.count(cur)) f(cur, bgn);
-        cur.clear(); u16 = 0; ncp = 0; dg1 = false; lng = false;
+        cur.clear(); u16 = 0; ncp = 0; dg1 = false; lng = false; cmp = false;
     };
     auto put = [&](char32_t c) {
         if (c < 0x80) cur.push_back(char(c));
@@ -594,6 +630,7 @@ S::tknat(
         if (ncp == 1) dg1 = c < 0x80 ? (c >= '0' && c <= '9') : QChar::isDigit(c);
         const char32_t lo = c < 0x80 ? char32_t((c >= 'A' && c <= 'Z') ? c + 32 : c) : QChar::toLower(c);
         if (!lng) put(lo);
+        cmp = cmp || nfneed(c);
         u16 += lo > 0xFFFF ? 2 : 1;
     }
     end();
@@ -606,6 +643,11 @@ S::dcwmak(
 ) {
     dcw w;
     n = size_t(std::min<quint64>(n, txtmax));
+    std::vector<quint8> u;
+    if (n >= 4 && ((p[0] == 0xFF && p[1] == 0xFE) || (p[0] == 0xFE && p[1] == 0xFF))) {   // R1d
+        u.assign(p, p + n);
+        if (u16txt(u)) { p = u.data(); n = u.size(); }
+    }
     if (!txtis(p, n)) { w.flg_ = 1; return w; }
     tkns(p, n, [&](const std::string& t) { ++w.tf_[t]; ++w.len_; });
     return w;
@@ -777,6 +819,30 @@ S::upd(
     return upd(z, f, x, o, s);
 }
 
+// R1d: what the index has no words of, by name: files that are not text, and text past its first txtmax bytes.
+void
+S::lftout(
+     const Z&                                                   z
+    ,QIODevice&                                                 in
+    ,const Z::idx&                                              x
+    ,std::vector<QByteArray>&                                   ntx
+    ,std::vector<QByteArray>&                                   prt
+) {
+    ntx.clear(); prt.clear();
+    ldx L;
+    ldxmak(z, in, x, trees(x), L);
+    for (const auto& [tre, cur] : L.cur)
+        for (const auto& [p, sd] : cur) {
+            const sdc& d = L.s[size_t(sd.first)].doc[size_t(sd.second)];
+            if (!lve(x, tre, d, true)) continue;
+            const Z::ient* e = x.find(p);
+            if (d.flg_) { if (e && e->m_.siz_ && !e->m_.spc_) ntx.push_back(p); }
+            else if (e && e->m_.siz_ > txtmax) prt.push_back(p);
+        }
+    std::sort(ntx.begin(), ntx.end());
+    std::sort(prt.begin(), prt.end());
+}
+
 S::rsl
 S::upd(
      const Z&                                                   z
@@ -812,12 +878,20 @@ S::upd(
         const auto& cur = L.cur[tre];
         // What is new or changed, and what is gone.
         std::vector<pnd> nw;
+        std::set<QByteArray> agn;                          // R1d: contents to be read again, whatever the index has of them
         std::vector<QByteArray> gone;
         if (tm2)
             for (const auto& [p, i] : *tm2) {
                 if (!isfil(xi, i)) continue;
                 const auto c = cur.find(p);
-                if (!o.ful_ && c != cur.end() && L.s[size_t(c->second.first)].doc[size_t(c->second.second)].sha_ == xi.ent_[i].m_.sha_) continue;
+                if (!o.ful_ && c != cur.end() && L.s[size_t(c->second.first)].doc[size_t(c->second.second)].sha_ == xi.ent_[i].m_.sha_) {
+                    // R1d: --index said again looks at the files an earlier version's index holds as no text, for UTF-16's mark
+                    std::vector<quint8> h;
+                    if (!o.frc_ || !L.s[size_t(c->second.first)].doc[size_t(c->second.second)].flg_ || xi.ent_[i].m_.siz_ < 4 || xi.ent_[i].m_.siz_ % 2) continue;
+                    if (!z.dirread(in, xi, xi.ent_[i], 0, 2, h, cch).oky_ || h.size() < 2 || !((h[0] == 0xFF && h[1] == 0xFE) || (h[0] == 0xFE && h[1] == 0xFF))) continue;
+                    if (!dirred(z, in, xi, xi.ent_[i], std::min<quint64>(xi.ent_[i].m_.siz_, txtmax), h, cch).isEmpty() || !u16txt(h)) continue;
+                    agn.insert(QByteArray(reinterpret_cast<const char*>(xi.ent_[i].m_.sha_.data()), 32));
+                }
                 nw.push_back({p, i});
             }
         if (!o.ful_)
@@ -839,7 +913,7 @@ S::upd(
         std::map<int, std::set<int>> want;
         for (const pnd& n : nw) {
             const auto b = bys.find(QByteArray(reinterpret_cast<const char*>(xi.ent_[n.i].m_.sha_.data()), 32));
-            if (b != bys.end()) want[b->second.first].insert(b->second.second);
+            if (b != bys.end() && !agn.count(b->first)) want[b->second.first].insert(b->second.second);
         }
         std::map<std::pair<int, int>, dcw> inv;
         {
@@ -885,7 +959,7 @@ S::upd(
             bat.push_back({&n, dcw(), {}, false});
             job& j = bat.back();
             const auto bb = bys.find(QByteArray(reinterpret_cast<const char*>(m.sha_.data()), 32));
-            if (bb != bys.end()) { j.w = inv[bb->second]; ++st.reu_; }   // copied: two paths may share the content
+            if (bb != bys.end() && !agn.count(bb->first)) { j.w = inv[bb->second]; ++st.reu_; }   // copied: two paths may share the content
             else {
                 std::vector<quint8>& v = j.v;
                 bool got = false;
@@ -1009,7 +1083,11 @@ snpmak(const Z& z, QIODevice& in, const Z::idx& x, const std::vector<std::string
     std::vector<quint8> v;
     for (quint64 at = 0; at < n;) {
         if (!z.dirread(in, x, *e, at, std::min<quint64>(n - at, quint64(1) << 20), v, cch).oky_ || v.empty()) return;
-        at += v.size();
+        if (!at && v.size() >= 4 && ((v[0] == 0xFF && v[1] == 0xFE) || (v[0] == 0xFE && v[1] == 0xFF))) {   // R1d: UTF-16 is read whole, then as what it says
+            if (!dirred(z, in, x, *e, n, v, cch).isEmpty()) return;
+            S::u16txt(v);
+            at = n;
+        } else at += v.size();
         for (quint8 c : v) {
             if (c == '\n') { if (look()) return; }
             else if (line.size() < 65536) line.push_back(char(c));
@@ -1062,16 +1140,21 @@ S::qry(
     std::map<std::pair<int, int>, double> acc;
     for (const std::string& t : qt) {
         std::vector<std::pair<std::pair<int, int>, quint32>> ps;
+        const std::string td = nfdwrd(t);                 // R1d: an earlier version's index holds a word as its file had it
+        std::map<std::pair<int, int>, quint32> bth;       //   its counts in either form, one document's together
         for (size_t si = 0; si < L.s.size(); ++si) {
             if (std::find(v.on[si].begin(), v.on[si].end(), 1) == v.on[si].end()) continue;
             lsh& l = L.s[si];
-            size_t pk = 0, ti = 0;
-            QString e;
-            const bool fnd = trmfnd(z, l, t, pk, ti, e);
-            if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e + " (--index <archive> rebuilds it)"); return res; }
-            if (!fnd) continue;
-            pstfor(l.tp[pk], ti, [&](quint32 d, quint32 c) { if (v.on[si][d]) ps.push_back({{int(si), int(d)}, c}); });
+            for (int k = 0; k < (td == t ? 1 : 2); ++k) {
+                size_t pk = 0, ti = 0;
+                QString e;
+                const bool fnd = trmfnd(z, l, k ? td : t, pk, ti, e);
+                if (!e.isEmpty()) { stratazip::cod::put(res, "the search index: " + e + " (--index <archive> rebuilds it)"); return res; }
+                if (!fnd) continue;
+                pstfor(l.tp[pk], ti, [&](quint32 d, quint32 c) { if (!v.on[si][d]) return; if (td == t) ps.push_back({{int(si), int(d)}, c}); else bth[{int(si), int(d)}] += c; });
+            }
         }
+        for (const auto& [sd, c] : bth) ps.push_back({sd, c});
         const double df = double(ps.size());
         st.dft_[t] = quint64(ps.size());                       // for the passages' BM25
         for (const auto& [sd, c] : ps) acc[sd] += bm2(double(c), df, n, double(L.s[size_t(sd.first)].doc[size_t(sd.second)].len_), avg);
@@ -1586,6 +1669,7 @@ S::psgqry(
         if (!er.isEmpty()) { stratazip::cod::put(res, QFile::decodeName(hs[k].pth_) + ": " + er); return res; }
         ++pt.fil_;
         pt.byt_ += v.size();
+        const int bmo = u16txt(v);                         // R1d: cut as the text it is; its places said in the file's own bytes, below
         for (const cut& c : psgcut(v.data(), v.size())) {
             ++pt.cut_;
             pcd d;
@@ -1603,7 +1687,12 @@ S::psgqry(
             d.frk_ = int(k) + 1;
             d.off_ = c.off_;
             cs.push_back(std::move(d));
-            sr.push_back({k, c, QByteArray(reinterpret_cast<const char*>(v.data() + c.off_), qsizetype(c.len_))});
+            cut cf = c;
+            if (bmo) {
+                cf.off_ = 2 + 2 * size_t(QString::fromUtf8(reinterpret_cast<const char*>(v.data()), qsizetype(c.off_)).size());
+                cf.len_ = 2 * size_t(QString::fromUtf8(reinterpret_cast<const char*>(v.data()) + c.off_, qsizetype(c.len_)).size());
+            }
+            sr.push_back({k, cf, QByteArray(reinterpret_cast<const char*>(v.data() + c.off_), qsizetype(c.len_))});
         }
     }
     pt.mtc_ = cs.size();

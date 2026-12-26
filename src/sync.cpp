@@ -38,6 +38,7 @@
 #include <csignal>
 #include <cstring>
 #include <set>
+#include <tuple>
 #include <thread>
 
 #include <dirent.h>
@@ -1561,12 +1562,14 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
                 if (f.m.hln_) fg[{trk[p], f.m.hln_}].insert(p);
                 if (const quint64 h = arh(p, trk[p])) ag[{trk[p], h}].insert(p);
             }
+            std::map<std::tuple<int, quint64, quint64>, bool> alk;   // two groups compared once, not once a name in them
+            const auto sam = [&](int T, quint64 h, quint64 n, const std::set<QByteArray>& x, const std::set<QByteArray>& y) { const auto k = alk.find({T, h, n}); return k != alk.end() ? k->second : alk[{T, h, n}] = x == y; };
             for (auto& [p, f] : F) if (f.m.knd_ == Z::mfil) {
                 const int T = trk[p];
                 const quint64 h = arh(p, T), n = f.m.hln_;
                 const auto a = ag.find({T, h}), b2 = fg.find({T, n});
                 const bool ia = h && a->second.size() > 1, ib = n && b2->second.size() > 1;
-                if (ia ? ib && a->second == b2->second : !ib) f.m.hln_ = h;     // alike (one file here, one there; or a file by itself in both)
+                if (ia ? ib && sam(T, h, n, a->second, b2->second) : !ib) f.m.hln_ = h;     // alike (one file here, one there; or a file by itself in both)
                 else { hlc.insert(p); if (!ib) f.m.hln_ = 0; }
             }
         }

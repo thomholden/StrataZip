@@ -59,7 +59,7 @@ Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
 - **Directory trees, incrementally.** Archive a whole tree with permissions, times, links
   and hard links, and with `--same-owner` owners; identical files are stored once. Give it
   last night's archive (`--from`) and files whose size and modification time are unchanged
-  are not read again.
+  are not read again. Not kept: extended attributes, ACLs and file capabilities.
 - **An archive that changes in place, safely.** Mount it as a drive, sync a folder into it
   or both ways through it, seal parts of it under a password or a key: every change is a
   commit appended to the archive, and a crash costs only what was written since the last
@@ -308,7 +308,9 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
   second as `name.stz-conflict-<date>-<time>-<side>`, then `-2`, `-3` if that is taken).
   `--watch` syncs on every change; `ssh://host/path` syncs with an archive elsewhere,
   sending only its tail, and keeps a whole copy of that archive on this machine to do so
-  (in `~/.cache/stratazip`, or `$STRATAZIP_CACHE`).
+  (in `~/.cache/stratazip`, or `$STRATAZIP_CACHE`). With a key that may only run
+  `stratazip --serve <archive>`, that machine can add to the archive and never take from its
+  history ([how](docs/GUIDE.md#a-server-no-client-can-erase)).
 - **Nothing is written in a synced folder but its files.** What each folder last agreed to
   is a record in the archive itself, so it travels with every copy of the archive. A pass
   that changes both sides commits twice (signed once); a pass with nothing to do writes

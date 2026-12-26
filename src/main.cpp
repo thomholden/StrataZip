@@ -8905,6 +8905,17 @@ mainrun(int argc, char* argv[]) {
     auto sayr = [&](const stratazip::Archiver::rsl& r, const char* c, const QString& t) -> int { return say(r.cod_ ? r.cod_ : c, t); };
     // 1.2.1: what a walk left out, one line each on stderr; the command then ends with status 4.
     // R1a: and the walk's notes; then the run's own line.
+    // R1d: after an --index: the files it has no words of, by name: those that are not text, and text past its first 16 MiB.
+    auto ixlft = [&](const QString& a) {
+        QFile f(a);
+        stratazip::Archiver::idx x;
+        if (!f.open(QIODevice::ReadOnly) || !zip.idxopn(f, x).oky_) return;
+        std::vector<QByteArray> nt, pr;
+        stratazip::Search::lftout(zip, f, x, nt, pr);
+        auto nms = [](const std::vector<QByteArray>& v) { QStringList l; for (size_t i = 0; i < v.size() && i < 20; ++i) l << stratazip::Archiver::escnam(v[i]); return l.join(", ") + (v.size() > 20 ? QString(" and %1 more").arg(v.size() - 20) : QString()); };
+        if (!nt.empty()) rpt << nt.size() << " file(s) not text, so not in the index: " << nms(nt) << "\n";
+        if (!pr.empty()) say("srhprtnte", QString("%1 file(s) in the index by their first %2 MiB alone: %3").arg(pr.size()).arg(stratazip::Search::txtmax >> 20).arg(nms(pr)));
+    };
     auto lftprn = [&](const QStringList& l, const QStringList& n = {}) {
         for (const QString& x : n) sayln(x);
         for (const QString& x : l) sayln(x);
@@ -9077,6 +9088,7 @@ mainrun(int argc, char* argv[]) {
             const auto ur = stratazip::Search::upd(zip, pos[1], uo, &us);
             if (!ur.oky_) return rerr(ur, ur.msg_, 2);   // batch 6: by its code where it has one
             if (!qui) err << pos[1] << ": " << updprn(us) << "\n";
+            ixlft(pos[1]);                                  // R1d
             if (us.cmt_) st.ncm_ += 1;
         }
         if (sgl && (st.ncm_ || st.cmp_ || st.new_)) { if (const int g = signed_(pos[1])) return g; }
@@ -9352,6 +9364,7 @@ mainrun(int argc, char* argv[]) {
         const auto r = stratazip::Search::upd(zip, pos[0], uo, &us);
         if (!r.oky_) return saye(stratazip::cod::dft("srhunwfal", stratazip::cod::txt(r)), 1);   // batch 5
         rpt << pos[0] << ": " << updprn(us) << "\n";
+        ixlft(pos[0]);                                      // R1d
         return sgnonc(pos[0]);                              // R1a-3: --index --sign-with (dropped)
     }
     if ((mod == "SR" || mod == "SM") && pos.size() == 1) {
@@ -9647,6 +9660,7 @@ mainrun(int argc, char* argv[]) {
             const auto ur = stratazip::Search::upd(zip, tmps[k], uo, &us);
             if (!ur.oky_) return undo(saye(stratazip::cod::dft("srhunwfal", made[k] + ": the search index: " + stratazip::cod::txt(ur)), 1));
             if (!qui) err << made[k] << ": " << updprn(us) << "\n";
+            ixlft(tmps[k]);                                 // R1d
         }
         if (stratazip::tst::set("STRATAZIP_PRPFIX")) stratazip::tst::put("STRATAZIP_PRPFIX", "1");
         const QString ct = tnm(pos[1]);                     // -c makes the catalog anew, as it makes any archive anew
@@ -10034,6 +10048,7 @@ mainrun(int argc, char* argv[]) {
                 const auto ur = stratazip::Search::upd(zip, pos[1], uo, &us);
                 if (!ur.oky_) return saye(stratazip::cod::dft("srhunwfal", "the search index: " + stratazip::cod::txt(ur)), 1);   // batch 5
                 rpt << updprn(us) << "\n";
+                ixlft(pos[1]);                              // R1d
             }
             return signed_(pos[1]);                         // 1.2.1: --sign-with signs what -c wrote
         }
@@ -10093,6 +10108,7 @@ mainrun(int argc, char* argv[]) {
             const auto ur = stratazip::Search::upd(zip, pos[1], uo, &us);
             if (!ur.oky_) return saye(stratazip::cod::dft("srhunwfal", "the search index: " + stratazip::cod::txt(ur)), 1);   // batch 5
             rpt << updprn(us) << "\n";
+            ixlft(pos[1]);                                  // R1d
         } else if (ixf && mod == "c") return say("srckndrfs", "--index indexes a directory archive: archive a folder");
         if (mod == "c" && !qui && pos[1] != "-") err << kstprn(zip.stats());
         if (mod == "c" && dirin) return signed_(pos[1]);  // 1.2.1: --sign-with signs what -c wrote, the base it is

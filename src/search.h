@@ -154,6 +154,18 @@ public:
          const quint8*                                              p
         ,size_t                                                     n
     );
+    // R1d: UTF-16 with its mark, read as what it says: v becomes its UTF-8. 1 little-endian, 2 big, 0 not such a text (v as it was).
+    static int                                      u16txt(
+         std::vector<quint8>&                                       v
+    );
+    // R1d: the live files the index has no words of: not text (ntx), or past their first txtmax bytes (prt).
+    static void                                     lftout(
+         const Z&                                                   z
+        ,QIODevice&                                                 in
+        ,const Z::idx&                                              x
+        ,std::vector<QByteArray>&                                   ntx
+        ,std::vector<QByteArray>&                                   prt
+    );
     // The words of a text: runs of Unicode letters and digits (UTF-8; an invalid byte is a space; a
     // combining mark inside a word is part of it), lower-cased; two characters or more, or a digit alone (datspc's rule); at most 40; datspc's
     // stop words left out. Each word handed to f as UTF-8.

@@ -12194,7 +12194,7 @@ struct hlks {
             const QByteArray a = QFile::encodeName(one.at(id).first), b = QFile::encodeName(t), p = b + ".stz-tmp-link";
             ::unlink(p.constData());
             if (::link(a.constData(), p.constData()) == 0 && ::rename(p.constData(), b.constData()) == 0) ++n;
-            else ::unlink(p.constData());                 // a file system without them: files of their own, as they are already
+            ::unlink(p.constData());                      // a file system without them: files of their own, as they are already; and rename leaves p where the two are one file already
         }
         return n;
     }

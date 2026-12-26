@@ -218,6 +218,12 @@ that uses a feature it does not know, and says so; one whose history is coded af
   or FUSE file system (`wchnetnte`). A pass every 10 minutes finds what was not reported.
 - **A sync over ssh says that it keeps a whole copy of the far archive** on this machine, once, and where (`cchaddnte`); one that failed left the
   copy it had made behind.
+- **Search finds a word in either Unicode form.** An accented word typed on a Mac and one typed elsewhere can be spelled in different bytes, and a
+  search found only the files spelled as it was. Words are now indexed in their composed form, and an index an earlier version wrote is searched for
+  both. **UTF-16 text with its mark** (a "Unicode" file from Windows) is indexed; `--index` on an older index takes those files in.
+- **`--index` says what it leaves out**: the files that are not text, by name, and any text past its first 16 MiB (`srhprtnte`).
+- **The guide's commands are run by CI**, every one, and what they print is held to the page (`tools/docrun.py`). The guide has a recipe for a server
+  that no client can erase, and one for data as it was known at a time.
 - **An archive given by a link**: `--compact`, `-c --to`, `-c --read-back`, `--repair` and `--salvage` replaced the link by a new file, and
   what it led to stayed old. They write the file it leads to. A link that leads nowhere, or in a circle, is refused, by `--sync` too, so
   a link to a disk that is not mounted no longer gets a new archive in the disk's place.

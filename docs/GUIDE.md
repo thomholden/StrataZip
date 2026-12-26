@@ -99,9 +99,11 @@ $ stratazip --sync project backup.stz --sign-with me.key --sign-pwfile pw.txt
 synced: 1 new, 1 changed (0 patched), 0 same data, 1 deleted; 21026 bytes in; quick check spared 50, hashed 2 (21026 bytes); commit #1; 0.02 s
 $ stratazip --log backup.stz
 backup.stz: 1 commit(s), #1 to #1, since the archive was made (2026-11-26T20:03:57Z)
-#1  2026-11-26T20:03:59Z  +1 ~1 -1  22442 bytes; 52 member(s) after it; signed
+the base is 0:0; each commit is named writer:count
+#1  home:1 · 2026-11-26T20:03:59Z  +1 ~1 -1  22442 bytes; 52 member(s) after it; signed
 (signed: a signature record reaches the commit; --verify-sig <key> checks it)
 $ stratazip --verify-sig me.pub backup.stz
+signature at 652103 (to commit #0): good, but commits since are not covered
 signature at 679671 (to commit #1): good, of everything
 signed through commit #1, the last: everything is covered
 ```
@@ -116,7 +118,8 @@ time works too, such as `--at 2026-11-25T23:00`):
 ```
 $ stratazip --log backup.stz x86model.h
 backup.stz: 1 commit(s), #1 to #1, since the archive was made (2026-11-26T20:03:57Z)
-#1  2026-11-26T20:03:59Z  +1 ~1 -1  22442 bytes; 52 member(s) after it; signed
+the base is 0:0; each commit is named writer:count
+#1  home:1 · 2026-11-26T20:03:59Z  +1 ~1 -1  22442 bytes; 52 member(s) after it; signed
     D x86model.h
 (signed: a signature record reaches the commit; --verify-sig <key> checks it)
 $ stratazip --at 0 --get backup.stz x86model.h x86model.h
@@ -124,6 +127,10 @@ backup.stz: as it stood at its base
 $ stratazip -v backup.stz
 backup.stz: OK, 52 files, 0 directories, 0 links, 2922254 bytes; 0 stored once for more than one path, every SHA-256 checked
 ```
+
+**What a commit costs.** About 600 bytes of its own, besides the data: a change of one line in a small file measured 550 to
+650. `--watch` commits at most every 30 seconds (`--commit-interval`), so a folder that changes all day long adds under
+2 MB a day in commits. `--compact` folds them in, and with them the history they hold.
 
 **To run it every night:** put the `--sync` line in a cron job or a systemd timer, or let
 `stratazip --watch project backup.stz --unit` write a systemd user unit that syncs on every
@@ -195,7 +202,8 @@ $ stratazip --umount ~/office-drive
 unmounted; 1 commit(s) this time; journal 0.0 MB, 4% of the archive; to fold it in: --compact office.stz
 $ stratazip --log office.stz
 office.stz: 1 commit(s), #1 to #1, since the archive was made (2026-11-26T20:04:25Z)
-#1  2026-11-26T20:04:27Z  +1 ~1 -0  618 bytes; 8 member(s) after it
+the base is 0:0; each commit is named writer:count
+#1  home:1 · 2026-11-26T20:04:27Z  +1 ~1 -0  618 bytes; 8 member(s) after it
 ```
 
 Now lock the `hr` folder under a password (or a key: `--keygen`, then `--to <name>.pub`). The
@@ -206,14 +214,16 @@ $ stratazip --seal office.stz hr --lock hr --pwfile pw.txt
 sealed 2 file(s), 1 folder(s), 0 link(s), 884 bytes; commit #2, a new lock
 warning: the plain copies stay in the file until --compact (and in any older copy of it, such as a backup) [selcpywrn]
 $ stratazip --compact office.stz
-office.stz: compacted at level 4 (recorded in the archive): 2 commit(s) folded in; 19374 -> 18235 bytes (94.1%); 5 member(s), 42094 bytes of data; 0 segment(s) copied still compressed, 1 coded again; 0.03 s; locks: 1 sealed segment(s) copied shut, 0 lock(s) written afresh, 0 dropped (no ways in, no paths)
+office.stz: compacted at level 4 (recorded in the archive): 2 commit(s) folded in; 19374 -> 18235 bytes (94.1%); 5 member(s), 42094 bytes of data; 0 segment(s) copied still compressed, 1 coded again; 0.03 s; locks: 2 sealed segment(s) copied shut, 0 lock(s) written afresh, 0 dropped (no ways in, no paths); folded home:1 to home:2 (2026-11-26T20:04:27Z to 2026-11-26T20:04:31Z); 1 of them had their own names or times, gone with them; the base's summary (94 bytes, --log) says what they changed
 $ stratazip --list office.stz
+omitted: office.stz: lock hr not opened (no password or key given for it): 2 sealed segment(s), 980 bytes; its ways in: a password, its contents not read [lckclsomt]
 d 0755            0 handbook
 - 0644         1828 handbook/CONTRIBUTING.md
 - 0644        32527 handbook/README.md
 - 0644         7706 handbook/SECURITY.md
 - 0644           33 handbook/fridays.txt
 4 files, 1 directories, 0 links, 42094 bytes; 0 stored once for more than one path
+[exit 4]
 $ stratazip --locks office.stz
 hr: 1 way(s) in (a password), 2 sealed segment(s), 980 bytes sealed; closed (no password or key given for it); id abd1cc39753c34e5e33b3c29f0f1b02d
 in clear: 5 path(s)
@@ -222,7 +232,7 @@ name,role,salary
 Avery,engineer,100000
 ```
 
-Without the password, `hr` is not even listed. Anyone with the file can still see that there is a lock
+Without the password, what is in `hr` is not listed: only that the lock is there, and the status is 4, since something was left out. Anyone with the file can still see that there is a lock
 called `hr`, that a password opens it, how many sealed records it holds, how long they are, and when each
 commit was made; not the files' names, how many there are, or anything in them. If the password gets out,
 `--rotate office.stz --lock hr -p --add-password` asks for the old one and a new one and makes a new
@@ -323,6 +333,33 @@ too, in `~/.cache/stratazip` (or `$STRATAZIP_CACHE`), readable by you alone; the
 where. It may be removed when no sync runs: the next one fetches the archive whole. `--watch` syncs on every change, at most every 30 seconds;
 each line it logs carries its code as any message does, a pass that fails is said and the watch
 goes on (it ends with status 1), and a first pass refused (a folder not there) ends it.
+
+### A server no client can erase
+
+On the server, give each machine's key one command and nothing else, in `~/.ssh/authorized_keys`:
+
+```
+command="stratazip --serve /srv/backups/laptop.stz",restrict ssh-ed25519 AAAA... laptop
+```
+
+The laptop then syncs with `--sync project ssh://backup@server/laptop.stz`. Whatever path it asks for, it gets that archive,
+and no shell. It can only add commits: one that deletes every file leaves them all in the history, where `--at` reads
+them, and no client can compact the archive. So a laptop that is stolen, or runs something that encrypts its files,
+cannot take the backup with it. Compact on the server, by hand, once you know the latest commits are good. A client can still fill the
+server's disk.
+
+### The data as it was known then
+
+A backtest, or any study run again later, should see only what was known at the time. Keep the data folder in an archive with
+`--watch research research.stz`, and mount it as it stood:
+
+```
+stratazip --mount research.stz then --at 2026-11-25T23:00
+```
+
+`then` is the whole folder as of the last commit before that moment, read-only: files corrected or added since are not in
+it. `--log research.stz` lists the moments there are. A compaction ends the history before it, so don't compact an archive kept
+for this.
 
 ---
 
@@ -1101,6 +1138,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `srhnewrfs` | REFUSED-NEWER-SEARCH | 2 | a search segment is of a later version than this one reads | update StrataZip; --index writes segments this version reads |
 | `srholdnte` | NOTE-OLDER-SEARCH | 0 | files changed or added since the search index was brought up to date: their new words are not in it | --index <archive> brings it up to date |
 | `srholdwrn` | WARNING-OLDER-SEARCH | 0 | the write is done, but the search index was not brought up to date with it | --index <archive> does it |
+| `srhprtnte` | NOTE-PARTIAL-SEARCH | 0 | a text file longer than 16 MiB: the search index has the words of its first 16 MiB alone | nothing to do; --search does not find what comes after |
 | `srhunwfal` | FAILED-UNWRITABLE-SEARCH | 1 | the search index could not be written (what was committed before it stands) | --index <archive> again; the reason says why |
 | `wchlimwrn` | WARNING-LIMIT-WATCH | 0 | a watch could not watch every folder (the system lets a user watch only so many): a change in the others is found by the regular pass, or with the next change elsewhere | raise fs.inotify.max_user_watches (sysctl), or --poll |
 | `wchnetnte` | NOTE-NETWORK-WATCH | 0 | the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass | nothing to do, or --poll for a pass every interval |

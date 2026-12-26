@@ -320,15 +320,26 @@ S::slftst(
                       b = tk("\xc3\x84rger GRO\xe1\xba\x9e na\xc3\xafve \xce\x95\xce\xbb\xce\xbb\xce\xb7\xce\xbd\xce\xb9\xce\xba\xce\xac \xd1\x81\xd0\xbb\xd0\xbe\xd0\xb2\xd0\xbe \xe6\x9d\xb1\xe4\xba\xac\xe9\x83\xbd"),
                       c = tk("ab\xff" "cd \xc0\xafxy \xed\xa0\x80zz e\xcc\x81t\xc3"),
                       d = tk(QByteArray(41, 'q') + " " + QByteArray(40, 'w') + " " + QByteArray(39, 'z'));
-        const bool ok = a == "hello|world|foo|bar|7|a1" && b == QString::fromUtf8("ärger|groß|naïve|ελληνικά|слово|東京都") && c == "ab|cd|xy|zz|ét"
+        const bool ok = a == "hello|world|foo|bar|7|a1" && b == QString::fromUtf8("ärger|groß|naïve|ελληνικά|слово|東京都") && c == QString::fromUtf8("ab|cd|xy|zz|\u00e9t")
                         && d == QString(40, 'w') + "|" + QString(39, 'z');
-        ck(ok, "the tokenizer: letters and digits of every script lower-cased, a combining mark kept in its word, datspc's length rule and stop words, invalid UTF-8 a space, runs past 40 dropped"
+        ck(ok, "the tokenizer: letters and digits of every script lower-cased, a combining mark kept in its word and the word composed (R1d), datspc's length rule and stop words, invalid UTF-8 a space, runs past 40 dropped"
                + (ok ? QString() : " [" + a + "] [" + b + "] [" + c + "] [" + d.left(30) + "]"));
         const QByteArray gz("\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x03text", 14), ctl = QByteArray("abc\x01\x02\x03", 6);
         const bool tx = txtis(reinterpret_cast<const quint8*>("hello\r\n\tthere\x1b[0m\n"), 18) && !txtis(reinterpret_cast<const quint8*>("a\0b"), 3)
                         && !txtis(reinterpret_cast<const quint8*>(gz.constData()), size_t(gz.size())) && !txtis(nullptr, 0)
                         && !txtis(reinterpret_cast<const quint8*>(ctl.constData()), size_t(ctl.size()));
         ck(tx, "the text test: text with tabs, CRLF and escapes taken; a NUL, a gzip's signature, empty and control bytes past 1% not");
+        // R1d: a word in either Unicode form is one word; UTF-16 with its mark is the text it says
+        const QString cq = QString::fromUtf8("caf\u00e9 \u00c5ngstr\u00f6m \ud55c\uad6d \u00e9");
+        const QByteArray cm = cq.toUtf8(), dc = cq.normalized(QString::NormalizationForm_D).toUtf8();
+        auto w16 = [](const QString& q, bool be) { std::vector<quint8> o{quint8(be ? 0xFE : 0xFF), quint8(be ? 0xFF : 0xFE)}; for (const QChar c : q) { const quint16 n = c.unicode(); o.push_back(quint8(be ? n >> 8 : n)); o.push_back(quint8(be ? n : n >> 8)); } return o; };
+        const QString line = QString::fromUtf8("A note: caf\u00e9, \U0001F600 zanzibar\r\n");
+        std::vector<quint8> le = w16(line, false), be = w16(line, true), u32{0xFF, 0xFE, 0, 0, 'a', 0, 0, 0}, bn{0xFF, 0xFE};
+        for (int k = 0; k < 4; ++k) for (int c = 0; c < 256; ++c) bn.push_back(quint8(c));
+        const dcw wl = dcwmak(le.data(), le.size()), wb = dcwmak(be.data(), be.size()), wn = dcwmak(bn.data(), bn.size());
+        const bool u = cm != dc && tk(cm) == tk(dc) && tk(cm) == QString::fromUtf8("caf\u00e9|\u00e5ngstr\u00f6m|\ud55c\uad6d") && tk("\xe2\x84\xabngstrom") == QString::fromUtf8("\u00e5ngstrom") && !wl.flg_ && wl.tf_ == wb.tf_ && wl.tf_.count("zanzibar") && wn.flg_ == 1
+                       && u16txt(le) == 1 && QString::fromUtf8(reinterpret_cast<const char*>(le.data()), qsizetype(le.size())) == line && u16txt(be) == 2 && u16txt(u32) == 0 && u16txt(bn) == 0;
+        ck(u, "R1d: a word composed and decomposed is one word (accents, the angstrom sign, Korean); UTF-16 with its mark, either order, is text, UTF-32 and noise after a mark are not" + (u ? QString() : " [" + tk(cm) + "] [" + tk(dc) + "]"));
     }
 
     // ---- The search segment ----

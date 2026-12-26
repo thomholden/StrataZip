@@ -254,6 +254,7 @@ inline constexpr ent all[] = {
     {"srhnewrfs", "a search segment is of a later version than this one reads", "update StrataZip; --index writes segments this version reads"},
     {"srholdnte", "files changed or added since the search index was brought up to date: their new words are not in it", "--index <archive> brings it up to date"},
     {"srholdwrn", "the write is done, but the search index was not brought up to date with it", "--index <archive> does it"},
+    {"srhprtnte", "a text file longer than 16 MiB: the search index has the words of its first 16 MiB alone", "nothing to do; --search does not find what comes after"},
     {"srhunwfal", "the search index could not be written (what was committed before it stands)", "--index <archive> again; the reason says why"},
     {"wchlimwrn", "a watch could not watch every folder (the system lets a user watch only so many): a change in the others is found by the regular pass, or with the next change elsewhere", "raise fs.inotify.max_user_watches (sysctl), or --poll"},
     {"wchnetnte", "the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass", "nothing to do, or --poll for a pass every interval"},

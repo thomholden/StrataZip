@@ -109,8 +109,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-        with:
-          sparse-checkout: .github/ci
       - uses: actions/download-artifact@v4
         with:
           name: stratazip-linux-x86_64
@@ -118,6 +116,8 @@ jobs:
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y ./stratazip_*_amd64.deb fuse3
       - name: The drive and the thread counts
         run: bash .github/ci/drive.sh stratazip
+      - name: The README's and the guide's commands print what they say
+        run: python3 -I tools/docrun.py "$(command -v stratazip)"
 
   install-test:
     # The .deb must install and run on every supported release, not only the one it was

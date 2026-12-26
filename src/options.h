@@ -111,7 +111,8 @@ inline constexpr cmd cmds[] = {
     {"WA", "--watch", "<folder> <archive>", "sync", "--sync on every change, at most every --commit-interval seconds (30)."},
     {"ST", "--status", "", "sync",
         "the folders this machine syncs, as it remembers them (~/.local/state/stratazip): the archive of each, how far it had come and when, "
-        "whether it stands so now (not there, another, gone back, further on), and why the last run did nothing, if it did."},
+        "whether it stands so now (not there, another, gone back, further on), why the last run did nothing, if it did, "
+        "and since when all of a long history was read and checked."},
     {"MG", "--merge", "<a> <b>", "sync", "b's changes since their common commit fused into a."},
     {"SV", "--serve", "<archive>", "sync", "the far side of a remote sync (stdin and stdout)."},
     {"K", "--keygen", "<name>", "locks and signatures", "a key set: <name>.key (secret, locked by a password) and <name>.pub (to share)."},

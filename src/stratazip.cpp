@@ -128,6 +128,7 @@
 #include "platform.h"                 // M1a: the platform (times, the durable sync, memory, this machine)
 #include "codes.h"                 // R1a: the codes
 #include "state.h"                 // what this machine remembers
+#include "trust.h"                 // and what it proved
 
 #include <QBuffer>
 #include <QElapsedTimer>
@@ -153,6 +154,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <csignal>
 #include <cstring>
 #include <cctype>
 #include <cerrno>
@@ -170,6 +172,7 @@
 #ifdef Q_OS_UNIX
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>
@@ -6266,6 +6269,19 @@ struct jwk {
 // a commit record is 93 bytes, written twice, one copy after the other.
 const qint64    cmtrln      = qint64(rechdr) + qint64(cmtlen);
 
+// a walk that goes on from what an earlier one proved (the jwk it left, the walk begins after its last commit), and
+// the slice of the old part it proves again: whole entries from rol on, round to the first, until owe bytes or ms milliseconds.
+struct jsl {
+    quint64                 rol     = 0;                // in: the entry the slice begins at; out: the next
+    quint64                 pos     = 0;                //   the bytes of it hashed already (a multiple of 64), and the hash's state after them: an entry can be of any size
+    std::array<quint32, 8>  hst     = {};
+    quint64                 owe     = 0;                // in: bytes to prove; out: what is left of them
+    bool                    lst     = false;            // the last entry proved first (another run of the machine)
+    quint64                 did     = 0;
+    bool                    rnd     = false;            // the slices came round to the first entry again
+    bool                    bad     = false;            // an old entry is not as it was: nothing the walk found is to be taken
+};
+
 // every place in [from, to) where a commit record's header could begin: raw length 0, coded
 // length 80, mode 0x7E (its CRC is checked by the caller). Nine fixed bytes, so in data that is
 // not a journal's they are as rare as nine random bytes.
@@ -6324,6 +6340,13 @@ covadd(QIODevice& in, const jwk& w, qint64 from, qint64 to, stratazip::cryprm::s
 std::atomic<quint64>    jstdmg{0};
 std::atomic<int>        jstcpb{0};
 
+// What a walk met, told.
+void
+jstnte(const jwk& w) {
+    if (w.dmg) { quint64 o = jstdmg.load(); while (o < w.dmg && !jstdmg.compare_exchange_weak(o, w.dmg)) {} }
+    if (w.cpb || w.rhb || w.sgd || !w.sgl.empty()) jstcpb += w.cpb + w.rhb + w.sgd + int(w.sgl.size());
+}
+
 // The walk ("opening an archive"). The base by its record headers to its end
 // record and the recovery record after it; then entry by entry: each must begin with a
 // segment header and end at a commit record whose CRC, number, back-link, length and
@@ -6338,7 +6361,7 @@ std::atomic<int>        jstcpb{0};
 // writer cuts. One found: the journal is damaged, and every commit after the stop is out of
 // reach until --repair or --salvage. Only the base can be an error.
 QString
-jwalk(QIODevice& in0, jwk& w) {
+jwalk(QIODevice& in0, jwk& w, jwk* old = nullptr, jsl* sl = nullptr) {
     std::optional<win> wn;
     QIODevice& in = win::on(wn, in0);                     //
     w = jwk();
@@ -6402,6 +6425,8 @@ jwalk(QIODevice& in0, jwk& w) {
         return 0;
     };
     qint64 bgs = 0;                                       // where the base's current group begins
+    if (old) { const qint64 ln = w.len; w = std::move(*old); w.len = ln; pos = w.bse; }   // the base as it was found
+    else {
     for (;;) {
         qint64 rn = 0;
         if (const int k = rcvat(pos, rn)) { if (k == 2) ++w.rhb; else if (hdr(pos, raw, enc, mod, crc)) rcvsee(pos, enc); bgs = pos; pos += rn; continue; }
@@ -6447,6 +6472,7 @@ jwalk(QIODevice& in0, jwk& w) {
         }
     }
     w.bse = w.end = pos;
+    }
     qint64 prv = w.eor;
     std::vector<quint8> b(size_t(1) << 20);
     // a commit record at q, whole and its CRC good (its 93 bytes in r).
@@ -6660,7 +6686,61 @@ jwalk(QIODevice& in0, jwk& w) {
     };
     qint64 lce = w.bse;                                   // the end of the last good commit's second copy (the base, before any)
     qint64 prr = !w.rrl.empty() ? w.rrl[0][0] : 0;        // the last unit's last recovery record, where the next entry's first group begins
-    for (quint64 num = 1;; ++num) {
+    if (old) {                                            // from the end of the last commit proved; the slice of the old part first
+        const size_t K = w.cmt.size();
+        const auto t0 = std::chrono::steady_clock::now();
+        const double mxt = stratazip::trs::bdg();
+        auto tmo = [&]() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() >= mxt; };
+        // An old entry, all the walk would ask of it: framed, hashed, both copies, its recovery record and what lies before it. Its
+        // hash from pos on; true with fin false where owe or the time ran out in the middle of it.
+        auto whl = [&](size_t k, quint64& at, std::array<quint32, 8>& hst, quint64* owe, bool& fin) {
+            const jcmt& c = w.cmt[k];
+            const qint64 es = w.est[k], bf = k ? cmtend(w.cmt[k - 1]) : w.bse;
+            fin = false;
+            if (frm(es, c.len_ ? c.at_ : -1) != c.at_ || rhe) return false;
+            stratazip::cryprm::sha256ctx hc = at ? stratazip::cryprm::sha256ctx(hst.data(), at) : stratazip::cryprm::sha256ctx();
+            quint64 p = 0, cnt = 0;                       // the place in the hashed bytes; those of this call
+            for (const auto& [a, n] : hr) {
+                if (p + quint64(n) <= at) { p += quint64(n); continue; }
+                qint64 off = at > p ? qint64(at - p) : 0;
+                p += quint64(n);
+                if (!in.seek(a + off)) return false;
+                for (qint64 left = n - off; left > 0;) {
+                    if (owe && at % 64 == 0 && at && (*owe == 0 || tmo())) { hc.mid(hst.data()); sl->did += cnt; return true; }
+                    qint64 t = std::min<qint64>(left, qint64(b.size()));
+                    if (owe) t = std::min(t, qint64(std::min<quint64>(quint64(b.size()), std::max<quint64>(*owe, 64)) + 63) / 64 * 64 - qint64(at % 64));   // to a whole block, as far as that can be
+                    const qint64 g = rdful(in, b.data(), t);
+                    if (g <= 0) return false;
+                    hc.add(b.data(), size_t(g));
+                    left -= g; at += quint64(g); cnt += quint64(g);
+                    if (owe) *owe -= std::min(*owe, quint64(g));
+                }
+            }
+            std::array<quint8, cmtrln> r1{}, r2{};
+            jcmt a, b2;
+            if (hc.fin() != c.sha_) return false;
+            if (!cmtrd(c.at_, a, &r1) || !cmtrd(c.at2_, b2, &r2) || r1 != r2 || a.num_ != c.num_ || a.prv_ != c.prv_ || a.len_ != c.len_ || a.sha_ != c.sha_) return false;
+            if (qint64 rn = 0; c.at2_ != c.at_ + cmtrln && (rcvat(c.at_ + cmtrln, rn) != 1 || c.at_ + cmtrln + rn != c.at2_)) return false;
+            if (es > bf) { const sar A = area(bf, es, true); if (A.dmd || !A.lost.empty()) return false; }
+            const quint64 rst = quint64(cmtend(c) - bf) - at;   // what of it is not hashed, but read or framed all the same
+            sl->did += cnt + rst;
+            if (owe) *owe -= std::min(*owe, rst);
+            fin = true; at = 0;
+            return true;
+        };
+        bool fin = false;
+        std::array<quint32, 8> hs{};
+        if (quint64 z = 0; sl->lst && !whl(K - 1, z, hs, nullptr, fin)) { sl->bad = true; return {}; }
+        if (sl->rol >= K) sl->rol = sl->pos = 0;
+        while (sl->owe > 0 && !tmo()) {
+            if (!whl(size_t(sl->rol), sl->pos, sl->hst, &sl->owe, fin)) { sl->bad = true; return {}; }
+            if (fin && (sl->rol = (sl->rol + 1) % K) == 0) sl->rnd = true;
+        }
+        prv = w.cmt.back().at_;
+        lce = w.end;
+        if (w.prr) prr = w.prr;
+    }
+    for (quint64 num = w.cmt.size() + 1;; ++num) {
         const qint64 a0 = w.end;
         sar A = area(a0, w.len, false);
         qint64 s = A.stop;
@@ -6912,9 +6992,193 @@ jwalk(QIODevice& in0, jwk& w) {
                 }
         }
     }
-    if (w.dmg) { quint64 o = jstdmg.load(); while (o < w.dmg && !jstdmg.compare_exchange_weak(o, w.dmg)) {} }
-    if (w.cpb || w.rhb || w.sgd || !w.sgl.empty()) jstcpb += w.cpb + w.rhb + w.sgd + int(w.sgl.size());
+    jstnte(w);
     return {};
+}
+
+// ---- trust ----
+// A walk that found nothing amiss, up to the end of its last commit (its second copy): what a later walk may go on from.
+bool
+jwkcln(const jwk& w) { return !w.cmt.empty() && !w.dmg && !w.cpb && !w.rhb && !w.sgd && w.sgl.empty() && !w.cpm; }
+
+// Where the archive is what a record says: its first bytes (the format, the properties with its id and its compactions), and the
+// base's end record, whose payload is the CRC-32 of all the base's data.
+QByteArray
+jwksig(QIODevice& in, qint64 eor) {
+    stratazip::cryprm::sha256ctx h;
+    std::vector<quint8> b(size_t(std::min<qint64>(4096, eor)) + rechdr + 16);
+    const qint64 n = std::min<qint64>(4096, eor);
+    if (eor < 10 || !in.seek(0) || rdful(in, b.data(), n) != n || !in.seek(eor) || rdful(in, b.data() + n, qint64(rechdr) + 16) != qint64(rechdr) + 16) return {};
+    h.add(b.data(), b.size());
+    const h256 o = h.fin();
+    return QByteArray(reinterpret_cast<const char*>(o.data()), 32);
+}
+
+const quint64   jwkver      = 1;                        // raised when a walk learns to ask more: what an earlier one proved is then proved again
+
+// The walk's findings up to its last commit. Places as steps, so that a commit takes some 45 bytes, 32 of them its hash.
+QByteArray
+jwkput(const jwk& w, const QByteArray& sig) {
+    std::vector<quint8> o;
+    auto z = [&](qint64 v) { pvput(o, (quint64(v) << 1) ^ quint64(v >> 63)); };
+    pvput(o, jwkver);
+    o.insert(o.end(), sig.begin(), sig.end());
+    pvput(o, quint64(w.fmt)); pvput(o, w.blkkib); pvput(o, w.flg); pvput(o, quint64(w.eor)); pvput(o, quint64(w.bse)); pvput(o, quint64(w.pct));
+    pvput(o, w.cmt.size());
+    qint64 e = w.bse, t = 0;
+    for (size_t i = 0; i < w.cmt.size(); ++i) {
+        const jcmt& c = w.cmt[i];
+        pvput(o, quint64(w.est[i] - e)); pvput(o, c.len_); pvput(o, quint64(c.at2_ - c.at_)); pvput(o, c.mbn_); pvput(o, c.dat_); z(c.tim_ - t);
+        o.insert(o.end(), c.sha_.begin(), c.sha_.end());
+        t = c.tim_; e = cmtend(c);
+    }
+    pvput(o, w.krc.size());
+    for (const auto& [a, n] : w.krc) { pvput(o, quint64(a)); pvput(o, n); }
+    pvput(o, w.slb.size());
+    for (const auto& [k, v] : w.slb) { o.insert(o.end(), k.begin(), k.end()); pvput(o, v.first); pvput(o, v.second); }
+    size_t ns = 0;
+    while (ns < w.sgr.size() && w.sgr[ns].at < e) ++ns;
+    pvput(o, ns);
+    for (size_t i = 0; i < ns; ++i) { pvput(o, quint64(w.sgr[i].at)); pvput(o, quint64(w.sgr[i].rd - w.sgr[i].at)); pvput(o, w.sgr[i].n); }
+    z(w.dga); z(w.dgs.at); z(w.dgs.rd); pvput(o, w.dgs.n);
+    pvput(o, w.rrl.size());
+    qint64 q = 0;
+    for (const auto& a : w.rrl) { z(a[0] - q); pvput(o, quint64(a[1] - a[0])); pvput(o, quint64(a[0] - a[2])); q = a[1]; }
+    pvput(o, quint64(w.lgl)); pvput(o, quint64(w.prr));
+    return QByteArray(reinterpret_cast<const char*>(o.data()), qsizetype(o.size()));
+}
+
+bool
+jwkget(const QByteArray& b, jwk& w, QByteArray& sig) {
+    const quint8* p = reinterpret_cast<const quint8*>(b.constData());
+    const size_t n = size_t(b.size());
+    size_t at = 0;
+    bool ok = true;
+    auto u = [&]() -> quint64 { quint64 v = 0; if (!pvget(p, n, at, v)) ok = false; return v; };
+    auto z = [&]() -> qint64 { const quint64 v = u(); return qint64(v >> 1) ^ -qint64(v & 1); };
+    auto raw = [&](size_t k) -> const quint8* { if (!ok || n - at < k) { ok = false; return nullptr; } const quint8* r = p + at; at += k; return r; };
+    w = jwk();
+    if (u() != jwkver || !ok) return false;
+    if (const quint8* r = raw(32)) sig = QByteArray(reinterpret_cast<const char*>(r), 32);
+    w.fmt = int(u()); w.blkkib = quint32(u()); w.flg = quint8(u()); w.eor = qint64(u()); w.bse = qint64(u()); w.pct = int(u());
+    const quint64 k = u();
+    if (!ok || !k || k > n / 38 + 1) return false;
+    w.cmt.reserve(size_t(k)); w.est.reserve(size_t(k)); w.sga.reserve(size_t(k) + 1);
+    qint64 e = w.bse, t = 0, pv = w.eor;
+    for (quint64 i = 0; i < k && ok; ++i) {
+        jcmt c;
+        const qint64 s = e + qint64(u());
+        c.num_ = i + 1; c.prv_ = pv; c.len_ = u(); c.at_ = s + qint64(c.len_); c.at2_ = c.at_ + qint64(u()); c.mbn_ = u(); c.dat_ = u(); c.tim_ = t + z();
+        if (const quint8* r = raw(32)) std::memcpy(c.sha_.data(), r, 32);
+        if (s < e || c.at_ < s || c.at2_ < c.at_ + cmtrln) return false;
+        w.sga.push_back({e, s}); w.est.push_back(s); w.cmt.push_back(c);
+        pv = c.at_; t = c.tim_; e = cmtend(c);
+    }
+    for (quint64 i = u(); i-- && ok;) { const qint64 a = qint64(u()); w.krc.push_back({a, quint32(u())}); }
+    for (quint64 i = u(); i-- && ok;) if (const quint8* r = raw(16)) { const quint64 a = u(); w.slb[QByteArray(reinterpret_cast<const char*>(r), 16)] = {a, u()}; }
+    for (quint64 i = u(); i-- && ok;) { jsg g; g.at = qint64(u()); g.rd = g.at + qint64(u()); g.n = quint32(u()); w.sgr.push_back(g); }
+    w.dga = z(); w.dgs.at = z(); w.dgs.rd = z(); w.dgs.n = quint32(u());
+    qint64 q = 0;
+    for (quint64 i = u(); i-- && ok;) { const qint64 a = q + z(), a1 = a + qint64(u()); w.rrl.push_back({a, a1, a - qint64(u())}); q = a1; }
+    w.lgl = qint64(u()); w.prr = qint64(u());
+    w.end = e;
+    // every place inside the part it speaks of, every length one a walk could have found
+    auto in = [&](qint64 a, qint64 l) { return a >= 10 && l >= 0 && a <= e && l <= e - a; };
+    for (const auto& [a, l] : w.krc) ok = ok && l < (1u << 20) && in(a, qint64(rechdr) + qint64(l));
+    for (const jsg& g : w.sgr) ok = ok && g.n < 65536 && in(g.at, 0) && in(g.rd, qint64(rechdr) + qint64(g.n));
+    for (const auto& a : w.rrl) ok = ok && in(a[0], a[1] - a[0]) && a[2] >= 0 && a[2] <= a[0];
+    return ok && at == n && in(w.eor, qint64(rechdr) + 16) && in(w.bse, 0) && w.eor < w.bse && w.lgl >= 0 && w.lgl <= e && w.prr >= 0 && w.prr <= e && (w.dga < 0 || in(w.dga, 0)) && (w.dgs.at < 0 || (w.dgs.n < 65536 && in(w.dgs.rd, qint64(rechdr) + qint64(w.dgs.n))));
+}
+
+// The archives this process has walked, for the commands that open one more than once: a file not changed since is walked no more
+// for a few seconds. (One changed within the last 50 ms of its walk is not kept: a file's time has a grain.)
+struct jwkm { std::shared_ptr<const jwk> w; quint64 dev = 0, ino = 0; qint64 siz = 0, mtm = 0, ctm = 0; std::chrono::steady_clock::time_point t; };
+std::mutex                                  jwkmtx;
+std::map<QByteArray, jwkm>                  jwkmem;
+
+QFile* arcfil(QIODevice& in);                              // the file under a window, where the whole of it is read (not --at); else none (below)
+
+// An open's walk: this process's own of the same file, or from where a record of it says it was proved, with the slice; else whole.
+// whl: neither is taken (an open that found the archive not as they say). tkn: one was, so an open that then fails is made again whole.
+QString
+jwkopn(QIODevice& in0, QIODevice& in, jwk& w, bool whl, bool& tkn) {
+    tkn = false;
+    stratazip::trs::last() = {};
+#ifdef Q_OS_UNIX
+    QFile* f = arcfil(in0);
+    struct stat st;
+    if (stratazip::tst::set("STRATAZIP_NOTRS") || !f || f->fileName().isEmpty() || f->handle() < 0 || ::fstat(f->handle(), &st) != 0 || !S_ISREG(st.st_mode)) return jwalk(in, w);
+    const QByteArray a = stratazip::stt::pth(f->fileName());
+    const qint64 mt = stratazip::plt::mtimns(st), ct = stratazip::plt::ctimns(st);
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!whl) {
+        std::lock_guard<std::mutex> l(jwkmtx);
+        const auto i = jwkmem.find(a);
+        if (i != jwkmem.end() && i->second.dev == quint64(st.st_dev) && i->second.ino == quint64(st.st_ino) && i->second.siz == qint64(st.st_size) && i->second.mtm == mt && i->second.ctm == ct
+            && t0 - i->second.t < std::chrono::seconds(5)) { w = *i->second.w; jstnte(w); tkn = stratazip::trs::last().mem = true; return {}; }
+    }
+    const qint64 wal = QDateTime::currentMSecsSinceEpoch() * 1000000, now = stratazip::trs::now();
+    stratazip::trs::rcd r;
+    const int mod = stratazip::trs::mod();
+    const bool kep = mod > 0 && !stratazip::trs::dir().isEmpty() && quint64(st.st_size) >= stratazip::trs::mnn();
+    bool upd = false;
+    qint64 pre = 0;                                       // what the record's journal came to
+    if (kep && mod == 2 && !whl && stratazip::trs::get(a, r)) {
+        jwk o;
+        QByteArray sig;
+        std::array<quint8, cmtrln> c1{}, c2{};
+        if (jwkget(r.bod, o, sig) && o.end <= qint64(st.st_size) && jwksig(in, o.eor) == sig
+            && in.seek(o.cmt.back().at_) && rdful(in, c1.data(), cmtrln) == cmtrln && in.seek(o.cmt.back().at2_) && rdful(in, c2.data(), cmtrln) == cmtrln && c1 == c2
+            && rd32(&c1[0]) == 0 && rd32(&c1[4]) == cmtlen && c1[8] == modcmt && stratazip::Archiver::crcclc(&c1[rechdr], cmtlen) == rd32(&c1[9])) {
+            jcmt c;
+            cmtget(&c1[rechdr], c);
+            const jcmt& k = o.cmt.back();
+            if (c.num_ == k.num_ && c.prv_ == k.prv_ && c.len_ == k.len_ && c.sha_ == k.sha_ && c.tim_ == k.tim_) {
+                // What is owed of the old part: all of it in seven days, by the time since the last open, and a slice whatever the time;
+                // the whole where the file was written in place (its time another, its size the same) or the clock went back.
+                const quint64 S = quint64(o.end - o.bse);
+                const qint64 dt = now - r.lst, D = stratazip::trs::day * stratazip::trs::dys * (stratazip::plt::cloud(a) > 0 ? 4 : 1);
+                quint64 owe = r.owe >= S || dt < 0 || dt >= D || (r.siz == qint64(st.st_size) && r.mtm != mt) ? S
+                            : std::min(S, r.owe + stratazip::trs::prn() + quint64(double(S) * (double(dt) / double(D))));
+                jsl sl;
+                sl.rol = r.rol; sl.pos = r.pos; sl.hst = r.hst; sl.owe = owe; sl.lst = r.bot != stratazip::trs::boot() || r.bot == QByteArray(16, '\0');
+                pre = o.end;
+                const size_t kn = o.cmt.size();
+                const QString e = jwalk(in, w, &o, &sl);
+                if (e.isEmpty() && !sl.bad) {
+                    tkn = upd = true;
+                    stratazip::trs::took(a);
+                    stratazip::trs::last() = {kn, sl.did, sl.owe, false};
+                    if (sl.rnd) { r.whl = std::max(r.whl, r.rnd); r.rnd = now; }   // every byte proved since this round began
+                    if (sl.did >= S) r.whl = now;
+                    if (sl.owe && stratazip::trs::say()) stratazip::trs::say()(f->fileName(), int(std::max<quint64>(1, sl.owe / std::max<quint64>(1, S / 100))));
+                    r.rol = sl.rol; r.pos = sl.pos; r.hst = sl.hst; r.owe = sl.owe; r.bot = stratazip::trs::boot();
+                } else r = stratazip::trs::rcd();
+            }
+        }
+    }
+    if (!upd) { const QString e = jwalk(in, w); if (!e.isEmpty()) return e; }
+    if (kep) {
+        const bool cln = jwkcln(w);
+        const qint64 e = cln ? cmtend(w.cmt.back()) : 0, s = cln ? e - w.bse : 0;
+        r.lst = now; r.siz = qint64(st.st_size); r.mtm = mt;
+        if (!cln || quint64(s) < stratazip::trs::mnn()) { if (!upd) stratazip::trs::drop(a); }
+        else if (!upd || e - pre >= std::max<qint64>(std::min<qint64>(qint64(1) << 20, qint64(stratazip::trs::mnn())), s / 16)) {
+            if (!upd) { r.rol = r.pos = r.owe = 0; r.whl = r.rnd = now; }
+            r.bot = stratazip::trs::boot(); r.arc = a;
+            if (const QByteArray sig = jwksig(in, w.eor); !sig.isEmpty()) { r.bod = jwkput(w, sig); stratazip::trs::put(r, true); }
+        } else stratazip::trs::put(r, false);
+    }
+    if (wal - mt > 50000000) {
+        std::lock_guard<std::mutex> l(jwkmtx);
+        if (jwkmem.size() > 3) jwkmem.clear();
+        jwkmem[a] = {std::make_shared<const jwk>(w), quint64(st.st_dev), quint64(st.st_ino), qint64(st.st_size), mt, ct, t0};
+    }
+    return {};
+#else
+    Q_UNUSED(in0); Q_UNUSED(whl);
+    return jwalk(in, w);
+#endif
 }
 
 // --salvage: while set (on the salvaging thread), a member an entry cannot apply is dropped
@@ -6932,7 +7196,8 @@ thread_local bool slvbad = false;
 // to a copy when they must keep the original.
 // (--log): while set (on the logging thread), every entry applied is told here first, with the
 // tree it applies to as it stands before it: the entry's index, whether it is the attic's.
-struct jlhk { std::function<void(const idxt&, const std::vector<jmbr>&)> f; long k = -1; bool atc = false; int lk = -1; };   // lk: an open lock's tree (the summary counts the plain tree only)
+struct jlhk { std::function<void(const idxt&, const std::vector<jmbr>&)> f; long k = -1; bool atc = false; int lk = -1; std::function<void()> z = nullptr; };   // lk: an open lock's tree (the summary counts the plain tree only)
+// z: the replay begins again (what was taken as proved was not as it was), so what was told is forgotten.
 thread_local jlhk* jlhook = nullptr;
 // while set (a reader's replay, idxjrn), the entry being applied: a tombstone for a path not in the
 // tree is taken as nothing there and named in idx::phn_. -1 (a writer checking its own entry): refused, as before.
@@ -8118,6 +8383,7 @@ stratazip::Archiver::idxjrn(
 // by entry and place. Every number checked before anything of it is used.
 namespace {
 thread_local bool ckpuse = false;                         // an open on this thread may start from a commit index (ckpon)
+thread_local bool trswhl = false;                         // an open on this thread that reads the whole journal, whatever was proved of it
 thread_local bool ckpvfy = false;                         // -v: every commit index checked against the whole replay
 thread_local const std::vector<quint8>* ckpovr = nullptr; // the tests' hook (ckptst): the newest commit index read as this instead
 [[maybe_unused]] const quint64 ckpver = 2;                              // 2 carries the chains; 1, the tree alone, still read
@@ -8650,7 +8916,9 @@ stratazip::Archiver::idxopn(
     jwk w;
     const auto topn0 = std::chrono::steady_clock::now();
     opnhsh = 0;
-    const QString we = jwalk(in, w);
+    bool tkn = false;                                     // part of the journal taken as an earlier walk left it
+    const QString we = jwkopn(in0, in, w, trswhl, tkn);
+    const stratazip::trs::sta tsa = stratazip::trs::last();
     const auto topn1 = std::chrono::steady_clock::now();
     if (!we.isEmpty()) { stratazip::cod::put(res, we); return res; }
     x.cmt_ = w.cmt; x.eor_ = w.eor; x.bse_ = w.bse; x.end_ = w.end; x.rcv_ = w.pct;
@@ -8718,7 +8986,7 @@ stratazip::Archiver::idxopn(
     if (x.prp_.has_ && x.prp_.hid_) { std::memcpy(x.aid_.data(), x.prp_.id_.data(), 16); x.hsa_ = true; }
     // from the newest commit index, where an open may (ckpon) and no lock is in the journal; one
     // this version cannot take, or an entry after it that does not apply to it, and the whole journal is replayed.
-    auto whole = [&]() { const bool o = ckpuse; ckpuse = false; const rsl r = idxopn(in, x); ckpuse = o; return r; };
+    auto whole = [&]() { const bool o = ckpuse, t = trswhl; ckpuse = false; trswhl = trswhl || tkn; if (jlhook) { if (jlhook->z) jlhook->z(); jlhook->k = -1; jlhook->lk = -1; jlhook->atc = false; } const rsl r = idxopn(in0, x); ckpuse = o; trswhl = t; return r; };
     size_t k0 = 0;
     if (ckpuse && w.krc.empty() && !stratazip::tst::set("STRATAZIP_NOCKP"))   // STRATAZIP_NOCKP, a test switch: the whole replay, to compare
         for (size_t k = w.cmt.size(); k-- > 1;) {
@@ -8744,14 +9012,15 @@ stratazip::Archiver::idxopn(
                 res.cod_ = "jrndmgfal"; stratazip::cod::put(res, QString("journal entry %1: its commit index (feature %2) is not the tree the entries before it give").arg(k + 1).arg(vv >= 2 ? 6 : 0)); return res; }
         }
         const QString je = idxjrn(in, x, w.est[k], w.cmt[k].at_, k, false);
-        if (!je.isEmpty()) { if (k0) return whole(); stratazip::cod::put(res, je); return res; }
+        if (!je.isEmpty()) { if (k0 || tkn) return whole(); stratazip::cod::put(res, je); return res; }
     }
     const auto topn2 = std::chrono::steady_clock::now();
     namfix(x);                                            // every commit's name, from the base's and the cells
     if (stratazip::tst::set("STRATAZIP_OPNTIME"))                     // a test switch: where an open's time goes, for measuring
-        QTextStream(stderr) << QString("open: %1 commit(s); the walk %2 ms (hashing %3 ms); the replay %4 ms of %5 commit(s), from the commit index in commit #%6\n")
+        QTextStream(stderr) << QString("open: %1 commit(s); the walk %2 ms (hashing %3 ms); the replay %4 ms of %5 commit(s), from the commit index in commit #%6; %7\n")
                                    .arg(w.cmt.size()).arg(std::chrono::duration<double, std::milli>(topn1 - topn0).count(), 0, 'f', 1).arg(opnhsh, 0, 'f', 1)
-                                   .arg(std::chrono::duration<double, std::milli>(topn2 - topn1).count(), 0, 'f', 1).arg(w.cmt.size() - x.ckk_).arg(x.ckk_ ? QString::number(x.ckk_ + 1) : QStringLiteral("none"));
+                                   .arg(std::chrono::duration<double, std::milli>(topn2 - topn1).count(), 0, 'f', 1).arg(w.cmt.size() - x.ckk_).arg(x.ckk_ ? QString::number(x.ckk_ + 1) : QStringLiteral("none"))
+                                   .arg(tsa.mem ? QStringLiteral("as this run walked it before") : tsa.tkn ? QString("%1 commit(s) taken as proved, %2 bytes of them proved again, %3 owed").arg(tsa.tkn).arg(tsa.did).arg(tsa.owe) : QStringLiteral("walked whole"));
     for (idx::ilk& L : x.lks_) {
         const QByteArray k(reinterpret_cast<const char*>(L.id_.data()), 16);
         if (fgd.count(k)) L.fgd_ = fgd[k];
@@ -8786,9 +9055,7 @@ stratazip::Archiver::idxopn(
             ++x.pnh_;
         }
     }
-    QIODevice* un = &win::off(in0);                         // the file itself, where the whole of it is read (not --at)
-    if (auto* l = dynamic_cast<lim*>(un); l && l->len() == l->dev().size()) un = &win::off(l->dev());
-    if (auto* f = qobject_cast<QFile*>(un); f && !f->fileName().isEmpty()) x.old_ = stratazip::stt::plcchk(f->fileName(), in, x);   //
+    if (auto* f = arcfil(in0); f && !f->fileName().isEmpty()) x.old_ = stratazip::stt::plcchk(f->fileName(), in, x);   //
     res.oky_ = true;
     return res;
 }
@@ -8861,6 +9128,15 @@ stratazip::Archiver::treedig(const idx& x) {
         }
     }
     return h.fin();
+}
+
+namespace {
+QFile*
+arcfil(QIODevice& in) {
+    QIODevice* un = &win::off(in);
+    if (auto* l = dynamic_cast<stratazip::Archiver::lim*>(un); l && l->len() == l->dev().size()) un = &win::off(l->dev());
+    return qobject_cast<QFile*>(un);
+}
 }
 
 struct stratazip::Archiver::rfx {
@@ -9582,7 +9858,8 @@ stratazip::Archiver::jrnwlk(
 ) const {
     rsl res;
     jwk w;
-    stratazip::cod::put(res, jwalk(in, w));
+    bool tkn = false;
+    stratazip::cod::put(res, jwkopn(in, in, w, false, tkn));    // as any open's
     cmt = w.cmt;
     end = w.end;
     res.oky_ = res.msg_.isEmpty();
@@ -11829,7 +12106,10 @@ stratazip::Archiver::arccmp(
     };
     {
         jlhook = &sh;
+        const bool tw = trswhl;
+        trswhl = true;                                    // what is dropped for good is read whole first
         const rsl r = (rng_ ? *this : k0).idxopn(f, x);
+        trswhl = tw;
         jlhook = nullptr;
         if (!r.oky_) { res.cod_ = r.cod_; stratazip::cod::put(res, arc + ": " + r.msg_); return res; }
         // compaction writes the new archive from what the walk reached; on a damaged journal
@@ -13488,7 +13768,23 @@ stratazip::Archiver::arcrep(
                 std::vector<quint8> tw(c.hd.size());
                 if (tws > 0 || (q + hl + ps + hl <= len && io.seek(q + hl + ps) && rdful(io, tw.data(), hl) == hl && tw == c.hd)) { c.rs = q - qint64(rechdr); c.par = q + hl; }
                 else if (tws < 0 || (q - ps - hl - qint64(rechdr) >= 10 && io.seek(q - ps - hl) && rdful(io, tw.data(), hl) == hl && tw == c.hd)) { c.rs = q - ps - hl - qint64(rechdr); c.par = q - ps; }
-                else continue;
+                else {
+                    // its twin is damaged beyond that (its magic, say): placed by what else says which of the two
+                    // this is, the record's header and the parity's own CRCs. It was passed over, so -v said "NEEDS REPAIR:
+                    // --repair makes it again" and --repair "no damage found", for ever.
+                    auto fit = [&](qint64 rs, qint64 par) {
+                        if (rs < 10 || par + ps > len) return 0;
+                        std::array<quint8, rechdr> r;
+                        int f = io.seek(rs) && rdful(io, r.data(), qint64(rechdr)) == qint64(rechdr) && rd32(&r[0]) == 0 && r[8] == modrcv && qint64(rd32(&r[4])) == hl + ps + hl;
+                        std::vector<quint8> pr(size_t(c.s));
+                        for (int j = 0; j < c.m; ++j) f += io.seek(par + j * qint64(c.s)) && rdful(io, pr.data(), qint64(c.s)) == qint64(c.s) && crcclc(pr.data(), c.s) == rd32(&c.hd[26 + size_t(c.k + j) * 4]);
+                        return f;
+                    };
+                    const qint64 r1 = q - qint64(rechdr), r2 = q - ps - hl - qint64(rechdr);
+                    const int f1 = fit(r1, q + hl), f2 = fit(r2, q - ps);
+                    if (f1 == f2) continue;
+                    c.rs = f1 > f2 ? r1 : r2; c.par = f1 > f2 ? q + hl : q - ps;
+                }
                 if (c.gst + c.glen > quint64(c.rs)) continue;     // a group before its record, always
             }
             if (c.par + ps > len || seen.count(c.rs)) continue;
@@ -14469,8 +14765,9 @@ stratazip::Archiver::crcclc(
     return xorkrn::crc32(dat, len, crc);                   // by carry-less multiplication where the processor has it
 }
 
-// The two ways of each XOR kernel against each other, and their speeds: the CRC by tables
-// and by carry-less multiplication, GF(256) by a table and by shuffles.
+// The two ways of each kernel against each other, and their speeds: SHA-256 plain and by the processor's instructions,
+// the CRC by tables and by carry-less multiplication (or ARM's own instruction), GF(256) by a table and by shuffles, and
+// the mixers' step in vectors and in plain C.
 bool
 stratazip::Archiver::krntst(
      QStringList&                                               out
@@ -14478,13 +14775,37 @@ stratazip::Archiver::krntst(
     std::vector<quint8> b(1 << 20);
     quint32 x = 20261021u;
     for (quint8& v : b) { x = x * 1664525u + 1013904223u; v = quint8(x >> 24); }
+    out << QString("this machine: SHA-256 by %1; %2").arg(QLatin1String(cryprm::sha256nm(cryprm::sha256one()))).arg(QLatin1String(xorkrn::xornam()));
+    bool sok = true;                                        //
+    for (size_t n = 0; n < 400 && sok; ++n) sok = cryprm::sha256(b.data() + n, n) == cryprm::sha256(b.data() + n, n, cryprm::sha256knl::kscl);
+    sok = sok && cryprm::sha256(b.data(), b.size()) == cryprm::sha256(b.data(), b.size(), cryprm::sha256knl::kscl);
+    out << QString("SHA-256: %1 the plain one on 401 lengths").arg(sok ? "equals" : "DIFFERS FROM");
+    bool mok = true;                                        // the mixers: the plain form is written here again
+    {
+        alignas(16) qint16 xi[64];
+        qint16 w1[64], w2[64];
+        auto sat = [](int v) { return qint16(std::clamp(v, -32768, 32767)); };
+        auto rd16 = [](const quint8* p) { return quint16(p[0] | p[1] << 8); };
+        for (int t = 0; t < 4000 && mok; ++t) {
+            const quint8* q = b.data() + size_t(t) * 257 % (b.size() - 300);
+            const int nx = 1 + t % 64, e = t % 5 ? qint16(rd16(q + 280)) : t % 2 ? 32767 : -32768;
+            for (int i = 0; i < 64; ++i) { xi[i] = i >= nx ? 0 : t % 7 ? qint16(rd16(q + 2 * i)) : q[i] & 1 ? 32767 : -32768; w1[i] = w2[i] = t % 11 ? qint16(rd16(q + 128 + 2 * i)) : q[128 + i] & 1 ? 32767 : -32768; }
+            quint32 dt = 0;
+            for (int i = 0; i < 64; i += 2) dt += quint32(qint32(quint32(qint32(xi[i]) * w1[i]) + quint32(qint32(xi[i + 1]) * w1[i + 1])) >> 8);
+            mok = smd::dot(xi, w1, nx) == std::clamp(qint32(dt) >> 6, -2047, 2047);
+            smd::trn(xi, w1, nx, e);
+            for (int i = 0; i < ((nx + 7) & ~7); ++i) w2[i] = sat(int(w2[i]) + (sat(((sat(2 * int(xi[i])) * e) >> 16) + 1) >> 1));
+            mok = mok && !std::memcmp(w1, w2, sizeof w1);
+        }
+    }
+    out << QString("the mixers' sums and steps: %1 the plain ones").arg(mok ? "equal" : "DIFFER FROM");
     bool ok = true;
     for (int t = 0; t < 2000 && ok; ++t) {                  // every length 0 to 300 and odd starts, and some long ones
         const size_t o = size_t(t % 13), n = t < 1500 ? size_t(t % 301) : size_t(t) * 389 % (b.size() - 16);
         const quint32 c0 = quint32(t) * 2654435761u;
         ok = crcclc(b.data() + o, n, c0) == xorkrn::crc32tab(b.data() + o, n, c0);
     }
-    out << QString("CRC-32: carry-less %1 the tables on 2,000 lengths and starts%2").arg(ok ? "equals" : "DIFFERS FROM").arg(xorkrn::clmavl() ? "" : " (no PCLMULQDQ here: tables both ways)");
+    out << QString("CRC-32: the fast way %1 the tables on 2,000 lengths and starts%2").arg(ok ? "equals" : "DIFFERS FROM").arg(xorkrn::clmavl() ? "" : " (no instruction for it here: tables both ways)");
     bool gok = true;
     for (int c = 0; c < 256 && gok; ++c) {
         std::vector<quint8> d1(1000, 0x5A), d2 = d1;
@@ -14501,9 +14822,11 @@ stratazip::Archiver::krntst(
     std::vector<quint8> d(b.size());
     const double gs = bst([&] { for (int r = 0; r < 16; ++r) gf::madscl(d.data(), b.data(), b.size(), quint8(0x8E + r)); });
     const double gv = bst([&] { for (int r = 0; r < 16; ++r) gf::mad(d.data(), b.data(), b.size(), quint8(0x8E + r)); });
-    out << QString("speed, MB/s: CRC-32 tables %1, carry-less %2 (%3x); GF(256) table %4, shuffles %5 (%6x)")
-               .arg(cs, 0, 'f', 0).arg(cc, 0, 'f', 0).arg(cc / cs, 0, 'f', 1).arg(gs, 0, 'f', 0).arg(gv, 0, 'f', 0).arg(gv / gs, 0, 'f', 1);
-    return ok && gok;
+    const double hs = bst([&] { for (int r = 0; r < 16; ++r) sink = sink + cryprm::sha256(b.data(), b.size(), cryprm::sha256knl::kscl)[0]; });
+    const double hv = bst([&] { for (int r = 0; r < 16; ++r) sink = sink + cryprm::sha256(b.data(), b.size())[0]; });
+    out << QString("speed, MB/s: CRC-32 tables %1, fast %2 (%3x); GF(256) table %4, shuffles %5 (%6x); SHA-256 plain %7, fast %8 (%9x)")
+               .arg(cs, 0, 'f', 0).arg(cc, 0, 'f', 0).arg(cc / cs, 0, 'f', 1).arg(gs, 0, 'f', 0).arg(gv, 0, 'f', 0).arg(gv / gs, 0, 'f', 1).arg(hs, 0, 'f', 0).arg(hv, 0, 'f', 0).arg(hv / hs, 0, 'f', 1);
+    return ok && gok && sok && mok;
 }
 
 // Bytewise derivative of order 1 or 2 at a stride. Its inverse is the running sum.
@@ -16573,6 +16896,7 @@ stratazip::Archiver::jrnlog(
             if (inu(j.m_.pth_)) g.pth_.push_back({w, j.m_.pth_});
         }
     };
+    h.z = [&]() { out.clear(); acc.clear(); del.clear(); };
     jlhook = &h;
     in.seek(0);
     const rsl r = idxopn(in, x);
@@ -16694,6 +17018,7 @@ stratazip::Archiver::jrnvrs(
             if (j.jk_ == jdel) fro.erase({h.lk, j.m_.pth_}); else fro[{h.lk, j.m_.pth_}] = h.k;
         }
     };
+    h.z = [&]() { out.clear(); fro.clear(); };
     jlhook = &h;
     in.seek(0);
     const rsl r = idxopn(in, x);
@@ -17290,6 +17615,41 @@ stratazip::Archiver::rbrun(const QString& tmp) const {
 // -v --quick: lab/wlk.py's walk (FORMAT.md alone), in the reader, with the recovery records' shard
 // CRCs added. Nothing is decoded: what a decoder alone can say (that the blocks make the files whose
 // SHA-256 the lists give) is said not checked.
+namespace {
+// A mapped file cut shorter while it is read (another program's truncate, a sync service writing it in place, a mount that fails) gives a
+// signal where a read gives an error: SIGBUS at the first page past its new end, and the program died without a word. While one of
+// these lives that page is made one of zeros, and noted; what was read is then told as cut short. One at a time in a process.
+struct busgrd {
+#ifdef Q_OS_UNIX
+    static inline std::atomic<const quint8*> beg_{nullptr}, end_{nullptr};
+    static inline std::atomic<bool> hit_{false};
+    static inline struct sigaction old_{};
+    static inline std::mutex one_;
+    std::lock_guard<std::mutex> l_{one_};
+    bool on_ = false;
+    static void hnd(int s, siginfo_t* i, void*) {
+        const quint8* a = static_cast<const quint8*>(i->si_addr);
+        const long pg = 4096 > ::sysconf(_SC_PAGESIZE) ? 4096 : ::sysconf(_SC_PAGESIZE);
+        if (a >= beg_.load() && a < end_.load()) {
+            void* p = reinterpret_cast<void*>(reinterpret_cast<std::uintptr_t>(a) / std::uintptr_t(pg) * std::uintptr_t(pg));
+            if (::mmap(p, size_t(pg), PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != MAP_FAILED) { hit_.store(true); return; }
+        }
+        ::sigaction(s, &old_, nullptr);                   // not ours: as it would have been, when it comes again
+    }
+    busgrd(const quint8* b, qint64 n) {
+        beg_ = b; end_ = b + n; hit_ = false;
+        struct sigaction a{};
+        a.sa_sigaction = hnd; a.sa_flags = SA_SIGINFO; ::sigemptyset(&a.sa_mask);
+        on_ = ::sigaction(SIGBUS, &a, &old_) == 0;
+    }
+    ~busgrd() { if (on_) ::sigaction(SIGBUS, &old_, nullptr); beg_ = end_ = nullptr; }
+    bool cut() const { return hit_.load(); }
+#else
+    busgrd(const quint8*, qint64) {}
+    bool cut() const { return false; }
+#endif
+};
+}
 stratazip::Archiver::rsl
 stratazip::Archiver::arcqck(
      QIODevice&                                                 in
@@ -17298,13 +17658,32 @@ stratazip::Archiver::arcqck(
     ,QStringList&                                               nck
 ) {
     rsl res;
+    const qint64 n = in.size();
+    auto* fd = qobject_cast<QFileDevice*>(&in);
+    if (uchar* m = fd ? fd->map(0, n) : nullptr) {
+        busgrd g(m, n);
+        res = arcqkb(in, m, n, out, vrd, nck);
+        fd->unmap(m);
+        if (g.cut()) { res = rsl(); res.cod_ = "arctrnfal"; res.msg_ = "the archive was cut shorter while it was read (or the disk or mount it is on failed)"; }
+        return res;
+    }
+    if (!in.seek(0)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read"; return res; }
+    const QByteArray own = in.readAll();
+    return arcqkb(in, reinterpret_cast<const quint8*>(own.constData()), own.size(), out, vrd, nck);
+}
+
+stratazip::Archiver::rsl
+stratazip::Archiver::arcqkb(
+     QIODevice&                                                 in
+    ,const quint8*                                              b
+    ,qint64                                                     n
+    ,QStringList&                                               out
+    ,int&                                                       vrd
+    ,QStringList&                                               nck
+) {
+    rsl res;
     vrd = 1;
     out.clear(); nck.clear();
-    QByteArray own;
-    const uchar* b = nullptr;
-    qint64 n = in.size();
-    if (QFileDevice* fd = qobject_cast<QFileDevice*>(&in)) b = fd->map(0, n);
-    if (!b) { if (!in.seek(0)) { res.cod_ = "arcunrfal"; res.msg_ = "cannot read"; return res; } own = in.readAll(); b = reinterpret_cast<const uchar*>(own.constData()); n = own.size(); }
     auto u32 = [&](qint64 a) { return quint32(b[a]) | quint32(b[a + 1]) << 8 | quint32(b[a + 2]) << 16 | quint32(b[a + 3]) << 24; };
     auto u64 = [&](qint64 a) { return quint64(u32(a)) | quint64(u32(a + 4)) << 32; };
     auto crc = [&](qint64 a, qint64 l) { return crcclc(b + a, size_t(l)); };

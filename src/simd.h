@@ -7,7 +7,7 @@
 // see the LICENSE file. A commercial licence is also offered: see COMMERCIAL.md.
 //
 // simd.h: the mixers' dot product and training step (cm9, cm10 and the v11 coder's two
-// mixers, one code in four places before), in SSE2 where the machine has it and in plain C everywhere
+// mixers, one code in four places before), in SSE2 or NEON where the machine has it and in plain C everywhere
 // else, to the same bits (ARM64 decodes the golden set to the same bytes). The plain form is
 // each instruction's own definition: madd's two 16-bit products summed with 32-bit wraparound, mulhi's
 // high half, the saturating 16-bit adds, and the four lanes' sum, which wraps the same in any order.
@@ -19,6 +19,9 @@
 #if defined(__SSE2__) && !defined(STRATAZIP_NOSIMD)
 #include <emmintrin.h>
 #define STRATAZIP_SSE2 1
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__ARM_BIG_ENDIAN) && !defined(STRATAZIP_NOSIMD)
+#include <arm_neon.h>
+#define STRATAZIP_SMD_NEON 1                                    // every 64-bit ARM has it
 #endif
 
 namespace stratazip::smd {
@@ -35,6 +38,13 @@ inline int dot(const qint16* x, const qint16* w, int nx) {
     s = _mm_add_epi32(s, _mm_srli_si128(s, 8));
     s = _mm_add_epi32(s, _mm_srli_si128(s, 4));
     return std::clamp(_mm_cvtsi128_si32(s) >> 6, -2047, 2047);
+#elif defined(STRATAZIP_SMD_NEON)
+    int32x4_t s = vdupq_n_s32(0);
+    for (int i = 0; i < m; i += 8) {
+        const int16x8_t a = vld1q_s16(x + i), b = vld1q_s16(w + i);
+        s = vsraq_n_s32(s, vpaddq_s32(vmull_s16(vget_low_s16(a), vget_low_s16(b)), vmull_high_s16(a, b)), 8);   // madd: each pair's products summed, wrapping
+    }
+    return std::clamp(vaddvq_s32(s) >> 6, -2047, 2047);
 #else
     std::uint32_t s = 0;
     for (int i = 0; i < m; i += 2) {
@@ -57,6 +67,14 @@ inline void trn(const qint16* x, qint16* w, int nx, int err) {
         t = _mm_srai_epi16(_mm_adds_epi16(t, one), 1);
         __m128i* wv = reinterpret_cast<__m128i*>(w + i);
         _mm_storeu_si128(wv, _mm_adds_epi16(_mm_loadu_si128(wv), t));
+    }
+#elif defined(STRATAZIP_SMD_NEON)
+    const int16x8_t e = vdupq_n_s16(qint16(err)), one = vdupq_n_s16(1);
+    for (int i = 0; i < m; i += 8) {
+        const int16x8_t x0 = vld1q_s16(x + i), xi = vqaddq_s16(x0, x0);
+        int16x8_t t = vuzp2q_s16(vreinterpretq_s16_s32(vmull_s16(vget_low_s16(xi), vget_low_s16(e))), vreinterpretq_s16_s32(vmull_high_s16(xi, e)));   // mulhi: the high halves
+        t = vshrq_n_s16(vqaddq_s16(t, one), 1);
+        vst1q_s16(w + i, vqaddq_s16(vld1q_s16(w + i), t));
     }
 #else
     auto sat = [](int v) { return std::int16_t(std::clamp(v, -32768, 32767)); };

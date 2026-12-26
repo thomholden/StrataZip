@@ -6,7 +6,7 @@
 // as published by the Free Software Foundation. It is distributed WITHOUT ANY WARRANTY;
 // see the LICENSE file. A commercial licence is also offered: see COMMERCIAL.md.
 //
-// the cryptography library: SHA-256 on three kernels. See the header.
+// the cryptography library: SHA-256 on its kernels. See the header.
 
 #include "sha256.h"
 
@@ -17,6 +17,22 @@
 #if (defined(__x86_64__) || defined(__i386__)) && !defined(STRATAZIP_NOSIMD)
 #define STRATAZIP_SHA_X86 1
 #include <immintrin.h>
+#endif
+// v04: ARMv8's own (not with STRATAZIP_NOSIMD). A processor of 64 bits may lack them, so they are asked for at run time; Apple's all
+// have them. A compiler told to build for a processor that has them (Apple's is) needs no attribute, and GCC and clang spell it apart.
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(__ARM_BIG_ENDIAN) && !defined(STRATAZIP_NOSIMD)
+#define STRATAZIP_SHA_ARM 1
+#include <arm_neon.h>
+#if defined(__ARM_FEATURE_SHA2)
+#define STRATAZIP_SHA_ARMT
+#elif defined(__clang__)
+#define STRATAZIP_SHA_ARMT __attribute__((target("sha2")))
+#else
+#define STRATAZIP_SHA_ARMT __attribute__((target("+sha2")))
+#endif
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 #endif
 #include <vector>
 
@@ -164,6 +180,43 @@ hasni() {
 }
 bool hasavx2() { __builtin_cpu_init(); return __builtin_cpu_supports("avx2"); }
 bool hasavx512() { __builtin_cpu_init(); return __builtin_cpu_supports("avx512f"); }
+#elif defined(STRATAZIP_SHA_ARM)
+// ARMv8: the state as the standard has it, ABCD and EFGH; SHA256H and SHA256H2 do four rounds between them, and SHA256SU0 and
+// SU1 extend the schedule four words at a time.
+STRATAZIP_SHA_ARMT void
+cmpni(u32 st[8], const std::uint8_t* d, std::size_t nb) {
+    const u32* K = C().K;
+    uint32x4_t s0 = vld1q_u32(st), s1 = vld1q_u32(st + 4);
+    for (; nb; --nb, d += 64) {
+        const uint32x4_t a0 = s0, e0 = s1;
+        uint32x4_t m[4];
+#pragma GCC unroll 16
+        for (int g = 0; g < 16; ++g) {
+            uint32x4_t& w = m[g & 3];
+            if (g < 4) w = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(d + 16 * g)));
+            else w = vsha256su1q_u32(vsha256su0q_u32(w, m[(g + 1) & 3]), m[(g + 2) & 3], m[(g + 3) & 3]);
+            const uint32x4_t k = vaddq_u32(w, vld1q_u32(K + 4 * g)), t = s0;
+            s0 = vsha256hq_u32(s0, s1, k);
+            s1 = vsha256h2q_u32(s1, t, k);
+        }
+        s0 = vaddq_u32(s0, a0);
+        s1 = vaddq_u32(s1, e0);
+    }
+    vst1q_u32(st, s0);
+    vst1q_u32(st + 4, s1);
+}
+bool
+hasni() {
+#if defined(__APPLE__) || defined(__ARM_FEATURE_SHA2)
+    return true;
+#elif defined(__linux__)
+    return (getauxval(AT_HWCAP) & (1UL << 6)) != 0;             // HWCAP_SHA2
+#else
+    return false;
+#endif
+}
+bool hasavx2() { return false; }
+bool hasavx512() { return false; }
 #else
 void cmpni(u32 st[8], const std::uint8_t* d, std::size_t nb) { cmpscl0(st, d, nb); }   // never chosen: hasni() is false
 bool hasni() { return false; }
@@ -307,7 +360,11 @@ sha256nm(
     switch (k) {
     case sha256knl::kbest: return "best";
     case sha256knl::kscl: return "scalar";
+#ifdef STRATAZIP_SHA_ARM
+    case sha256knl::kni: return "armv8-sha2";
+#else
     case sha256knl::kni: return "sha-ni";
+#endif
     case sha256knl::kl8: return "avx2x8";
     case sha256knl::kl16: return "avx512x16";
     }
@@ -344,6 +401,23 @@ sha256ctx::sha256ctx(
      sha256knl                                                  k
 ) : len_(0), bl_(0), knl_(k) {
     std::memcpy(st_, C().IV, sizeof st_);
+}
+
+sha256ctx::sha256ctx(
+     const std::uint32_t                                        st[8]
+    ,std::uint64_t                                              len
+    ,sha256knl                                                  k
+) : len_(len), bl_(0), knl_(k) {
+    std::memcpy(st_, st, sizeof st_);
+}
+
+bool
+sha256ctx::mid(
+     std::uint32_t                                              st[8]
+) const {
+    if (bl_) return false;
+    std::memcpy(st, st_, sizeof st_);
+    return true;
 }
 
 void

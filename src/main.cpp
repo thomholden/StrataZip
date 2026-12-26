@@ -148,6 +148,7 @@ static QString spcdev(quint64 d) { return QString::number(d); }
 #include "shards.h"
 #include "table.h"                 // R1a-2: a listing as a table
 #include "where.h"                 // --where
+#include "trust.h"                 // what an open takes as proved
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -2528,26 +2529,31 @@ private:
         // R1a-3 (the ninth pass, item 3): the top folder is no member and has no time of its own: the last commit's, or the archive's (it read 1969)
         if (!nds_[1].mtm) nds_[1].mtm = nds_[1].atm = nds_[1].ctm = x_.cmt_.empty() ? x_.prp_.tim_ : x_.cmt_.back().tim_;
         std::set<std::uint64_t> keep;
-        std::map<std::pair<int, quint64>, std::uint64_t> hgr;   // a hard link's group (tree, id) -> its node
+        // a hard link's group (tree, id) -> its node, and that name's member. A name is that file while it is the same still, as
+        // -d has it (hlks): its bytes, mode and time. After a merge one name can have the mode of one side and the group of the other;
+        // the drive gave it the first name's mode, a private file's among them (the test machine story 29638736).
+        std::map<std::pair<int, quint64>, std::pair<std::uint64_t, size_t>> hgr;
         for (const auto& [p, i] : x_.byp_) {
             const Z::ient& e = x_.ent_[i];
             const int T = trkof(p, i);
             std::uint64_t id = slot(p, e.m_.knd_, T, old, keep);
             if (!id) continue;
+            bool alone = false;                             // of a group in the archive, and not the same file any more
             if (e.m_.knd_ == Z::mfil && e.m_.hln_) {
                 const auto g = hgr.find({T, e.m_.hln_});
-                if (g != hgr.end()) {                           // another name of a node made already: it points there
+                const Z::mbr* o = g == hgr.end() ? nullptr : &x_.ent_[g->second.second].m_;
+                if (o && o->sha_ == e.m_.sha_ && o->siz_ == e.m_.siz_ && o->mod_ == e.m_.mod_ && o->mtm_ == e.m_.mtm_) {   // another name of a node made already: it points there
                     nod& f = nds_[id];
-                    nds_[f.par].kid[f.nam] = g->second;
+                    nds_[f.par].kid[f.nam] = g->second.first;
                     f.liv = false; f.kid.clear(); keep.erase(id);
-                    nds_[g->second].cps.insert(p);
+                    nds_[g->second.first].cps.insert(p);
                     continue;
                 }
-                hgr[{T, e.m_.hln_}] = id;
+                if (o) alone = true; else hgr[{T, e.m_.hln_}] = {id, size_t(i)};
             }
             nod& n = nds_[id];
             n.knd = e.m_.knd_; n.mod = e.m_.mod_; n.mtm = n.atm = n.ctm = e.m_.mtm_; n.lnk = e.m_.lnk_;
-            n.own = e.m_.own_; n.uid = e.m_.uid_; n.gid = e.m_.gid_; n.hid = e.m_.knd_ == Z::mfil ? e.m_.hln_ : 0;
+            n.own = e.m_.own_; n.uid = e.m_.uid_; n.gid = e.m_.gid_; n.hid = e.m_.knd_ == Z::mfil && !alone ? e.m_.hln_ : 0;
             n.cps.clear(); n.cps.insert(p); n.spc = e.m_.spc_; n.dev = e.m_.dev_;
             n.cmt = true; n.cpt = p; n.dty = false; n.trk = n.ctr = T; n.imp = false; n.gon = false;
             n.hb = false; n.bse = Z::ient(); n.bsz = n.siz = 0;
@@ -8003,6 +8009,7 @@ int
 main(int argc, char* argv[]) {
     stratazip::Archiver::jstclr();
     int rc = mainrun(argc, argv);
+    if ((rc != 0 && rc != 2 && rc != 4) || !mnds().empty()) stratazip::trs::frgt();   // a failure, or damage: the next open reads the whole journal
     for (const QString& a : stratazip::stt::wrt()) stratazip::stt::plcput(a);   // the archives written to, as they stand now
     // R1a-2: what a command prints is its result: where standard output refuses it (a full disk), the command
     // failed, whichever it was (--list, --sums, --log and --info ended 0 with their lines lost).
@@ -8607,6 +8614,16 @@ mainrun(int argc, char* argv[]) {
     // R1a-2: the tables: --jsonl and --csv go with the listings alone; --json is the one document of a command that has one.
     // an older copy than this machine left at the path: a reader is told (once), a writer refuses unless it is meant
     stratazip::stt::acc() = so.new_ || so.old_;
+    // a journal of some length proved once and then by slices, for the commands that read the archive's present or its past and
+    // those that add to it. The others read it whole: what they say of its health, sign, mend or drop is of all of it.
+    static const QStringList trs = {"d", "g", "L", "S", "D", "LG", "VR", "M", "SY", "WA", "ST", "SV", "Y", "SR", "SM", "IX"};
+    stratazip::trs::mod() = mod == "t" ? 0 : trs.contains(mod) ? 2 : 1;
+    stratazip::trs::say() = [&, tld = std::make_shared<std::set<QString>>()](const QString& a, int pct) {
+        if (tld->insert(a).second) sayout(err, "jrnprtnte", QString("%1: %2% of its older commits is due to be read again (all of them are, every %3 days); each command goes on with it, a second at most, and -v reads all of it").arg(a).arg(pct).arg(stratazip::trs::dys));
+    };
+    // and the commands that ask only for the present open from the newest commit index at every open, not in their last alone
+    std::optional<Zc::ckpon> pre;
+    if (static const QStringList now = {"L", "S", "D", "d", "g", "SR", "SM"}; now.contains(mod)) pre.emplace();
     if (static const QStringList rd = {"d", "g", "L", "v", "S", "SR", "SM", "D", "i", "LG", "VR", "x", "SAL", "c", "Y", "V"}; rd.contains(mod) || (mod == "M" && !mo.rw))
         stratazip::stt::say() = [&](const QString& t) { sayout(err, "cmtoldwrn", t + ": what is read here is that copy's"); };
     // what this run's commits say of themselves; the author and the agent from the environment where not given
@@ -9348,13 +9365,14 @@ mainrun(int argc, char* argv[]) {
     if (mod == "ST") {
         if (!pos.isEmpty()) return say("cmdargusg", "--status takes no arguments: " + gvn());
         const auto v = stratazip::Sync::memlst(zip);
+        const auto prv = [](const QByteArray& a) -> qint64 { stratazip::trs::rcd r; return stratazip::trs::get(a, r) ? r.whl : 0; };   // since when all of a long journal was proved
         if (tbf) {
             QFile so2;
             opn(so2, stdout, QIODevice::WriteOnly);
-            stratazip::tab::wrt w(so2, tbf, {"folder", "archive", "state", "commit", "time", "error", "error_time", "escaped"}, true);
+            stratazip::tab::wrt w(so2, tbf, {"folder", "archive", "state", "commit", "time", "error", "error_time", "proved", "escaped"}, true);
             for (const auto& m : v)
                 w.row({stratazip::tab::nam(m.p_.dir), stratazip::tab::nam(m.p_.arc), stratazip::tab::txt(m.st_), stratazip::tab::num(m.cmt_), stratazip::tab::txt(stratazip::tab::tim(m.p_.tim)),
-                       m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(m.p_.err), m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(stratazip::tab::tim(m.p_.ert))});
+                       m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(m.p_.err), m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(stratazip::tab::tim(m.p_.ert)), prv(m.p_.arc) ? stratazip::tab::txt(stratazip::tab::tim(prv(m.p_.arc))) : stratazip::tab::val()});
             return 0;
         }
         if (v.empty()) { out << (stratazip::stt::dir().isEmpty() ? QStringLiteral("no folder is remembered: STRATAZIP_STATE=off") : "no folder is remembered in " + stratazip::stt::dir()) << "\n"; return 0; }
@@ -9362,6 +9380,7 @@ mainrun(int argc, char* argv[]) {
         for (const auto& m : v) {
             out << stratazip::Archiver::escnam(m.p_.dir) << "\n  " << stratazip::Archiver::escnam(m.p_.arc) << ": " << m.st_ << "\n  last synced " << day(m.p_.tim) << ", at commit #" << m.p_.cmt
                 << (m.cmt_ != m.p_.cmt ? QString(" (at #%1 now)").arg(m.cmt_) : QString()) << "\n";
+            if (const qint64 t = prv(m.p_.arc)) out << "  every commit read and checked since " << day(t) << "\n";
             if (!m.p_.err.isEmpty()) out << "  the last run did nothing, " << day(m.p_.ert) << ": " << QString::fromUtf8(m.p_.err) << "\n";
         }
         return 0;

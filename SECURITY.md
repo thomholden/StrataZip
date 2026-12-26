@@ -103,6 +103,11 @@ their paths, the archive's id, its last commit's hash and each writer's commit c
 that is sealed, in `~/.cache/stratazip`. Both are readable by their user alone. The first is how a sync
 refuses an older copy of its archive, or another one, put at its path. It is a guard against mishaps, not
 against someone who can write the archive: that is what a signature and `--expect-commit` are for.
+For an archive opened here with 4 MiB of commits or more, the same folder also keeps where each commit lies, its
+time, its hash and the ids of its locks, so that a command need not read all of them again; they are, in slices, within
+seven days. These records are not signed. Someone who can write them can already act as this user; with them they could
+keep damage in an old commit from being noticed, or have `--log` show another time, but not have a file read
+as anything but what its CRCs and SHA-256 allow. `-v`, `--verify-sig` and `--sign` do not use them.
 
 **The test switches**: the self-test exercises unusual cases (a variant turned off, an id held
 fixed) through `STRATAZIP_` environment variables. A release build reads them only inside a self-test

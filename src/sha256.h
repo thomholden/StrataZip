@@ -12,11 +12,16 @@
 // processor's SHA instructions. This file has those instructions too, and a second fast
 // path for many messages at once, which libcrypto has not.
 //
+// v04 (the file is v03's, which stays as it was): ARMv8's SHA-256 instructions, and a
+// hash's state taken out and gone on from in another run (mid, and the constructor from it). It takes v03's place in a build:
+// the names are the same, so a program has one or the other.
+//
 // Three kernels for the compression function, all checked against each other and the
 // standard's vectors:
 //
 //   - scalar: the standard's text, for any processor;
-//   - SHA-NI: the processor's SHA-256 instructions, one message at a time;
+//   - the processor's own SHA-256 instructions, one message at a time: SHA-NI on x86-64,
+//     SHA256H and its companions on ARMv8 (Apple's processors, and most others of 64 bits);
 //   - lanes: 8 messages side by side in AVX2, or 16 in AVX-512. Each lane is a message
 //     of its own, at its own length, refilled as soon as it finishes: the egalitarian
 //     view in silicon, as finmng's mining kernels are, but for messages that differ.
@@ -28,7 +33,7 @@
 //
 //   sha256 SHA-256: the streaming hash (sha256ctx) and one-shot (sha256)
 //   cmp   the compression function, one 64-byte block into the 8-word state
-//   knl   kernel: scalar, SHA-NI, or lanes (AVX2 8, AVX-512 16)
+//   knl   kernel: scalar, the processor's instructions (ni), or lanes (AVX2 8, AVX-512 16)
 //   lns   lanes: independent messages hashed side by side in one vector
 //   mny   many: a batch of messages, each its own length, hashed through the lanes
 
@@ -47,7 +52,7 @@ using h256 = std::array<std::uint8_t, 32>;
 enum class                                          sha256knl : std::uint8_t {
      kbest                                          = 0         // the fastest this processor has
     ,kscl                                           = 1         // scalar
-    ,kni                                            = 2         // SHA-NI
+    ,kni                                            = 2         // the processor's own: SHA-NI, or ARMv8's
     ,kl8                                            = 3         // AVX2, 8 lanes (many only)
     ,kl16                                           = 4         // AVX-512, 16 lanes (many only)
 };
@@ -63,6 +68,16 @@ public:
         ,std::size_t                                                n
     );
     h256                                            fin();      // the digest; the context is then reset
+    // The state after len bytes, a whole number of 64-byte blocks (false: it is not at one), and a hash that goes on from one.
+    // A state that is not right gives a digest that is not: it is checked as any digest is.
+    bool                                            mid(
+         std::uint32_t                                              st[8]
+    ) const;
+                                                    sha256ctx(
+         const std::uint32_t                                        st[8]
+        ,std::uint64_t                                              len
+        ,sha256knl                                                  k           = sha256knl::kbest
+    );
 private:
     std::uint32_t                                              st_[8];
     std::uint8_t                                               buf_[64];
@@ -103,7 +118,7 @@ sha256mnyst(
     ,sha256knl                                                  k           = sha256knl::kbest
 );
 
-// The compression of nb blocks into st, on one kernel (scalar or SHA-NI).
+// The compression of nb blocks into st, on one kernel (scalar, or the processor's own).
 void
 sha256cmp(
      std::uint32_t                                              st[8]

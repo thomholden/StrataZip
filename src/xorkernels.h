@@ -6,6 +6,9 @@
 // as published by the Free Software Foundation. It is distributed WITHOUT ANY WARRANTY;
 // see the LICENSE file. A commercial licence is also offered: see COMMERCIAL.md.
 //
+// (v11,v07's file, which stays as it was, with ARMv8's CRC-32 instructions and its byte
+// table lookup. The names are the same, so a program has one or the other.)
+//
 // The XOR kernels: the arithmetic of GF(2) and GF(256), where addition is XOR, done the
 // fast way and kept beside the plain way it is checked against. Separated from StrataZip
 // v07 as a core any component can use, as the cryptography library's SHA-256 is: medvid's per-frame
@@ -18,10 +21,10 @@
 //     fixed polynomial. Polynomials over GF(2) multiply by AND and add by XOR with no
 //     carries; the processor's carry-less multiply (PCLMULQDQ) does 64 x 64 bits of it
 //     in one instruction, folding 64 bytes a step (Gopal et al., Intel, 2009, with the
-//     constants zlib uses).
+//     constants zlib uses). ARMv8 has this very remainder as an instruction, eight bytes at a time.
 //   - GF(256) multiply-add, the step of Reed-Solomon coding: in GF(256) addition is XOR,
 //     so c * b = c * (low half of b) XOR c * (high half), two 16-entry tables that one
-//     SSSE3 shuffle reads sixteen at a time.
+//     SSSE3 shuffle reads sixteen at a time, or NEON's table lookup.
 //
 // Plain C++ and the processor's intrinsics; no Qt. Definitions:
 //
@@ -43,7 +46,7 @@ namespace stratazip {
 namespace xorkrn {
 
 // CRC-32 (IEEE 802.3, zlib's), continued from crc (0 to start): by carry-less
-// multiplication where the processor has it, else by tables.
+// multiplication, or its own instruction, where the processor has one, else by tables.
 std::uint32_t
 crc32(
      const std::uint8_t*                                        dat
@@ -84,9 +87,13 @@ gf256madtab(
     ,std::uint8_t                                               c
 );
 
-// Whether this processor has the carry-less multiply.
+// Whether this processor has the fast way: the carry-less multiply, or ARM's CRC-32.
 bool
 clmavl();
+
+// What the two fast ways are here, in words.
+const char*
+xornam();
 
 } // namespace xorkrn
 } // namespace stratazip

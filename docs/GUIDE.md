@@ -182,6 +182,14 @@ The memory is one small file for each folder and archive, in `~/.local/state/str
 their paths, the archive's id and its last commit's hash, and no file's name or content. `STRATAZIP_STATE=<folder>` keeps
 it elsewhere, and `STRATAZIP_STATE=off` keeps none: a sync then does as 1.2 did. Removing it costs only what it guards.
 
+**A long history.** Every commit since the last compaction is read and checked when an archive is opened. Where they come to
+4 MiB or more, that is done once: the memory also keeps how far it came (where each commit lies, and its hash, some 45 bytes
+a commit), and the commands after it read what is new, and 2 MiB or so of the old, so that all of it is read and
+checked again every seven days (every 28 on a network or cloud mount, where it has to be fetched). `--status` says since when
+all of it was. Nothing is given out unchecked for this: every block read is checked by its CRC, and every file extracted by its
+SHA-256, as always. What it changes is when damage in an old commit is *noticed*, if no file asked for lies in it: within the seven
+days, not at the next command. `-v` reads everything, whenever it is asked, and so does whatever signs, mends, seals or compacts.
+
 **What the sync does not read.** A file whose size and modification time are as the archive has them is taken as
 unchanged, unless its change time says it was touched since the last sync. No program can set a change time, so a file
 rewritten and given its old size and time (VeraCrypt does that to its containers, unless told not to) is read all the
@@ -787,7 +795,8 @@ sync:
   --status                       the folders this machine syncs, as it remembers them
                                  (~/.local/state/stratazip): the archive of each, how far it had
                                  come and when, whether it stands so now (not there, another, gone
-                                 back, further on), and why the last run did nothing, if it did.
+                                 back, further on), why the last run did nothing, if it did, and
+                                 since when all of a long history was read and checked.
   --merge <a> <b>                b's changes since their common commit fused into a.
   --serve <archive>              the far side of a remote sync (stdin and stdout).
 
@@ -1246,6 +1255,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `jrndmgrfs` | REFUSED-DAMAGED-JOURNAL | 2 | a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written | --repair <archive> <copy> with recovery records; without, --salvage <archive> <new> |
 | `jrndmgrpr` | REPAIR-DAMAGED-JOURNAL | 3 | the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it | --repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads |
 | `jrnlimrfs` | REFUSED-LIMIT-JOURNAL | 2 | a journal entry would hold more than it can (members, or its header's size): nothing written | write fewer paths at once |
+| `jrnprtnte` | NOTE-PARTIAL-JOURNAL | 0 | an archive not opened for some days, on a slow disk or a cloud mount: its older commits are due to be read again, and a command's second was not enough for all of them | nothing to do: the commands after it go on; -v reads all of it now |
 | `jrntrnnte` | NOTE-TRUNCATED-JOURNAL | 0 | a write to the archive was cut short before its commit (a crash, a full disk): what it had written lies past the last commit, and -v names it | nothing to do: nothing committed is lost, and the next writer cuts it |
 | `keykndrfs` | REFUSED-KIND-KEY | 2 | the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half | give the signer's .pub file of the hcy4pub kind |
 | `keymisrfs` | REFUSED-MISSING-KEY | 2 | a password or key the command needs was not given: a new lock's ways in, a way to add, a password file's line, or a terminal to ask on | give -p (or --pwfile), --key or --to as the message says |

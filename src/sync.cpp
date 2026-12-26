@@ -1151,14 +1151,19 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             else if (g.opq_) sop.insert(k);
             else for (const Z::mbr& m : g.mbr_) sin[k][m.pth_] = g.lck_;
         }
-    auto taken = [&](const QByteArray& p) -> int {           // the lock that took it; -2: one not open here; -1: none
+    // A path gone before the folder it lay in was sealed goes with that folder (stories.py 8249, in every release since 1.2.0): kept in clear for a
+    // folder that has not synced since, it named the sealed folder and itself.
+    std::function<int(const QByteArray&)> taken = [&](const QByteArray& p) -> int {   // the lock that took it; -2: one not open here; -1: none
         if (x.lks_.empty() || layx(x, {}).count(p)) return -1;
         for (const auto& [li, L] : x.lyr_) if (x.lks_[size_t(li)].opn_ && L.byp_.count(p)) return li;
-        const auto i = lst.find(p);
-        if (i == lst.end()) return -1;
-        const auto j = sin.find(i->second);
-        if (j != sin.end()) if (const auto q = j->second.find(p); q != j->second.end()) return q->second;
-        return sop.count(i->second) ? -2 : -1;
+        if (const auto i = lst.find(p); i != lst.end()) {
+            const auto j = sin.find(i->second);
+            if (j != sin.end()) if (const auto q = j->second.find(p); q != j->second.end()) return q->second;
+            if (sop.count(i->second)) return -2;
+        }
+        if (const int f = Z::lckfor(x, p); f >= 0) return x.lks_[size_t(f)].opn_ ? f : -2;   // where it would go, made now
+        const QByteArray up = parent(p);
+        return up.isEmpty() ? -1 : taken(up);
     };
     std::set<std::pair<int, QByteArray>> need;
     std::map<std::pair<int, QByteArray>, QByteArray> add;

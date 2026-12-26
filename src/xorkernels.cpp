@@ -7,7 +7,7 @@
 // see the LICENSE file. A commercial licence is also offered: see COMMERCIAL.md.
 //
 // The XOR kernels; see xorkernels.h. Each fast way is checked against its
-// table way by format 07's self-test (-t) and its --kernels switch.
+// table way by the self-test (-t) and the --kernels switch.
 
 #include "xorkernels.h"
 
@@ -21,6 +21,20 @@
 #include <smmintrin.h>
 #include <tmmintrin.h>
 #include <wmmintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__ARM_BIG_ENDIAN) && !defined(STRATAZIP_NOSIMD)
+#define STRATAZIP_XOR_ARM 1
+#include <arm_acle.h>
+#include <arm_neon.h>
+#if defined(__ARM_FEATURE_CRC32)
+#define STRATAZIP_XOR_ARMT
+#elif defined(__clang__)
+#define STRATAZIP_XOR_ARMT __attribute__((target("crc")))
+#else
+#define STRATAZIP_XOR_ARMT __attribute__((target("+crc")))
+#endif
+#if defined(__linux__)
+#include <sys/auxv.h>
+#endif
 #endif
 
 namespace {
@@ -81,6 +95,18 @@ crcclm(const std::uint8_t* buf, std::size_t len, std::uint32_t st) {
     x1 = _mm_xor_si128(x1, x2);
     return std::uint32_t(_mm_extract_epi32(x1, 1));
 }
+#elif defined(STRATAZIP_XOR_ARM)
+// ARMv8 (v11): CRC32X takes eight bytes into the state, one after another: this CRC, with this polynomial.
+STRATAZIP_XOR_ARMT std::uint32_t
+crcclm(const std::uint8_t* p, std::size_t len, std::uint32_t st) {
+    for (; len >= 32; len -= 32, p += 32) {
+        std::uint64_t v[4];
+        std::memcpy(v, p, 32);
+        st = __crc32d(__crc32d(__crc32d(__crc32d(st, v[0]), v[1]), v[2]), v[3]);
+    }
+    for (; len >= 8; len -= 8, p += 8) { std::uint64_t v; std::memcpy(&v, p, 8); st = __crc32d(st, v); }
+    return st;
+}
 #else
 std::uint32_t crcclm(const std::uint8_t*, std::size_t, std::uint32_t st) { return st; }   // never chosen: clmavl() is false
 #endif
@@ -91,8 +117,23 @@ bool
 stratazip::xorkrn::clmavl() {
 #ifdef STRATAZIP_XOR_X86
     static const bool a = __builtin_cpu_supports("pclmul") && __builtin_cpu_supports("sse4.1"); return a;
+#elif defined(STRATAZIP_XOR_ARM) && (defined(__APPLE__) || defined(__ARM_FEATURE_CRC32))
+    return true;
+#elif defined(STRATAZIP_XOR_ARM) && defined(__linux__)
+    static const bool a = (getauxval(AT_HWCAP) & (1UL << 7)) != 0; return a;   // HWCAP_CRC32
 #else
     return false;
+#endif
+}
+
+const char*
+stratazip::xorkrn::xornam() {
+#if defined(STRATAZIP_XOR_X86)
+    return "carry-less multiply; SSSE3";
+#elif defined(STRATAZIP_XOR_ARM)
+    return "ARMv8 CRC-32; NEON";
+#else
+    return "tables";
 #endif
 }
 
@@ -197,6 +238,12 @@ stratazip::xorkrn::gf256mad(
         __m128i d = _mm_loadu_si128(reinterpret_cast<const __m128i*>(dst + i));
         d = _mm_xor_si128(d, _mm_xor_si128(pl, ph));
         _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), d);
+    }
+#elif defined(STRATAZIP_XOR_ARM)
+    const uint8x16_t tl = vld1q_u8(lo), th = vld1q_u8(hi), m4 = vdupq_n_u8(0x0F);
+    for (; i + 16 <= n; i += 16) {
+        const uint8x16_t b = vld1q_u8(src + i);
+        vst1q_u8(dst + i, veorq_u8(vld1q_u8(dst + i), veorq_u8(vqtbl1q_u8(tl, vandq_u8(b, m4)), vqtbl1q_u8(th, vshrq_n_u8(b, 4)))));
     }
 #endif
     for (; i < n; ++i) dst[i] ^= std::uint8_t(lo[src[i] & 15] ^ hi[src[i] >> 4]);

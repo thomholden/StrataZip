@@ -150,6 +150,7 @@ inline constexpr ent all[] = {
     {"jrndmgfal", "the journal is damaged and -v found no way to mend it: the commits after the damage are out of reach", "--salvage <archive> <new> keeps every file that still reads; readers show the tree before the damage"},
     {"jrndmgrfs", "a writer met a damaged journal: writing would cut off the commits after the damage, so nothing was written", "--repair <archive> <copy> with recovery records; without, --salvage <archive> <new>"},
     {"jrndmgrpr", "the journal is damaged: the commits after the damage are out of reach, and what was read is the tree before it", "--repair <archive> <copy> mends it from recovery records; --salvage keeps every file that still reads"},
+    {"jrnprtnte", "an archive not opened for some days, on a slow disk or a cloud mount: its older commits are due to be read again, and a command's second was not enough for all of them", "nothing to do: the commands after it go on; -v reads all of it now"},
     {"jrntrnnte", "a write to the archive was cut short before its commit (a crash, a full disk): what it had written lies past the last commit, and -v names it", "nothing to do: nothing committed is lost, and the next writer cuts it"},
     {"jrnlimrfs", "a journal entry would hold more than it can (members, or its header's size): nothing written", "write fewer paths at once"},
     {"keykndrfs", "the key given is the wrong kind for the work: verifying both signatures needs the signer's hcy4pub key, which carries the ML-DSA-65 half", "give the signer's .pub file of the hcy4pub kind"},

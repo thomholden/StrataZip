@@ -1685,6 +1685,14 @@ public:
         ,int&                                                       vrd
         ,QStringList&                                               nck
     );
+    static rsl                                      arcqkb(                                 // the same over the archive's bytes in memory, or mapped
+         QIODevice&                                                 in
+        ,const quint8*                                              b
+        ,qint64                                                     n
+        ,QStringList&                                               out
+        ,int&                                                       vrd
+        ,QStringList&                                               nck
+    );
 
     // ---- --analyze ----
     // What the analysis sees in a file before anything is coded ('s intelligence, made

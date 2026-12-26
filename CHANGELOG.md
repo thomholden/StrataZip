@@ -209,6 +209,17 @@ that uses a feature it does not know, and says so; one whose history is coded af
 - **An archive with a long history opens in far fewer reads.** Every reader took the journal a few bytes at a time; it goes through a window of
   1 MiB now, no byte read twice. `--list` of a 49 MB archive of 20,000 commits made 1.35 million system calls and makes about a thousand; on this disk it
   takes 0.5 s where it took 1.2, and where each read is a round trip (a network or cloud mount) the difference is the calls.
+- **And it is read whole once, not at every command.** Where an archive's commits come to 4 MiB or more, the machine keeps how far it read and
+  checked them, and the commands after that read what is new and a slice of the old, all of it again every seven days (28 on a network or cloud
+  mount). Of an archive of 15,000 commits, 15.5 MB, 1.2.6 gave the list in 4.7 s on this machine; now the first takes 0.06 s and the next 0.02. Of one
+  of 900 MB with 100 MB of commits, a `--sync` with one small file to add read 100 MB before it wrote, and reads 3. `-v` and whatever signs,
+  mends, seals or compacts reads all of it, as before; `STRATAZIP_STATE=off` keeps nothing, and every command does. `--status` says since when all of
+  it was read and checked (a new column, `proved`), and a command whose second was not enough for what is due says so (`jrnprtnte`).
+- **On ARM, the processor's own instructions**: SHA-256 and CRC-32 by ARMv8's, the recovery records' arithmetic and the model's sums in NEON,
+  where plain loops ran before. The bytes are the same; `--kernels` checks each against its plain form and says which this machine takes.
+- **A name that stayed in clear.** A file deleted from a folder, the folder then sealed and the archive compacted: a second folder synced
+  both ways with that archive, and not since, had the file's name kept for it in clear, and with it the sealed folder's (no text). In every release
+  since 1.2.0. It is kept under the lock now.
 - **A commit can say why, and whose it is.** `-m "text"` keeps a note with it, `--author` who answers for it and `--agent` the software that
   made the change for them (`STRATAZIP_AUTHOR` and `STRATAZIP_AGENT` give those two for every command); `--log`, its tables and its JSON show
   them. Where all that a commit changes is under a lock, so is what it says. A merge carries what the second copy's commits said; a compaction
@@ -265,6 +276,10 @@ that uses a feature it does not know, and says so; one whose history is coded af
   what its blocks need, up to about 900 MiB.
 - **The compaction summary names less where there is a lock.** It lists the most changed paths of the plain tree. A file moved into a folder that
   was then sealed was still listed under the name it had before. In an archive with a lock, only what the plain tree still holds is named.
+- **`--repair` said "no damage found" of a damaged recovery record**, where `-v` said NEEDS REPAIR and named `--repair`: a byte changed in the
+  first of the two heads of a long file list's own recovery record (also in every 1.2 release). No file was at risk; it makes the record again now.
+- **`-v --quick` on an archive that another program cuts shorter while it is read** (a sync service writing it in place, say) ended without a
+  word. It says so, with status 1.
 - **`--info` and `-v --quick` called a cell record a later version's.** Every archive this version compacts holds one of its own (the summary
   `--log` reads); `--info` names it as `cells` now, and `--info --json` as `cell_records`.
 - **Smaller ones.** A sync into an indexed archive names both its commits, and `--log` marks the index's

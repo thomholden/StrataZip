@@ -7823,6 +7823,7 @@ int
 main(int argc, char* argv[]) {
     stratazip::Archiver::jstclr();
     int rc = mainrun(argc, argv);
+    for (const QString& a : stratazip::stt::wrt()) stratazip::stt::plcput(a);   // the archives written to, as they stand now
     // R1a-2: what a command prints is its result: where standard output refuses it (a full disk), the command
     // failed, whichever it was (--list, --sums, --log and --info ended 0 with their lines lost).
     out.flush();
@@ -8244,6 +8245,9 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--confirm-deletions")       so.cfd_ = true;                  //
         else if (a == "--confirm-changes")         so.cfc_ = true;                  // R1c
         else if (a == "--rehash")                  so.rhs_ = true;                  // R1c
+        else if (a == "--new")                     so.new_ = true;                  //
+        else if (a == "--accept-older")            so.old_ = true;                  //
+        else if (a == "--status")                  mod = "ST";                      //
         else if (a == "--forget-replicas")         rfg = true;                       //
         else if (a == "--replica-age" && i + 1 < arg.size()) {                       //
             bool ok = false;
@@ -8409,8 +8413,12 @@ mainrun(int argc, char* argv[]) {
     auto wrd = [](const QString& k) { const auto* c = stratazip::opt::keycmd(k.toLatin1().constData()); return c ? QString::fromLatin1(c->nam_).section(' ', 0, 0) : k; };
     if (cms.size() > 1) return say("cmdmnyusg", "two commands in one line, " + wrd(cms[0]) + " and " + wrd(cms[1]) + ": one at a time");
     // R1a-2: the tables: --jsonl and --csv go with the listings alone; --json is the one document of a command that has one.
-    static const QStringList tbl = {"L", "S", "D", "LG", "VR"};
-    if (tbf && !tbl.contains(mod)) return say("optcmbusg", (tbf == stratazip::tab::csv ? QStringLiteral("--csv") : QStringLiteral("--jsonl")) + " goes with --list, --sums, --diff, --log and --versions");
+    // an older copy than this machine left at the path: a reader is told (once), a writer refuses unless it is meant
+    stratazip::stt::acc() = so.new_ || so.old_;
+    if (static const QStringList rd = {"d", "g", "L", "v", "S", "SR", "SM", "D", "i", "LG", "VR", "x", "SAL", "c", "Y", "V"}; rd.contains(mod) || (mod == "M" && !mo.rw))
+        stratazip::stt::say() = [&](const QString& t) { sayout(err, "cmtoldwrn", t + ": what is read here is that copy's"); };
+    static const QStringList tbl = {"L", "S", "D", "LG", "VR", "ST"};
+    if (tbf && !tbl.contains(mod)) return say("optcmbusg", (tbf == stratazip::tab::csv ? QStringLiteral("--csv") : QStringLiteral("--jsonl")) + " goes with --list, --sums, --diff, --log, --versions and --status");
     if (tbf && jsn) return say("optcmbusg", "--json is one document, --jsonl and --csv a table: one of them");
     if (jsn && (mod == "L" || mod == "S" || mod == "VR")) return say("optcmbusg", QString("--json: %1 has no such document; --jsonl or --csv gives its table").arg(mod == "L" ? "--list" : mod == "S" ? "--sums" : "--versions"));
     stratazip::Sync::cmpset(rag, rfg);                // what this command's compactions do with replicas
@@ -8973,7 +8981,9 @@ mainrun(int argc, char* argv[]) {
         if (sgl) so.sgk_ = nullptr;
         if (mod == "SV") {
             if (pos.size() != 1) return say("cmdargusg", "--serve <archive>: " + gvn());
-            return Sn::serve(zip, pos[0]);
+            const int sr = Sn::serve(zip, pos[0]);
+            stratazip::stt::wrt().clear();                        // a server keeps no place of what its clients send
+            return sr;
         }
         if (pos.size() != 2) return say("cmdargusg", QString(mod == "MG" ? "--merge <a> <b>" : mod == "WA" ? "--watch <dir> <archive>" : "--sync <dir> <archive>") + ": " + gvn());
         auto report = [&](const Sn::sts& s, const QString& what) {
@@ -8998,6 +9008,7 @@ mainrun(int argc, char* argv[]) {
         // R1a-3: the notes and warnings a sync gives are said with -q too, as every coded line is: with -q they were marked
         // said, and never seen.
         auto rptnte = [&](const Sn::sts& s) {
+            if (s.rpl_) say("arcrplwrn", "another version of " + pos[1] + " was put in its place, written elsewhere, without the last commits made here: this went on with that one, and what the folder holds went into it again");   //
             if (s.idc_) say("dirrplnte", pos[0] + " is not the folder this archive last synced at its path (deleted and made again, or another one): it was met as a new folder, and nothing was deleted");
             if (!s.sgx_.isEmpty() && !sgk) say("sgnmisomt", pos[1] + " was " + s.sgx_ + "; the compaction folded what that covered, and the new archive is not signed (--sign-with signs it)");
             if (s.ost_) say("diroldnte", pos[0] + "/.stratazip was left by an older build; nothing reads it now. It is left alone (and said once): delete it when you like");
@@ -9026,6 +9037,13 @@ mainrun(int argc, char* argv[]) {
             if (!so.dry_ && !g.non_) rpt << pos[1] << " can go: everything in it is in " << pos[0] << (g.st_.mkp_.isEmpty() ? "" : ", but for what is named above") << "\n";   // R1e-2
             return cflprn(g.st_);
         }
+        // held to the archive this machine remembers for the folder; what comes of the run is remembered
+        if (!sun) Sn::memget(pos[0], pos[1], so);
+        auto rmbr = [&](const Sn::sts& s) {
+            QString w;
+            if (!so.dry_ && !Sn::memput(pos[0], pos[1], s, w)) sayany(err, stratazip::cod::cer("sttunwnte", Sn::memunw(w)), 0, false);
+        };
+        auto fgot = [&](const stratazip::Archiver::rsl& r) { if (!so.dry_) Sn::memerr(pos[0], pos[1], r.cod_, r.msg_); };
         if (mod == "WA") {
             if (pos[1].startsWith("ssh://")) return say("optcmbusg", "--watch keeps a local archive; for a remote one, run --sync <dir> ssh://... from a timer");
             // R1a-3: the unit watches with every option given here (it kept --two-way alone: a --exclude never reached the service).
@@ -9052,7 +9070,8 @@ mainrun(int argc, char* argv[]) {
             Sn::rms rm;
             const auto r = Sn::remote(zip, pos[0], pos[1], so, ssh, rcm, &rm, so.dry_ ? &pl : nullptr);
             for (const QString& l : pl) out << l << "\n";
-            if (!r.oky_) { return rerr(r, r.msg_, 2); }
+            if (!r.oky_) { fgot(r); return rerr(r, r.msg_, 2); }
+            rmbr(rm.st_);
             report(rm.st_, QString("synced with %1 (%2 bytes fetched%3, %4 sent%5)").arg(pos[1]).arg(rm.got_).arg(rm.all_ ? ", whole" : "").arg(rm.snt_)
                                .arg(rm.old_ ? QString(": with them %1 commit(s) an earlier sync made and was cut off before sending").arg(rm.old_) : QString()));   // R1a-3 (the tenth pass, item 8)
             rptnte(rm.st_);
@@ -9074,7 +9093,7 @@ mainrun(int argc, char* argv[]) {
             }
         const auto r = Sn::sync(zip, pos[0], pos[1], so, &st, (so.dry_ || so.vrb_) ? &pl : nullptr);
         for (const QString& l : pl) out << l << "\n";
-        if (!r.oky_) { for (const QString& x : st.lft_) sayln(x); if (r.cod_) return sayr(r, nullptr, r.msg_); err << "error: " << r.msg_ << "\n"; return 2; }
+        if (!r.oky_) { fgot(r); for (const QString& x : st.lft_) sayln(x); if (r.cod_) return sayr(r, nullptr, r.msg_); err << "error: " << r.msg_ << "\n"; return 2; }
         report(st, so.dry_ ? "the plan" : "synced");
         rptnte(st);
         newprn(st);                                         // R1e-1
@@ -9086,14 +9105,38 @@ mainrun(int argc, char* argv[]) {
             uo.root_ = pos[0];
             stratazip::Search::upds us;
             const auto ur = stratazip::Search::upd(zip, pos[1], uo, &us);
-            if (!ur.oky_) return rerr(ur, ur.msg_, 2);   // batch 6: by its code where it has one
+            if (!ur.oky_) { rmbr(st); return rerr(ur, ur.msg_, 2); }   // batch 6: by its code where it has one
+            Sn::memnow(zip, pos[1], st);                    //
             if (!qui) err << pos[1] << ": " << updprn(us) << "\n";
             ixlft(pos[1]);                                  // R1d
             if (us.cmt_) st.ncm_ += 1;
         }
+        rmbr(st);
         if (sgl && (st.ncm_ || st.cmp_ || st.new_)) { if (const int g = signed_(pos[1])) return g; }
         if (!so.dry_) { if (const int g = sgncov(pos[1])) return g; }   // 1.2.1: it ends signed, or says so
         return cflprn(st);
+    }
+    // --status: every folder this machine syncs, its archive, and how that stands to what is remembered of it
+    if (mod == "ST") {
+        if (!pos.isEmpty()) return say("cmdargusg", "--status takes no arguments: " + gvn());
+        const auto v = stratazip::Sync::memlst(zip);
+        if (tbf) {
+            QFile so2;
+            opn(so2, stdout, QIODevice::WriteOnly);
+            stratazip::tab::wrt w(so2, tbf, {"folder", "archive", "state", "commit", "time", "error", "error_time", "escaped"}, true);
+            for (const auto& m : v)
+                w.row({stratazip::tab::nam(m.p_.dir), stratazip::tab::nam(m.p_.arc), stratazip::tab::txt(m.st_), stratazip::tab::num(m.cmt_), stratazip::tab::txt(stratazip::tab::tim(m.p_.tim)),
+                       m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(m.p_.err), m.p_.err.isEmpty() ? stratazip::tab::val() : stratazip::tab::txt(stratazip::tab::tim(m.p_.ert))});
+            return 0;
+        }
+        if (v.empty()) { out << (stratazip::stt::dir().isEmpty() ? QStringLiteral("no folder is remembered: STRATAZIP_STATE=off") : "no folder is remembered in " + stratazip::stt::dir()) << "\n"; return 0; }
+        const auto day = [](qint64 t) { return QDateTime::fromMSecsSinceEpoch(t / 1000000).toString("yyyy-MM-dd HH:mm:ss"); };
+        for (const auto& m : v) {
+            out << stratazip::Archiver::escnam(m.p_.dir) << "\n  " << stratazip::Archiver::escnam(m.p_.arc) << ": " << m.st_ << "\n  last synced " << day(m.p_.tim) << ", at commit #" << m.p_.cmt
+                << (m.cmt_ != m.p_.cmt ? QString(" (at #%1 now)").arg(m.cmt_) : QString()) << "\n";
+            if (!m.p_.err.isEmpty()) out << "  the last run did nothing, " << day(m.p_.ert) << ": " << QString::fromUtf8(m.p_.err) << "\n";
+        }
+        return 0;
     }
     // --unlock <mountpoint> <lock>: the lock's key found here, from the archive the mount serves,
     // and handed to the mount over its socket; the password never leaves this process.
@@ -9109,6 +9152,7 @@ mainrun(int argc, char* argv[]) {
         stratazip::Archiver zr;
         zr.setrng(rg);
         QFile f(QString::fromUtf8(inf[1]));
+            stratazip::stt::wrt().clear();                        // the near copy is no archive of the user's: cut back and fetched again as the far end goes, it keeps no place
         stratazip::Archiver::idx x;
         if (!f.open(QIODevice::ReadOnly)) return say("arcunrrfs", "cannot read " + f.fileName() + ": " + stratazip::plt::qtwhy(f));
         const stratazip::Archiver::rsl r = zr.idxopn(f, x);
@@ -10025,6 +10069,11 @@ mainrun(int argc, char* argv[]) {
             if (!sav.open(QIODevice::WriteOnly)) { return say("outunwrfs", "cannot write " + pos[1] + ": " + stratazip::plt::qtwhy(sav)); }
             dst = &sav;
         }
+        // an archive made again where this machine remembers one for the folder: that one from now on, whichever way it is written below
+        struct rmb {
+            const stratazip::Archiver& z_; QString d_, a_; qint64 t_;
+            ~rmb() { if (!d_.isEmpty() && QFileInfo(a_).isFile() && QFileInfo(a_).lastModified().toMSecsSinceEpoch() >= t_) stratazip::Sync::memnew(z_, d_, a_, t_ * 1000000); }
+        } rmb_{zip, mod == "c" && dirin ? pos[0] : QString(), pos.value(1), QDateTime::currentMSecsSinceEpoch()};
         stratazip::Archiver::rsl r;
         stratazip::Archiver::dsts d;
         // a whole tree sealed, written beside <out> and renamed over it by dirsel itself.
@@ -10447,7 +10496,7 @@ mainrun(int argc, char* argv[]) {
             }
             // R1a batch 2: the line ends with its code, as a message does (a failure's own, or arcdmgrpr)
             const char* vcd = r.oky_ ? (nrp1 ? "arcdmgrpr" : nullptr) : r.cod_;
-            out << p << ": " << (r.oky_ ? (nrp1 ? "NEEDS REPAIR, " : "OK, ") + what : "FAIL " + r.msg_) << (vcd ? stratazip::cod::tag(vcd) : QString()) << "\n";
+            out << p << ": " << (r.oky_ ? (nrp1 ? "NEEDS REPAIR, " : "OK, ") + stratazip::cod::cln(what) : "FAIL " + stratazip::cod::cln(r.msg_)) << (vcd ? stratazip::cod::tag(vcd) : QString()) << "\n";
             // R1f (24 December): a torn tail said by -v too, as --info says it: what was cut short was never committed, so it is no fault
             if (!trn.isEmpty()) { out.flush(); say("jrntrnnte", p + ": " + trn + ": a write cut short before its commit; nothing that was committed is lost"); }
             ok = ok && r.oky_;

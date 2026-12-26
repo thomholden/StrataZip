@@ -43,6 +43,7 @@ inline constexpr tla sbj[] = {
     {"cmd", "COMMAND"},                                                             // batch 6
     {"own", "OWNER"},                                                               // R1e-2
     {"exc", "EXCLUSION"},                                                           // R1f
+    {"stt", "STATE"},                                                               //
 };
 // What about it.
 inline constexpr tla dtl[] = {
@@ -87,13 +88,13 @@ inline constexpr ent all[] = {
     {"arckndrfs", "the archive is the wrong kind for the command: one stream where a directory archive is needed, or the other way round, or a pipe where a file is needed", "use the command for its kind (-d for both; --list, --log and the journal's commands for a directory archive in a file)"},
     {"arckptwrn", "an option that shapes only a new archive was given with one that exists, which keeps what it was made with (its recovery records, its block size): done, without it", "-c makes a new archive with it; --info says what this one keeps"},
     {"arcmisfal", "a drive's archive was deleted, or another file put in its place, while it was mounted: the drive held the last copy, and commits no more into it", "--umount the drive: it writes all it holds to a new file beside the path (the line names it); move that where it belongs"},
-    {"arcmisrfs", "the archive named is not there", "check the path"},
+    {"arcmisrfs", "the archive named is not there; a --sync or --watch says it of the archive this machine remembers for the folder, and makes no new one in its place", "check the path, or mount its disk; --new makes a new one"},
     {"arcmiswrn", "a drive's archive was moved while it was mounted: the drive goes on writing into it where it is now", "nothing to do; --compact and later mounts take the new path"},
     {"arcnewrfs", "the archive holds what a later version wrote, which this version cannot read, or cannot write back without losing it", "update StrataZip; this version still reads what it can, and writes nothing over what it cannot keep"},
     {"arcnotrfs", "the file named is not a StrataZip archive", "check the path; a damaged header is --repair's or --salvage's"},
     {"arcoldrfs", "the archive is format 9 (StrataZip 1.1's), which has no journal, lock, sync, writable mount, index or merge", "--compact <archive> makes it format 11 (StrataZip 1.1 then no longer opens it)"},
-    {"arcrplrfs", "a watch found another archive at the path of the one it writes: nothing was written into that one, and the watch ended", "put the right archive back (or mount its disk), then start the watch again; to start afresh with that one, --sync into it knowingly"},
-    {"arcrplwrn", "a watch found another version of its archive at the path, written elsewhere, without the last commits made here (a sync service does this when two machines wrote at once): the watch went on with that one", "if the service kept the other version beside it as a conflicted copy, --sync or --merge takes in what it holds"},
+    {"arcrplrfs", "another archive stands at the path than the one this folder syncs with, as this machine remembers it, or a running watch saw it: nothing was written into it (a watch ends)", "put the right archive back (or mount its disk) and run it again; --new goes on with the one that is there"},
+    {"arcrplwrn", "a --sync or a watch found another version of its archive at the path, written elsewhere, without the last commits made here (a sync service does this when two machines wrote at once): it went on with that one", "if the service kept the other version beside it as a conflicted copy, --sync or --merge takes in what it holds"},
     {"arctrnfal", "the archive ends before its records do: a copy cut short, or a write that stopped", "copy it whole again; -v says where it ends, --salvage keeps what is there"},
     {"arcunrfal", "the archive could not be read once reading had begun (an I/O error, or a seek it refused)", "check the disk or the device it is on; -v reads it all"},
     {"arcunrrfs", "the archive cannot be opened for reading", "check its permissions"},
@@ -113,7 +114,8 @@ inline constexpr ent all[] = {
     {"cmtdfrrfs", "--expect-commit: the archive's commit of that number is not the one expected (another history, or a copy rolled back and written again)", "check where the archive came from; the number and commit you expected are the last ones you trusted"},
     {"cmtmisfal", "--log <archive> <path>: no commit the archive holds touched that path", "--list shows what it holds; a compaction starts the history again"},
     {"cmtmisrfs", "there is no such commit in the archive: nothing done", "--log lists the commits it holds"},
-    {"cmtoldrfs", "the archive has come less far than it had (what --expect-commit says, or a watch wrote): an older copy was put in its place", "check where the archive came from; nothing was read or written"},
+    {"cmtoldrfs", "the archive has come less far than it had (as --expect-commit says, as this machine remembers it, or as a watch wrote it): an older copy was put in its place", "check where the archive came from: nothing was read or written. --accept-older goes on from the older one"},
+    {"cmtoldwrn", "the archive read has come less far than this machine left it at that path: an older copy was put in its place (said once)", "put the newer one back if it was not meant; a command that writes into it refuses until --accept-older"},
     {"cmtunwfal", "a commit could not be written; the archive holds the one before it", "check the disk; what was written since is in the mount's log"},
     {"cmtwrgnte", "the archive's newest commit index does not match its tree (a writer's wrong word): opened by the whole replay instead", "nothing to do; --compact writes it again"},
     {"ctlcnxfal", "the drive's control socket did not answer the command", "check the mount is still running; run it again"},
@@ -256,6 +258,7 @@ inline constexpr ent all[] = {
     {"srholdwrn", "the write is done, but the search index was not brought up to date with it", "--index <archive> does it"},
     {"srhprtnte", "a text file longer than 16 MiB: the search index has the words of its first 16 MiB alone", "nothing to do; --search does not find what comes after"},
     {"srhunwfal", "the search index could not be written (what was committed before it stands)", "--index <archive> again; the reason says why"},
+    {"sttunwnte", "the machine's memory of what its folders sync with (~/.local/state/stratazip) could not be written; the sync itself was done", "check that folder's permissions and space, or keep it elsewhere with STRATAZIP_STATE=<folder> (off keeps none)"},
     {"wchlimwrn", "a watch could not watch every folder (the system lets a user watch only so many): a change in the others is found by the regular pass, or with the next change elsewhere", "raise fs.inotify.max_user_watches (sysctl), or --poll"},
     {"wchnetnte", "the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass", "nothing to do, or --poll for a pass every interval"},
     {"wchpasfal", "a pass of --watch failed (named above with its own code); the watch kept going", "see each pass's code; the next pass retries"},

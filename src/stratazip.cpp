@@ -127,6 +127,7 @@
 #include "sealprim.h"
 #include "platform.h"                 // M1a: the platform (times, the durable sync, memory, this machine)
 #include "codes.h"                 // R1a: the codes
+#include "state.h"                 // what this machine remembers
 
 #include <QBuffer>
 #include <QElapsedTimer>
@@ -157,6 +158,7 @@
 #include <cerrno>
 #include <limits>
 #include <map>
+#include <optional>
 #include <memory>
 #include <deque>
 #include <set>
@@ -3198,6 +3200,88 @@ stratazip::Archiver::Archiver(
 // ------------------------------------------------------------------------------
 
 namespace {
+
+// the window: one device under every pass that reads an archive's records. A seek costs nothing, a MiB one
+// call; a read larger than the window goes straight through. Two of them, as a walk looks ahead at an entry's end and then
+// back over the entry to hash it. It holds bytes as they were read, for one pass; past what a read gave, it reads again. The
+// archive's length is taken once: a pass sees one file. STRATAZIP_NOWIN, a test switch: the reads as they were.
+// a read elsewhere in the file takes 16 KiB, and one that goes on from a window four times what that window took, up to
+// the MiB: a base's record headers lie a block apart, and a MiB for each 13 bytes was 6 GB read to open 100 GB.
+class win : public QIODevice {
+public:
+    static constexpr qint64 siz_ = qint64(1) << 20, sml_ = qint64(1) << 14;
+    explicit win(QIODevice& f) : f_(f), len_(f.size()) {
+        if (auto* q = dynamic_cast<QFileDevice*>(&f)) { if (q->isWritable()) q->flush(); fd_ = q->handle(); }   // what was written through Qt's buffer is in the file first
+        const qint64 at = f.pos();
+        QIODevice::open(QIODevice::ReadOnly | QIODevice::Unbuffered);
+        QIODevice::seek(at);
+    }
+    // in, or a window over it in w: not over a pipe, nor over a window.
+    static QIODevice& on(std::optional<win>& w, QIODevice& in) {
+        if (in.isSequential() || !in.isOpen() || dynamic_cast<win*>(&in) || stratazip::tst::set("STRATAZIP_NOWIN")) return in;
+        w.emplace(in);
+        return *w;
+    }
+    // The device under a window, or d itself.
+    static QIODevice& off(QIODevice& d) { auto* w = dynamic_cast<win*>(&d); return w ? w->f_ : d; }
+    bool isSequential() const override { return false; }
+    qint64 size() const override { return len_; }
+
+protected:
+    qint64 readData(char* p, qint64 n) override {
+        qint64 at = pos(), got = 0;
+        while (got < n) {
+            int k = 0;
+            while (k < 2 && !(at >= a_[k] && at < a_[k] + qint64(n_[k]))) ++k;
+            if (k == 2) {
+                if (n - got >= siz_) { const qint64 r = raw(p + got, n - got, at); return r < 0 ? (got ? got : -1) : got + r; }
+                qint64 w = sml_;                          // what to take: more where the reads run on
+                for (int j = 0; j < 2; ++j) if (const qint64 e = a_[j] + qint64(n_[j]); n_[j] && at >= e && at - e <= g_[j]) w = std::max(w, std::min(siz_, g_[j] * 4));
+                w = std::max(w, std::min(siz_, n - got));
+                k = a_[0] + qint64(n_[0]) <= a_[1] + qint64(n_[1]) ? 0 : 1;   // the one that lies further back
+                if (b_[k].empty()) b_[k].resize(size_t(siz_));
+                a_[k] = at; n_[k] = 0; g_[k] = w;
+                const qint64 o = n_[k ^ 1] && a_[k ^ 1] > at ? a_[k ^ 1] - at : siz_;   // up to where the other begins: no byte read twice
+                const qint64 r = raw(b_[k].data(), std::min(w, o), at);
+                if (r <= 0) return got ? got : r;
+                n_[k] = size_t(r);
+            }
+            const qint64 c = std::min<qint64>(n - got, a_[k] + qint64(n_[k]) - at);
+            std::memcpy(p + got, b_[k].data() + (at - a_[k]), size_t(c));
+            got += c; at += c;
+        }
+        return got;
+    }
+    qint64 writeData(const char*, qint64) override { return -1; }
+
+private:
+    qint64 raw(char* p, qint64 n, qint64 at) {
+#ifdef Q_OS_UNIX
+        if (fd_ >= 0) {
+            qint64 g = 0;
+            while (g < n) {
+                const ssize_t r = ::pread(fd_, p + g, size_t(n - g), off_t(at + g));
+                if (r < 0 && errno == EINTR) continue;
+                if (r < 0) return g ? g : -1;
+                if (r == 0) break;
+                g += r;
+            }
+            return g;
+        }
+#endif
+        if (!f_.seek(at)) return -1;
+        qint64 g = 0;
+        for (qint64 r; g < n && (r = f_.read(p + g, n - g)) > 0;) g += r;
+        return g;
+    }
+    QIODevice&          f_;
+    qint64              len_;
+    int                 fd_     = -1;
+    std::vector<char>   b_[2];
+    qint64              a_[2]   = {0, 0};
+    size_t              n_[2]   = {0, 0};
+    qint64              g_[2]   = {0, 0};                 // what each was asked for
+};
 
 // Read exactly n bytes, or as many as there are; pipes may return less per call.
 qint64
@@ -6253,7 +6337,9 @@ std::atomic<int>        jstcpb{0};
 // writer cuts. One found: the journal is damaged, and every commit after the stop is out of
 // reach until --repair or --salvage. Only the base can be an error.
 QString
-jwalk(QIODevice& in, jwk& w) {
+jwalk(QIODevice& in0, jwk& w) {
+    std::optional<win> wn;
+    QIODevice& in = win::on(wn, in0);                     //
     w = jwk();
     if (in.isSequential()) return stratazip::cod::cer("arckndrfs", QStringLiteral("the journal needs an archive file, not a pipe"));
     w.len = in.size();
@@ -8433,11 +8519,13 @@ stratazip::Archiver::ckpput(const idx& x, size_t ne, QIODevice* in, int ver) {
 // group record or a grouped block only its first byte (the group's number) is read.
 stratazip::Archiver::rsl
 stratazip::Archiver::idxopn(
-     QIODevice&                                                 in
+     QIODevice&                                                 in0
     ,idx&                                                       x
 ) const {
     rsl res;
     x = idx();
+    std::optional<win> wn;
+    QIODevice& in = win::on(wn, in0);                     //
     if (in.isSequential()) { res.cod_ = "arckndrfs"; res.msg_ = "the index needs an archive file, not a pipe"; return res; }
     std::array<quint8, 10> h;
     if (!in.seek(0) || rdful(in, h.data(), 10) != 10 || arcfmt(h.data()) < 7 || !(h[9] & flgdir)) { res.cod_ = "arckndrfs"; res.msg_ = "not a directory archive"; return res; }
@@ -8696,6 +8784,9 @@ stratazip::Archiver::idxopn(
             ++x.pnh_;
         }
     }
+    QIODevice* un = &win::off(in0);                         // the file itself, where the whole of it is read (not --at)
+    if (auto* l = dynamic_cast<lim*>(un); l && l->len() == l->dev().size()) un = &win::off(l->dev());
+    if (auto* f = qobject_cast<QFile*>(un); f && !f->fileName().isEmpty()) x.old_ = stratazip::stt::plcchk(f->fileName(), in, x);   //
     res.oky_ = true;
     return res;
 }
@@ -9217,9 +9308,10 @@ stratazip::Archiver::hstdec(QIODevice& in0, const idx& x0, int sg0, const irc& c
             h.ftr_ = true;
             if (stratazip::tst::set("STRATAZIP_HSTWHL")) QTextStream(stderr) << QString("history: the whole replay, for a read (a commit index of version %1)\n").arg(x0.ckv_);   // a test switch: each whole replay the history makes
             // its own device (the same file opened again, limited as the read's is), so no other thread's reads meet it
-            const QFile* qf = qobject_cast<const QFile*>(&in0);
+            QIODevice& inu = win::off(in0);                 //
+            const QFile* qf = qobject_cast<const QFile*>(&inu);
             qint64 n = -1;
-            if (!qf) if (const lim* l = dynamic_cast<const lim*>(&in0)) { qf = qobject_cast<const QFile*>(&l->dev()); n = l->len(); }
+            if (!qf) if (const lim* l = dynamic_cast<const lim*>(&inu)) { qf = qobject_cast<const QFile*>(&l->dev()); n = l->len(); }
             if (qf) {
                 auto fd = std::make_shared<QFile>(qf->fileName());
                 std::shared_ptr<QIODevice> dv = fd;
@@ -9546,6 +9638,7 @@ stratazip::Archiver::jrnbad(
     { const QString fe = celwrt(x); if (!fe.isEmpty()) return fe; }
     // A commit read from one copy, or a recovery record from its own header: nothing is lost, but
     // what was damaged is mended first, so nothing is written over an archive that is not whole.
+    if (!x.old_.isEmpty() && !stratazip::stt::acc()) return stratazip::cod::cer("cmtoldrfs", x.old_ + "; nothing was written into it. Put the newer one back, or --accept-older to go on from this one");   // every writer
     if (!x.dmg_ && x.cpb_) return stratazip::cod::cer("arcdmgrfs", QString("%1 commit record(s), properties or recovery record header(s) of the archive are damaged (each was read from its copy or its own contents, so nothing is lost); nothing was written. "
                                           "--repair %2 <copy> mends them, and the copy can then be written to").arg(x.cpb_).arg(a));
     if (!x.dmg_) return {};
@@ -9563,6 +9656,7 @@ stratazip::Archiver::jrnprp(
     if (cut) *cut = 0;
     const QString bad = jrnbad(x, f.fileName());
     if (!bad.isEmpty()) return bad;
+    stratazip::stt::wrt().insert(f.fileName());                    // its place is kept when the run ends
     const qint64 fln = f.size();
     if (fln > x.end_) {
         if (!f.resize(x.end_) || !fsyncd(f)) return stratazip::cod::cer("arcunwfal", "cannot cut the torn tail: " + f.errorString());
@@ -9603,9 +9697,11 @@ stratazip::Archiver::jstget(
 
 int
 stratazip::Archiver::jrnrcv(
-     QIODevice&                                                 in
+     QIODevice&                                                 in0
     ,const idx&                                                 x
 ) const {
+    std::optional<win> wn;
+    QIODevice& in = win::on(wn, in0);                     //
     int bad = 0;
     std::vector<quint8> pl;
     auto one = [&](qint64 p) -> qint64 {                  // the record at p: its length; a recovery record's CRC checked
@@ -10444,12 +10540,14 @@ sgrkid(QIODevice& in, const jwk& w) {
 
 stratazip::Archiver::rsl
 stratazip::Archiver::arcinfo(
-     QIODevice&                                                 in
+     QIODevice&                                                 in0
     ,QStringList&                                               out
     ,QByteArray*                                                jsn
     ,const std::shared_ptr<sel::rng>&                           rg
 ) {
     rsl res;
+    std::optional<win> wn;
+    QIODevice& in = win::on(wn, in0);                     //
     std::array<quint8, 10> h;
     if (rdful(in, h.data(), 10) != 10) { res.cod_ = "arcnotrfs"; res.msg_ = "not a StrataZip archive: too short"; return res; }
     const int fm = arcfmt(h.data());

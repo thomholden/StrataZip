@@ -754,6 +754,7 @@ public:
         quint64                                                    bnw_        = 0;
         quint64                                                    bnc_        = 0;
         std::map<size_t, std::vector<cel>>                         kcc_;
+        QString                                                    old_;                  // why no writer goes on from it: an older copy than this machine left at its path (stt)
         QByteArray                                                 bsm_;                  // the base's compaction summary (feature 5) as stored, empty none
         // the properties and step-over records the journal's entries hold (an amendment, a cell
         // record with cells other than the commit index), by entry and place: the commit index names them, so

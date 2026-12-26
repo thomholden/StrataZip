@@ -109,6 +109,9 @@ inline constexpr cmd cmds[] = {
         "Each path's owner goes in with it, the user's and the group's name included (--no-owners: none). "
         "<archive> may be ssh://[user@]host[:port]/path: only the archive's tail crosses."},
     {"WA", "--watch", "<folder> <archive>", "sync", "--sync on every change, at most every --commit-interval seconds (30)."},
+    {"ST", "--status", "", "sync",
+        "the folders this machine syncs, as it remembers them (~/.local/state/stratazip): the archive of each, how far it had come and when, "
+        "whether it stands so now (not there, another, gone back, further on), and why the last run did nothing, if it did."},
     {"MG", "--merge", "<a> <b>", "sync", "b's changes since their common commit fused into a."},
     {"SV", "--serve", "<archive>", "sync", "the far side of a remote sync (stdin and stdout)."},
     {"K", "--keygen", "<name>", "locks and signatures", "a key set: <name>.key (secret, locked by a password) and <name>.pub (to share)."},
@@ -200,7 +203,7 @@ inline constexpr opt opts[] = {
     {"--skip-existing", nullptr, "d g", "those files are left as they are, named (status 4), and the rest is written."},
     {"--same-owner", nullptr, "d g", "owners (by name, else number) given back, as root always."},
     {"--no-hard-links", nullptr, "d g", "a file with several names written once for each, not linked."},
-    {"--jsonl --csv", nullptr, "L S D LG VR",
+    {"--jsonl --csv", nullptr, "L S D LG VR ST",
         "the listing as a table, a row a line, the same columns always (docs/GUIDE.md names them); what is omitted is said on "
         "standard error with its code (status 4), never as a row."},
     {"--json", nullptr, "D LG i A SR SM", "one JSON document."},
@@ -234,6 +237,8 @@ inline constexpr opt opts[] = {
     {"--replica", "<name>", "SY WA", "names the folder (else machine and path).", "--two-way"},
     {"--confirm-deletions", nullptr, "SY WA", "allow a sync that deletes more than half of the tree's files."},
     {"--rehash", nullptr, "SY WA c:d", "read every file: without it, one whose size and time are as the archive has them is taken as unchanged.", "--from", "c"},
+    {"--new", nullptr, "SY WA", "the archive given is this folder's from now on, though this machine remembers another one for it, or that one is missing (a new one is made then)."},
+    {"--accept-older", nullptr, "SY WA MG M:w s u R O G IX ER", "go on from an archive that has come less far than this machine remembers (an older copy put back)."},
     {"--confirm-changes", nullptr, "SY WA", "allow a sync that takes in more than half of the tree's files changed at once, most of them turned to noise (as a program that encrypts them leaves them)."},
     {"--compact", nullptr, "SY WA", "compact after it."},
     {"--prefer", "<newer|local|archive>", "SY WA MG", "which side keeps the name in a conflict.", "--two-way", "SY WA"},

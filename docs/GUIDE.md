@@ -139,14 +139,40 @@ change. A sync that would delete more than half of the files stops and asks for
 at once, and most of those it looks at turned to noise, as a program that encrypts files leaves them, stops too, and
 asks for `--confirm-changes`: the archive still holds them as they were.
 
-**If the backup's disk is not there.** A plain `--sync` to a path where nothing is makes a new archive there. A running
-`--watch` does not: it says that its archive is gone, waits, and goes on when it is back. If another archive stands at
-the path, or an older copy of its own, it stops with status 2 and writes nothing into it.
+**If the backup's disk is not there.** This machine remembers which archive each folder syncs with, and how far it had
+come. If the archive is missing at the next sync, or another archive stands at the path, or an older copy of the right
+one, the sync ends with status 2, says which, and writes nothing. If it is meant: `--new` takes whatever is at the path,
+or makes an archive there, and `--accept-older` goes on from the older copy. (A folder's first sync has nothing to
+remember, and makes the archive.) A `--watch` whose archive goes away while it runs waits, and goes on when it is back.
+
+`--status` lists the folders: the archive of each, when it last synced and at which commit, how the archive stands to that
+now, and why the last run did nothing, if it did.
+
+```
+$ stratazip --status
+~/project
+  ~/backup.stz: as it was left
+  last synced 2026-12-26 02:31:07, at commit #1
+```
+
+The others are `further on` (commits from elsewhere), `another version` (written elsewhere, without the last commits made here), `went back`,
+`another archive`, `not there`, `not readable`, and `far, not looked at` for one over ssh. `--jsonl` and `--csv` give the list
+[as a table](#listings-as-tables).
+
+Every other command that writes (`--seal`, `--sign`, `--index`, `--merge`, a writable drive and the rest) refuses an older
+copy the same way, where this machine has written to the archive at that path before, and takes `--accept-older` too. A
+command that reads one, `-d` or `--list` say, does its work and says once that it read an older copy (`cmtoldwrn`). A copy
+kept at a path of its own is its own archive, and nothing is said of it.
+
+The memory is one small file for each folder and archive, in `~/.local/state/stratazip`, readable by you alone. It holds
+their paths, the archive's id and its last commit's hash, and no file's name or content. `STRATAZIP_STATE=<folder>` keeps
+it elsewhere, and `STRATAZIP_STATE=off` keeps none: a sync then does as 1.2 did. Removing it costs only what it guards.
 
 **What the sync does not read.** A file whose size and modification time are as the archive has them is taken as
-unchanged. A program can put both back after a change (VeraCrypt does, for its containers, unless told not to), so run
-one with `--rehash` now and then: it reads every file. A running `--watch` doesn't need it for what is written while it
-runs: it goes by each file's change time, which no program can set.
+unchanged, unless its change time says it was touched since the last sync. No program can set a change time, so a file
+rewritten and given its old size and time (VeraCrypt does that to its containers, unless told not to) is read all the
+same. The change time helps only where this machine remembers the last sync, and on a file system that keeps one (FAT and
+exFAT do not). `--rehash` reads every file.
 
 **A signed archive** is signed as far as its last signature. A sync without `--sign-with` still commits, says whose
 signature no longer covers everything, and ends with status 4.
@@ -330,7 +356,8 @@ note: the archive remembers to leave out .env, node_modules: every later sync of
 **Across the network:** give the archive as `ssh://user@host/path/shared.stz` and only the
 archive's tail crosses the wire. For that, a whole copy of the archive is kept on this machine
 too, in `~/.cache/stratazip` (or `$STRATAZIP_CACHE`), readable by you alone; the first sync says
-where. It may be removed when no sync runs: the next one fetches the archive whole. `--watch` syncs on every change, at most every 30 seconds;
+where. It may be removed when no sync runs: the next one fetches the archive whole. If the far archive is ever lost, that
+copy is it as the last sync left it: the refusal names the file, and copying it back is enough. `--watch` syncs on every change, at most every 30 seconds;
 each line it logs carries its code as any message does, a pass that fails is said and the watch
 goes on (it ends with status 1), and a first pass refused (a folder not there) ends it.
 
@@ -360,6 +387,16 @@ stratazip --mount research.stz then --at 2026-11-25T23:00
 `then` is the whole folder as of the last commit before that moment, read-only: files corrected or added since are not in
 it. `--log research.stz` lists the moments there are. A compaction ends the history before it, so don't compact an archive kept
 for this.
+
+One file is enough for a question, and `-` writes it to the next program. Here a price was corrected and a day added after
+the archive was made (`--at 0`), so the average differs:
+
+```
+$ stratazip -q --at 0 --get research.stz candles.csv - | awk -F, 'NR > 1 { s += $2; n++ } END { print s / n }'
+102.25
+$ stratazip -q --get research.stz candles.csv - | awk -F, 'NR > 1 { s += $2; n++ } END { print s / n }'
+100.833
+```
 
 ---
 
@@ -471,7 +508,7 @@ bad sector from lost files into a repair.
 
 ## Listings as tables
 
-`--list`, `--sums`, `--diff`, `--log` and `--versions` give their rows for another program with
+`--list`, `--sums`, `--diff`, `--log`, `--versions` and `--status` give their rows for another program with
 `--jsonl` (JSON Lines, one object a line) or `--csv` (a first line of column names). A command has one
 set of columns, the same in both forms and in every row; a later version may add columns at the end
 of a row, before `escaped` where there is one, and never renames or removes one.
@@ -507,6 +544,7 @@ To read one of them back, give its commit: `--at 1 --get site.stz reports/q1.txt
 | `--diff` | `path` `change` `by_time` `old_kind` `old_size` `old_mode` `old_mtime` `old_sha256` `old_target` `new_kind` `new_size` `new_mode` `new_mtime` `new_sha256` `new_target` `old_uid` `old_gid` `old_user` `old_group` `new_uid` `new_gid` `new_user` `new_group` `escaped` |
 | `--log` | `number` `name` `writer` `writer_label` `count` `time` `own_clock` `author_time` `committer_time` `added` `changed` `deleted` `members` `data_bytes` `bytes` `attic` `key_records` `sealed_unread` `signed` `closing` `replica` `index_only` |
 | `--versions` | `path` `kind` `size` `mode` `mtime` `sha256` `target` `lock` `from_commit` `from_name` `from_time` `to_commit` `to_name` `to_time` `escaped` |
+| `--status` | `folder` `archive` `state` `commit` `time` `error` `error_time` `escaped` |
 
 What they hold:
 
@@ -625,6 +663,10 @@ sync:
                                  ssh://[user@]host[:port]/path: only the archive's tail crosses.
   --watch <folder> <archive>     --sync on every change, at most every --commit-interval seconds
                                  (30).
+  --status                       the folders this machine syncs, as it remembers them
+                                 (~/.local/state/stratazip): the archive of each, how far it had
+                                 come and when, whether it stands so now (not there, another, gone
+                                 back, further on), and why the last run did nothing, if it did.
   --merge <a> <b>                b's changes since their common commit fused into a.
   --serve <archive>              the far side of a remote sync (stdin and stdout).
 
@@ -783,7 +825,7 @@ options, reading one:
   --jsonl, --csv                 the listing as a table, a row a line, the same columns always
                                  (docs/GUIDE.md names them); what is omitted is said on standard
                                  error with its code (status 4), never as a row. With --list,
-                                 --sums, --diff, --log and --versions.
+                                 --sums, --diff, --log, --versions and --status.
   --json                         one JSON document. With --diff, --log, --info, --analyze, --search
                                  and --similar.
   --hash                         compare contents by SHA-256. With --diff.
@@ -832,6 +874,13 @@ options, the sync:
   --rehash                       read every file: without it, one whose size and time are as the
                                  archive has them is taken as unchanged. With --sync, --watch and -c
                                  of a folder.
+  --new                          the archive given is this folder's from now on, though this machine
+                                 remembers another one for it, or that one is missing (a new one is
+                                 made then). With --sync and --watch.
+  --accept-older                 go on from an archive that has come less far than this machine
+                                 remembers (an older copy put back). With --sync, --watch, --merge,
+                                 --mount --rw, --seal, --unseal, --relock, --rotate, --sign, --index
+                                 and --embed-refs.
   --confirm-changes              allow a sync that takes in more than half of the tree's files
                                  changed at once, most of them turned to noise (as a program that
                                  encrypts them leaves them). With --sync and --watch.
@@ -971,14 +1020,14 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `arckndrfs` | REFUSED-KIND-ARCHIVE | 2 | the archive is the wrong kind for the command: one stream where a directory archive is needed, or the other way round, or a pipe where a file is needed | use the command for its kind (-d for both; --list, --log and the journal's commands for a directory archive in a file) |
 | `arckptwrn` | WARNING-KEPT-ARCHIVE | 0 | an option that shapes only a new archive was given with one that exists, which keeps what it was made with (its recovery records, its block size): done, without it | -c makes a new archive with it; --info says what this one keeps |
 | `arcmisfal` | FAILED-MISSING-ARCHIVE | 1 | a drive's archive was deleted, or another file put in its place, while it was mounted: the drive held the last copy, and commits no more into it | --umount the drive: it writes all it holds to a new file beside the path (the line names it); move that where it belongs |
-| `arcmisrfs` | REFUSED-MISSING-ARCHIVE | 2 | the archive named is not there | check the path |
+| `arcmisrfs` | REFUSED-MISSING-ARCHIVE | 2 | the archive named is not there; a --sync or --watch says it of the archive this machine remembers for the folder, and makes no new one in its place | check the path, or mount its disk; --new makes a new one |
 | `arcmiswrn` | WARNING-MISSING-ARCHIVE | 0 | a drive's archive was moved while it was mounted: the drive goes on writing into it where it is now | nothing to do; --compact and later mounts take the new path |
 | `arcnewrfs` | REFUSED-NEWER-ARCHIVE | 2 | the archive holds what a later version wrote, which this version cannot read, or cannot write back without losing it | update StrataZip; this version still reads what it can, and writes nothing over what it cannot keep |
 | `arcnotrfs` | REFUSED-NOT-ARCHIVE | 2 | the file named is not a StrataZip archive | check the path; a damaged header is --repair's or --salvage's |
 | `arcoldrfs` | REFUSED-OLDER-ARCHIVE | 2 | the archive is format 9 (StrataZip 1.1's), which has no journal, lock, sync, writable mount, index or merge | --compact <archive> makes it format 11 (StrataZip 1.1 then no longer opens it) |
 | `arcprvnte` | NOTE-PRIVACY-ARCHIVE | 0 | the archive holds, in clear, a file or folder that not everyone may read, so the archive was made readable by its owner alone | chmod it if others may read what it holds: it is not changed again until something private is added; --seal keeps it from whoever holds a copy |
-| `arcrplrfs` | REFUSED-REPLACED-ARCHIVE | 2 | a watch found another archive at the path of the one it writes: nothing was written into that one, and the watch ended | put the right archive back (or mount its disk), then start the watch again; to start afresh with that one, --sync into it knowingly |
-| `arcrplwrn` | WARNING-REPLACED-ARCHIVE | 0 | a watch found another version of its archive at the path, written elsewhere, without the last commits made here (a sync service does this when two machines wrote at once): the watch went on with that one | if the service kept the other version beside it as a conflicted copy, --sync or --merge takes in what it holds |
+| `arcrplrfs` | REFUSED-REPLACED-ARCHIVE | 2 | another archive stands at the path than the one this folder syncs with, as this machine remembers it, or a running watch saw it: nothing was written into it (a watch ends) | put the right archive back (or mount its disk) and run it again; --new goes on with the one that is there |
+| `arcrplwrn` | WARNING-REPLACED-ARCHIVE | 0 | a --sync or a watch found another version of its archive at the path, written elsewhere, without the last commits made here (a sync service does this when two machines wrote at once): it went on with that one | if the service kept the other version beside it as a conflicted copy, --sync or --merge takes in what it holds |
 | `arctrnfal` | FAILED-TRUNCATED-ARCHIVE | 1 | the archive ends before its records do: a copy cut short, or a write that stopped | copy it whole again; -v says where it ends, --salvage keeps what is there |
 | `arcunrfal` | FAILED-UNREADABLE-ARCHIVE | 1 | the archive could not be read once reading had begun (an I/O error, or a seek it refused) | check the disk or the device it is on; -v reads it all |
 | `arcunrrfs` | REFUSED-UNREADABLE-ARCHIVE | 2 | the archive cannot be opened for reading | check its permissions |
@@ -998,7 +1047,8 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `cmtdfrrfs` | REFUSED-DIFFERENT-COMMIT | 2 | --expect-commit: the archive's commit of that number is not the one expected (another history, or a copy rolled back and written again) | check where the archive came from; the number and commit you expected are the last ones you trusted |
 | `cmtmisfal` | FAILED-MISSING-COMMIT | 1 | --log <archive> <path>: no commit the archive holds touched that path | --list shows what it holds; a compaction starts the history again |
 | `cmtmisrfs` | REFUSED-MISSING-COMMIT | 2 | there is no such commit in the archive: nothing done | --log lists the commits it holds |
-| `cmtoldrfs` | REFUSED-OLDER-COMMIT | 2 | the archive has come less far than it had (what --expect-commit says, or a watch wrote): an older copy was put in its place | check where the archive came from; nothing was read or written |
+| `cmtoldrfs` | REFUSED-OLDER-COMMIT | 2 | the archive has come less far than it had (as --expect-commit says, as this machine remembers it, or as a watch wrote it): an older copy was put in its place | check where the archive came from: nothing was read or written. --accept-older goes on from the older one |
+| `cmtoldwrn` | WARNING-OLDER-COMMIT | 0 | the archive read has come less far than this machine left it at that path: an older copy was put in its place (said once) | put the newer one back if it was not meant; a command that writes into it refuses until --accept-older |
 | `cmtunwfal` | FAILED-UNWRITABLE-COMMIT | 1 | a commit could not be written; the archive holds the one before it | check the disk; what was written since is in the mount's log |
 | `cmtwrgnte` | NOTE-WRONG-COMMIT | 0 | the archive's newest commit index does not match its tree (a writer's wrong word): opened by the whole replay instead | nothing to do; --compact writes it again |
 | `ctlcnxfal` | FAILED-CONNECTION-CONTROL | 1 | the drive's control socket did not answer the command | check the mount is still running; run it again |
@@ -1140,6 +1190,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `srholdwrn` | WARNING-OLDER-SEARCH | 0 | the write is done, but the search index was not brought up to date with it | --index <archive> does it |
 | `srhprtnte` | NOTE-PARTIAL-SEARCH | 0 | a text file longer than 16 MiB: the search index has the words of its first 16 MiB alone | nothing to do; --search does not find what comes after |
 | `srhunwfal` | FAILED-UNWRITABLE-SEARCH | 1 | the search index could not be written (what was committed before it stands) | --index <archive> again; the reason says why |
+| `sttunwnte` | NOTE-UNWRITABLE-STATE | 0 | the machine's memory of what its folders sync with (~/.local/state/stratazip) could not be written; the sync itself was done | check that folder's permissions and space, or keep it elsewhere with STRATAZIP_STATE=<folder> (off keeps none) |
 | `wchlimwrn` | WARNING-LIMIT-WATCH | 0 | a watch could not watch every folder (the system lets a user watch only so many): a change in the others is found by the regular pass, or with the next change elsewhere | raise fs.inotify.max_user_watches (sysctl), or --poll |
 | `wchnetnte` | NOTE-NETWORK-WATCH | 0 | the folder watched is on a network or FUSE file system: what other machines change there is not reported, and is found by the regular pass | nothing to do, or --poll for a pass every interval |
 | `wchpasfal` | FAILED-PASS-WATCH | 1 | a pass of --watch failed (named above with its own code); the watch kept going | see each pass's code; the next pass retries |

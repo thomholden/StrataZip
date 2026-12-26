@@ -47,10 +47,15 @@ def site():
     os.remove("site/home"); put("site/reports/q1.txt", "First quarter, corrected\n"); z("--sync", "site", "site.stz")
 def prices():
     put("prices.csv", "date,close\n" + "".join("2026-%02d-%02d,%.2f\n" % (1 + i // 28, 1 + i % 28, 100 + i / 7) for i in range(300)))
+def research():
+    c = ["date,close", "2026-11-24,101.50", "2026-11-25,103.00"]
+    put("research/candles.csv", "\n".join(c) + "\n"); z("-c", "research", "research.stz")
+    c[2] = "2026-11-25,102.00"; put("research/candles.csv", "\n".join(c + ["2026-11-26,99.00"]) + "\n"); z("--sync", "research", "research.stz")
 def z(*a): subprocess.run([BIN, *a], check=True, capture_output=True)
 
 MADE = [("README.md", "$ stratazip -l 9 -c prices.csv", prices), ("GUIDE.md", "## 1.", station), ("GUIDE.md", "## 2.", project), ("GUIDE.md", "## 3.", office), ("GUIDE.md", "## 4.", laptop),
-        ("GUIDE.md", "## 5.", manuals), ("GUIDE.md", "## 6.", project), ("GUIDE.md", "## Listings as tables", site)]
+        ("GUIDE.md", "### The data as it was known then", research), ("GUIDE.md", "## 5.", manuals), ("GUIDE.md", "## 6.", project), ("GUIDE.md", "## Listings as tables", site)]
+SUBS = [k for _, k, _ in MADE if k.startswith("### ")]
 BEFORE = {"stratazip --sync project backup.stz": night}   # what the page's words say happened just before a command
 FIRST = ("--search", "--info")                          # what these print is the material's own words and make-up: their first line alone
 
@@ -80,7 +85,7 @@ def blocks(t):
     """(line, section heading, [(command, its lines, its exit)]) for every fenced block that shows commands"""
     sec = ""; ls = t.split("\n"); i = 0
     while i < len(ls):
-        if ls[i].startswith("## "): sec = ls[i]
+        if ls[i].startswith("## ") or ls[i] in SUBS: sec = ls[i]   # a part of a section with material of its own
         if ls[i].startswith("```"):
             j = i + 1
             while not ls[j].startswith("```"): j += 1

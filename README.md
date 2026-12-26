@@ -324,9 +324,13 @@ See [SECURITY.md](SECURITY.md) for what a lock and a signature protect, and what
 - A third: a sync that finds more than half of the files changed at once, most of those it
   looks at turned to noise, as a program that encrypts them would leave them, writes nothing
   and asks for `--confirm-changes`.
+- **The machine remembers** which archive a folder syncs with, and how far it had come. If it
+  is missing (a disk not mounted), another, or an older copy, the sync writes nothing and
+  says so; `--new` and `--accept-older` go on by name. `--status` lists every folder. What it
+  keeps is in `~/.local/state/stratazip` (`STRATAZIP_STATE` moves it; `off` keeps none).
 - **What counts as changed.** A file whose size and modification time are as the archive has
-  them is not read. A program can put both back after a change; `--rehash` reads every file,
-  and a running `--watch` reads whatever was written since its last pass.
+  them is not read, unless its change time is later than the last sync: a program can put the
+  first two back after a change, and not the third. `--rehash` reads every file.
 - `--compact` keeps what a replica that is behind will need; `--replica-age <days>` (180)
   forgets one not synced for longer, and `--compact --forget-replicas` forgets them all, for
   an archive about to be given away (the records name the folders' paths and machines).

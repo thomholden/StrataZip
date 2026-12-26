@@ -206,9 +206,17 @@ that uses a feature it does not know, and says so; one whose history is coded af
   (`arcrplwrn`). A writable drive went on committing into an archive that had been deleted, and all of it was lost at the unmount: it now
   says so at once (`arcmisfal`), and the unmount writes everything it held to a new file beside the path. What a drive has to say it says as
   it happens; a commit that failed was said only at the unmount.
+- **The machine remembers which archive a folder syncs with**, and how far it had come. A `--sync` whose archive is missing (a disk not
+  mounted), another, or an older copy put back made a new archive, or committed into whatever stood there, with status 0. It now writes nothing, says
+  which, and ends with status 2 (`arcmisrfs`, `arcrplrfs`, `cmtoldrfs`), as does the first pass of a `--watch`; over ssh too, where the
+  refusal names this machine's own copy of the lost archive. `--new` and `--accept-older` go on when it is meant. **A script that deletes an
+  archive and syncs it anew needs `--new` now.** Another machine's version, put there by a sync service, is gone on with, and said (`arcrplwrn`).
+  Every other command that writes refuses an older copy put back at the path too, and one that reads it says so once (`cmtoldwrn`).
+  `--status` lists every folder and how its archive stands. The memory is in `~/.local/state/stratazip`; `STRATAZIP_STATE` moves it, and
+  `STRATAZIP_STATE=off` keeps none.
 - **What was written is read.** A file rewritten at its old size and time (a VeraCrypt container, a file restored over itself) passed the
-  quick check, in a running `--watch` too. A watch now reads every file whose change time has moved since its last pass, which no program can
-  set. `--rehash` reads every file, for `--sync`, `--watch` (its first pass) and `-c --from`.
+  quick check, in a running `--watch` too. A `--sync` and a watch now read every file whose change time has moved since the last pass on this
+  machine, which no program can set. `--rehash` reads every file, for `--sync`, `--watch` (its first pass) and `-c --from`.
 - **A tree turned to noise is not taken in unasked.** A sync that finds more than half of the archive's files changed at once (five at
   least), and most of those it looks at turned to noise, as files are that a program has encrypted, writes nothing and says so (`filchgrfs`,
   status 2); `--confirm-changes` when it is meant. `-n` now says when the run it plans would be refused, by this or by `--confirm-deletions`.

@@ -59,6 +59,7 @@
 #define STRATAZIP_SYNC_H
 
 #include "stratazip.h"
+#include "state.h"
 
 #include <QByteArray>
 #include <QString>
@@ -95,6 +96,8 @@ public:
         quint64                                                    cmt_        = 0;       // commits since
         QByteArray                                                 tip_;                  // where it ends: its base's id, and its last commit's SHA-256
         std::shared_ptr<std::set<QByteArray>>                      tps_;                  //   every such state seen
+        std::map<QByteArray, quint64>                              cnt_;                  // each writer's highest count, by its id: only grows, compactions too
+        qint64                                                     mem_        = 0;       // known from the machine's memory (stt), written then (ns); 0: seen in this run
     };
 
     // ---- Options ----
@@ -128,6 +131,9 @@ public:
         wid                                                        who_;                  // the archive this must be (a watch's, after its first pass): missing, another, or an older copy of it is refused
         int                                                        reg_        = 600;     // --watch: a pass at least this often (s), whatever the kernel reported
         bool                                                       cfd_        = false;   // --confirm-deletions: a sync may delete more than half of the tree's files
+        // what the machine remembers, set aside by name
+        bool                                                       new_        = false;   // --new: whatever archive is there, or none, is the folder's from now on
+        bool                                                       old_        = false;   // --accept-older: an older copy of its archive is gone on from
     };
 
     // ---- What a pass did ----
@@ -176,6 +182,8 @@ public:
         wid                                                        who_;                  // R1c: the archive as this pass left it
         bool                                                       rpl_        = false;   //   it was another version of it, without this writer's last commits
         qint64                                                     ctm_        = 0;       //   the latest change time seen in the folder, ns
+        qint64                                                     bgn_        = 0;       // when the pass began, ns
+        bool                                                       rsc_        = false;   //   its archive lacks commits made here: every file is read against it
         // 1.2.1
         QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said; R1a: tagged with its code, and the files changed while read
         QStringList                                                nte_;                  // R1a: the walk's notes (a mount entered or stopped at), tagged
@@ -214,6 +222,23 @@ public:
     QStringList                                     newsay(
          const sts&                                                 s
     );
+
+    // ----the machine's memory of a folder and its archive (stt; 22.155) ----
+    // What a run is to hold its archive to, and since when a changed file is read, into o (nothing where nothing is remembered, or --new).
+    static void                                     memget(const QString& dir, const QString& arc, opt& o);
+    // What a run left, remembered (ok) or why it did nothing (cod, msg); false with why where the memory cannot be written.
+    static bool                                     memput(const QString& dir, const QString& arc, const sts& s, QString& why);
+    static QString                                  memunw(const QString& why);        // the sentence for it
+    static void                                     memerr(const QString& dir, const QString& arc, const char* cod, const QString& msg);
+    // The archive as it stands now, into s: after what followed the pass (an index's commit, a compaction).
+    static void                                     memnow(const Z& z, const QString& arc, sts& s);
+    // An archive made again by -c where one is remembered for that folder: this one from now on. bgn: when that run began, ns.
+    static void                                     memnew(const Z& z, const QString& dir, const QString& arc, qint64 bgn);
+    // Since when a file that changes is to be read next time: past the latest change time seen, or the pass's start less two seconds where that is earlier.
+    static qint64                                   bound(const sts& s) { const qint64 b = s.bgn_ - 2000000000; return s.ctm_ && s.ctm_ < b ? s.ctm_ + 1 : b; }
+    // Every pairing remembered, and how its archive stands to that now.
+    struct                                          mst { stratazip::stt::prg p_; QString st_; quint64 cmt_ = 0; };
+    static std::vector<mst>                         memlst(const Z& z);
 
     // ---- Watching ----
     // A pass at once; then a pass whenever the folder has changed and gone quiet (half a second),

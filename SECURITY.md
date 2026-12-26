@@ -97,6 +97,13 @@ crash can leave the last commits unsigned: `--verify-sig` says how far the signa
 reach and how many commits follow the last good one. `--expect-commit` refuses an archive
 rolled back to an older commit.
 
+**What a machine keeps beside the archive**: for each folder it syncs and each archive it adds commits to,
+their paths, the archive's id, its last commit's hash and each writer's commit count, in `~/.local/state/stratazip`
+(`STRATAZIP_STATE=off` keeps none); and for a sync over ssh a whole copy of the far archive, sealed where
+that is sealed, in `~/.cache/stratazip`. Both are readable by their user alone. The first is how a sync
+refuses an older copy of its archive, or another one, put at its path. It is a guard against mishaps, not
+against someone who can write the archive: that is what a signature and `--expect-commit` are for.
+
 **The test switches**: the self-test exercises unusual cases (a variant turned off, an id held
 fixed) through `STRATAZIP_` environment variables. A release build reads them only inside a self-test
 session, which `--test` begins with a random key in a private file of its own and passes to the

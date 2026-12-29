@@ -9137,6 +9137,14 @@ mainrun(int argc, char* argv[]) {
                 }
             }
             out << p << ": " << (r.oky_ ? (nrp1 ? "NEEDS REPAIR, " : "OK, ") + what : "FAIL " + r.msg_) << "\n";
+            if (r.oky_ && src.isOpen()) {                 // 1.2.8: an end no commit accounts for, said: -v said OK and nothing of it
+                qint64 at = 0; quint64 num = 0;
+                if (const qint64 n = stratazip::Archiver::jrntail(src, at, num); n > 0) {
+                    out.flush();
+                    err << QString("note: %1: a torn tail of %2 bytes from %3, which the next writer cuts: what a write cut short before its commit leaves, or a newest commit damaged past reading (the last commit here is #%4)").arg(p).arg(n).arg(at).arg(num) << "\n";
+                    err.flush();
+                }
+            }
             ok = ok && r.oky_;
             nrp = nrp || nrp1;
             nrp1 = false;
@@ -9186,6 +9194,32 @@ mainrun(int argc, char* argv[]) {
                     r.msg_.replace(0, 27, QStringLiteral("nothing the recovery records cover is damaged (the damage lies where none reaches, as in an entry a crash left uncovered)"));
                 r.msg_ += QString("; the journal is still damaged at byte %1, %2 commit(s) out of reach: --salvage %3 <new archive> keeps every file that can still be read").arg(x.dat_).arg(x.dmg_).arg(pos[1]);
             }
+        }
+        if (r.oky_ && f.seek(0)) {                        // 1.2.8: and what no recovery record reaches: -v went on asking for a repair that had done nothing
+            QStringList ql, qn;
+            int qv = 0;
+            const stratazip::Archiver::rsl qr = stratazip::Archiver::arcqck(f, ql, qv, qn);
+            QStringList w;                                // and what is damaged still: it ended 0 and said "no damage found" where -v fails
+            if (qr.oky_ && (qv == 1 || qv == 4)) for (const QString& l : ql) if (!l.startsWith(QLatin1String("checked")) && !l.contains(QLatin1String("of a later version")) && (l.contains(QLatin1String("amage")) || l.contains(QLatin1String("BAD")) || l.contains(QLatin1String("CRC")))) w << l.trimmed();
+            if (!qr.oky_ && qr.msg_ == QLatin1String("not an archive")) w << QStringLiteral("the archive's first bytes, which say what it is");
+            QByteArray hd;                                // nor does a clean check say much of a base that no digest answers for, its own damaged or none ever written
+            QString dw;
+            const int dg = f.seek(0) ? stratazip::Archiver::arcdig(f, dw) : 0;
+            if (dg != 0 && dg != 1 && qr.oky_ && qv == 0) qv = 3;   // what -v says of the base's digest, the quick check may not
+            const bool nod = qv != 3 && w.isEmpty() && f.seek(0) && (hd = f.read(10)).size() == 10 && f.seek(0) && stratazip::Archiver::arckind(f) == 2 && (quint8(hd[4]) < 11 || !qn.filter(QStringLiteral("the base has no digest")).isEmpty());
+            if (!w.isEmpty() || nod || (qr.oky_ && qv == 3)) {     // whether it costs a file only a decoder can say: every one is read
+                stratazip::Archiver::dsts d;
+                if (f.seek(0) && zip.dirdec(f, QString(), &d).oky_) { if (!nod) r.msg_ += "; every file reads, but what is damaged still cannot be mended: no recovery record reaches it" + (w.isEmpty() ? QString() : " (" + w.mid(0, 2).join("; ") + ")") + "; --salvage writes every file into a new archive"; }
+                else {
+                    r.oky_ = false;
+                    r.msg_ = (fix || mnd ? r.msg_ + "; but damage is left" : QStringLiteral("damage found")) + " where no recovery record reaches, and not every file reads" + (w.isEmpty() ? QString() : ": " + w.mid(0, 3).join("; ")) + "; --salvage " + pos[1] + " <new archive> keeps every file that does";
+                }
+            }
+        }
+        if (r.oky_) {                                     // 1.2.8: and an end no commit accounts for: "no damage found" was all it said of one
+            qint64 at = 0; quint64 num = 0;
+            if (const qint64 n = stratazip::Archiver::jrntail(f, at, num); n > 0)
+                r.msg_ += QString("; a torn tail of %1 bytes from %2 left as it was: what a write cut short leaves, or a newest commit damaged past reading (the last commit here is #%3)").arg(n).arg(at).arg(num);
         }
         out << (r.oky_ ? "" : "error: ") << r.msg_ << "\n";
         if (!xfin()) return 1;

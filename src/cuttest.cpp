@@ -307,6 +307,40 @@ run(const chkf& chk) {
         ok = QFile::setPermissions(a, QFileDevice::ReadOwner | QFileDevice::WriteOwner) && run({"--salvage", a, d + "/v.stz"}).rc == 0 && run({"-c", s, a, "--read-back", "-q"}).rc == 0;
         chk(ok && !(QFile::permissions(d + "/v.stz") & oth) && !(QFile::permissions(a) & oth), "a private archive salvaged, or made again with --read-back: private still");
     }
+    // 1.2.8: an archive that holds others, stored as they are: --repair takes none of their recovery records for its own.
+    {
+        const QString d = t + "/inn";
+        QDir().mkpath(d);
+        int ch = 0, vb = 0;
+        bool ok = true;
+        for (int i = 0; i < 6; ++i) {
+            const QString s = d + "/s" + QString::number(i), u = d + "/u" + QString::number(i), a = d + QString("/a%1.stz").arg(i), o = d + QString("/o%1.stz").arg(i);
+            QDir().mkpath(s); QDir().mkpath(u);
+            for (int k = 0; k < 3; ++k) ok = ok && wrall(s + QString("/f%1").arg(k), noise(700 * (i + 1) + 311 * k, quint32(100 + 10 * i + k)));
+            ok = ok && run({"-c", s, u + "/inner.stz", "-q"}).rc == 0 && run(QStringList{"-c", u, a, "-q"} + (i % 2 ? QStringList{"-r", "5"} : QStringList{})).rc == 0;
+            vb += run({"-v", a}).rc != 0 || run({"-v", "--quick", a}).rc != 0;
+            ch += run({"--repair", a, o}).rc != 0 || rdall(o) != rdall(a);
+        }
+        chk(ok && !ch && !vb, QString("archives that hold another: whole by -v and --quick (%1 of 6 not), and --repair gives each back as it was (%2 of 6 not)").arg(vb).arg(ch));
+    }
+    // 1.2.8: a newest commit both of whose own records are damaged: with recovery records it needs a repair, which gives it back; without, it is said.
+    for (const bool rec : {true, false}) {
+        const QString d = t + (rec ? "/endr" : "/endn"), s = d + "/s", a = d + "/a.stz", o = d + "/o.stz";
+        QDir().mkpath(s);
+        bool ok = wrall(s + "/a", prose(12, 30000)) && run(QStringList{"-c", s, a, "-q"} + (rec ? QStringList{"-r", "10"} : QStringList{})).rc == 0;
+        for (int i = 0; i < 2; ++i) ok = ok && wrall(s + QString("/n%1").arg(i), prose(quint32(13 + i), 9000)) && run({"--sync", s, a, "-q"}).rc == 0;
+        const QByteArray good = rdall(a), h = QByteArray("\0\0\0\0\x50\0\0\0\x7e", 9);
+        const qsizetype l2 = good.lastIndexOf(h), l1 = good.lastIndexOf(good.mid(l2, 93), l2 - 1);
+        ok = ok && l1 > 0 && l2 > l1;
+        QByteArray bad = good;
+        if (ok) for (const qsizetype p : {l1, l2}) for (int i = 20; i < 60; ++i) bad[p + i] = 'U';
+        ok = ok && wrall(a, bad);
+        const auto v = run({"-v", a}), q = run({"-v", "--quick", a}), r = run({"--repair", a, o});
+        const bool wl = rec ? v.rc == 3 && q.rc == 3 && r.rc == 0 && rdall(o) == good
+                            : v.rc == 0 && v.e.contains("a torn tail of") && r.rc == 0 && (r.o + r.e).contains("a torn tail of");
+        chk(ok && wl, rec ? QString("a newest commit whose own two records are damaged, with recovery records: -v and --quick say so, and --repair gives it back byte for byte (%1, %2, %3)").arg(v.rc).arg(q.rc).arg(r.rc)
+                          : QStringLiteral("  without: -v and --repair say that bytes past the last commit are there, and what they may be"));
+    }
 }
 
 } // namespace p13

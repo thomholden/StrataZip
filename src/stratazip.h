@@ -221,6 +221,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -637,6 +638,10 @@ public:
     class                                           bcache {
     public:
         explicit                                    bcache(quint64 cap) : cap_(cap) {}
+        std::map<quint64, QString>                  bad_;                                  // 1.2.8: --salvage: the blocks that did not decode, and why: once, not once for every file in them
+        bool                                        kpb_        = false;
+        std::mutex                                  bmx_;
+        std::set<quint64>                           dbt_;                                  // and those read though they do not check
         std::shared_ptr<const std::vector<quint8>>  get(quint64 key);
         void                                        put(quint64 key, std::shared_ptr<const std::vector<quint8>> v);
         quint64                                     used() const { return use_; }
@@ -1270,6 +1275,8 @@ public:
         ,int&                                                       vrd
         ,QStringList&                                               nck
     );
+    static rsl                                      arcqkb(const quint8* b, qint64 n, QStringList& out, int& vrd, QStringList& nck);   // of its bytes, mapped or read
+    static qint64                                   jrntail(QIODevice& in, qint64& at, quint64& num);   // 1.2.8: the bytes past its last commit, where they begin, and that commit's number
 
     // ---- --analyze ----
     // What the analysis sees in a file before anything is coded ('s intelligence, made

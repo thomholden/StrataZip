@@ -4,6 +4,63 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.8 (2026-12-29)
+
+Fifteen faults, all in every 1.2 release: what `--repair` and `--salvage` do when it matters, and damage that was there and not said. The format is
+unchanged.
+
+- **`--salvage` could lose a whole archive to one damaged bit, or to a cut.** The bit, in an archive made without `-r`: a record's header says how
+  long it is; where the last block's length was wrong by a bit, every record before it was judged lost too: of 60 files, none came back. All 60 do
+  now. The cut, in any: an archive whose copy did not finish, say, gave back nothing; now it gives what came before the cut. A damaged header is
+  weighed by itself and by where it leads, and made again from what stands around it; a block whose kind, size or CRC is damaged is read by the
+  others; a sync's files that were stored as they are, for they do not shrink, are no longer lost with the first of its records; and a file is
+  kept, as before, only where its own SHA-256 is right. Of 300 small archives damaged in 4,500 ways (a header's byte, a cut, a sector
+  gone, bytes missing or put in), 1.2.7 lost about twice as many files as this version. **If an earlier version salvaged less than you hoped from an archive you still
+  have, try again with this one.**
+- **`--salvage` gave back next to nothing where a few bytes were missing from the middle, or had been put in.** Everything after them then stands a
+  little off from where the archive says it does. An archive says how far, though: `--salvage` puts its own copy back in line first, and goes on from
+  there. Of an archive of 360 MB and 60 syncs with 99 bytes gone, 1.2.7 gave back 30 of 12,060 files, in nine minutes, and this version all of them, in
+  13 seconds. Of 40 small ones, 48 of 360 files before and 252 now; with recovery records, which say to the byte where some were put in, 167 and 359.
+- **`--salvage` left out a commit and said "nothing lost".** Where both records of a commit in the middle were damaged, its files were missing from what
+  `--salvage` wrote, and nothing said so: 89 of 198 small archives lost files that way. The commit after it says where it stood; it is read now by
+  what its own records say, and all 198 came back whole. One that cannot be read is named.
+- **`--repair` of an archive that holds other archives wrote a broken copy.** An archive kept inside another keeps its own small recovery records,
+  and `--repair` took those for the outer one's: it laid their bytes over good ones, said how many shards it had rebuilt, and the copy could not be
+  read. Of 40 such archives, with nothing wrong with them, 18 came out broken. `-v --quick` called some of them damaged. The archive itself is never
+  touched by `--repair`. **If a repaired copy did not read, repair the original again with this version.**
+- **A damaged newest commit passed as whole.** A commit is written with two records that say it is one. Where both of the newest commit's were
+  damaged, `-v` said OK, `--repair` said that it found no damage, and the next sync cut the commit off without a word. In an archive with
+  recovery records (`-r`), `-v` and `-v --quick` say NEEDS REPAIR now, no command writes over it, and `--repair` gives the commit back, byte
+  for byte. Without them such an end can't be told from a write cut short by a crash; `-v` and `--repair` say that it is there, and that it may
+  be either. A signed archive always failed `-v` here. **`-v` with this version says whether an
+  archive, or a copy of one, has such an end.**
+- **`--repair` ended 0 where a file was lost.** Where no recovery record reaches the damage (an archive made without `-r`, say), it said "no
+  damage found", though `-v` failed the archive. It reads every file now where damage is left: it ends 1 if one does not read, and says so if all do.
+- **`--repair` said "no damage found" where `-v` asked for one**, for ever: a file list's recovery record whose first head was damaged, or
+  both of its heads. It is made again now, over bytes that are proved first.
+- **`--repair` of more damage than the parity mends spoiled the parity that was left.** In the copy it writes, it made the recovery record again over
+  the bytes that were damaged still. That copy's parity said that they were right, and what the old parity could have told was gone from it. The
+  record is left as it is there now. **If a repaired copy still fails `-v`, keep the original: it can hold more than the copy.**
+- **A damaged recording could end StrataZip instead of being reported.** Where a block of a WAV's sound was damaged (it is coded as sound at levels 4
+  and up), one number read from it as another could stop the program with an "unhandled exception", from `-d`, `-v` or `--salvage`: 15 times of 60
+  where the whole block was overwritten. It is refused now like any other damaged block, and `--salvage` goes on to the rest.
+- **`-v --quick` ended without a word** ("Bus error") when the archive was cut shorter while it was read, by a sync service writing it in
+  place, for one. It says so now, status 1.
+- **A deleted file's name stayed readable.** A file deleted from a folder, the folder then sealed and the archive compacted: a machine that had
+  not synced `--two-way` since kept the file's name in clear in the archive, and so the sealed folder's. It goes under the lock now; compact
+  the archive again with this version to take out one that is there.
+- **A damaged archive that holds others gave their files for its own.** `--salvage` could read an inner archive's commits or file list as the
+  outer one's, and give back none of its files, or the inner one's under names of its own. Where the damage took the end of a file list and the
+  start of the block after it, `--repair` could lay the inner archive over the outer in its copy: with recovery records, in every one of 56
+  tries. Past damage, a file list, a commit and a recovery record are taken now only where they are shown to be this archive's, by the place
+  they name; what nothing shows to be is said, and left out.
+- **`--repair` could write over good bytes in an archive with nothing wrong with it**, where its sizes fell one way: one in 549 small archives
+  tried, one that held a single file of 16 bytes, for one. Its copy failed `-v`, and `--repair` had ended 0. The archive itself is never touched.
+- **`--repair` of an archive whose first bytes are gone** could end 0 with a copy that no command takes for an archive. It says so, and ends 1.
+- **An archive that a later version has added to was called damaged.** Where a commit held what 1.2 cannot read, the listings, `-v` and `--quick`
+  spoke of data that does not add up or of a damaged journal; they say now that a later version wrote it, and can open it. `--salvage` gives back
+  the files of the commits it can read; it lost every commit such a version had made.
+
 ## 1.2.7 (2026-12-26)
 
 What a command writes no longer takes the place of what it still needs. Eight faults, three of them `--repair`'s; all are in every 1.2

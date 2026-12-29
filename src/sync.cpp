@@ -1028,7 +1028,9 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
             // (gone on one side and changed on the other is no merge: nothing would read it), nor where a lock holds it now (that conflict keeps both).
             if (li < 0 && !layx(x, lid).count(p)) continue;
             const QByteArray sk = shk(o.c.sha);
-            if (li < 0 && std::any_of(x.lks_.begin(), x.lks_.end(), [&](const auto& K) { return K.opn_ && layx(x, lidb(K.id_), true).count(sk); })) continue;
+            // in an archive with a lock no text is kept in clear for this at all: it may be an earlier draft of what was sealed since, under another
+            // name and changed on the way, and nothing here can tell. The folder's conflict there, if it comes to one, keeps both.
+            if (li < 0 && !x.lks_.empty()) continue;
             const QByteArray bn = basnam(o.c.sha, lid);
             if (need.count({li, bn})) continue;
             if (bases.count({li, bn})) { need.insert({li, bn}); continue; }
@@ -1075,8 +1077,9 @@ QString keeper(const Z& z, QIODevice& in, const Z::idx& x, std::vector<Z::atced>
         }
         std::map<int, std::map<QByteArray, ove>> tl;        // the locks its record now goes on under, and what goes
         if (a.li < 0) for (auto i = nov.begin(); i != nov.end();) {
-            const int li = taken(i->first);
+            int li = taken(i->first);
             if (li == -1) { ++i; continue; }
+            for (int t; li >= 0 && (t = tookby(x, li)) >= 0;) li = t;   // given a new key since: what it took goes on under that one, for the old lock goes with this compaction
             if (li >= 0 && !i->second.abs) {
                 cre c = i->second.c; c.trk = lidb(x.lks_[size_t(li)].id_);
                 tl[li][i->first] = ove{false, c};
@@ -2779,6 +2782,7 @@ S::merge(
             for (const auto& [p, ov] : R.ovl) {
                 if (ov.abs || ov.c.knd != Z::mfil || !ov.c.siz || ov.c.siz > (1 << 20)) continue;
                 if (layx(O, lid, true).count(shk(ov.c.sha)) || layx(A.x, lid, true).count(shk(ov.c.sha))) continue;
+                if (T < 0 && (!A.x.lks_.empty() || !B.x.lks_.empty())) continue;   // as the compaction's rule: no text in clear beside a lock
                 const QByteArray bn = basnam(ov.c.sha, lid);
                 if (A.x.atl_.byp_.count(bn) || !bsn.insert({T, bn}).second) continue;
                 const auto& VC = layx(*v.x, lid, true);

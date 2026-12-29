@@ -4,6 +4,35 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.9 (2026-12-29)
+
+Seven faults: one that could leave text in clear after a seal and five of `--salvage`, in every 1.2 release, and one that brought a deleted file back, since 1.2.6. The format
+is unchanged.
+
+- **An earlier draft of a sealed text could stay in the archive in clear.** It took folders synced both ways, a file moved into a folder and changed on the way, that
+  folder then sealed and the archive compacted, while another folder had not synced since: the text it had last agreed on, under the old name, was kept for its next
+  merge, readable without the key. An archive with a lock keeps no such text in clear now; if that folder changed the file too, both versions are kept instead of
+  merged. **If you have sealed something in an archive that more than one folder syncs with, run `--compact` on it once with this version** (the key is not
+  needed), and remember older copies of the archive.
+- **A deleted file came back after `--rotate` and `--compact`.** A file sealed, then deleted by one folder, the lock given a new key and the archive compacted, all before
+  another folder synced: that folder's copy went in again as a new file. The deletion holds now.
+- **"Nothing lost" was said of an archive whose end is gone.** Where an archive had been cut short, or its newest commit overwritten, `--salvage` gave back
+  what the last commit that reads holds, and did not say that anything stood after it. It says so now, with how many bytes and from where; and where the
+  file ends inside a commit's own last record, that it was cut there.
+- **A damaged list of files cost the whole commit it was in.** It costs the files it listed, and where it stood is said; what other lists in the same commit
+  hold is kept. (A commit that sealed something is still left out whole where a list in it is damaged, and said: a file it sealed would come back in clear
+  from the commit before.)
+- **A record whose kind was damaged could be passed over in such a commit too.** The same rule holds for it.
+- **Files of an archive kept in the archive could be given back as its own.** It took two damages at once: some of the kept archive's own first bytes, or of the
+  records around them, and the outer one's end. The kept one's commits were then taken for the outer one's. Whose each record is, is told now by more than one thing: by where
+  the blocks that hold it begin and end, by the length the file's last commit gives for itself, by where the base ends; and what all that leaves in doubt is left out, and said.
+- **What was lost was not always said where a record's length was damaged and nothing else.** What the base's end record and the last commit say of how much there was is held
+  against what was read, and where the end record does not read either, a record passed over is named.
+
+Of 189 small archives that hold others, each damaged in 40 ways (7,560 in all), most of them at two places at once, 1.2.8 lost files without saying so 184 times, and once gave
+a kept archive's files as the outer one's; this version did neither, kept more files 105 times, and fewer never. It is not proved: while it was being made, runs of as many still found a case or two.
+**If 1.2.8 or an earlier version salvaged an archive that held other archives, look at what it gave you, or try again with this one.**
+
 ## 1.2.8 (2026-12-29)
 
 Fifteen faults, all in every 1.2 release: what `--repair` and `--salvage` do when it matters, and damage that was there and not said. The format is

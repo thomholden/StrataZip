@@ -55,6 +55,7 @@ add_executable(stratazip
     src/searchtest.cpp
     src/sha256.cpp
     src/shards.cpp
+    src/parity.cpp
     src/shardtest.cpp
     src/stratazip.cpp
     src/sync.cpp
@@ -82,6 +83,7 @@ add_executable(stratazip
     src/search.h
     src/sha256.h
     src/shards.h
+    src/parity.h
     src/simd.h
     src/stratazip.h
     src/sync.h

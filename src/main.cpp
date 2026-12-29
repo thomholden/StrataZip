@@ -146,6 +146,7 @@ static QString spcdev(quint64 d) { return QString::number(d); }
 #include "sync.h"
 #include "search.h"
 #include "shards.h"
+#include "parity.h"
 #include "table.h"                 // R1a-2: a listing as a table
 #include "where.h"                 // --where
 #include "trust.h"                 // what an open takes as proved
@@ -2869,10 +2870,10 @@ public:
                 ns.push_back(id);
             }
             int fil = 0, dr = 0;
-            std::set<int> ul;                               // R1e-1: their locks no longer claim them; one left with nothing claims nothing
+            std::set<int> ul;                               // R1e-1: their locks no longer claim them; one left with nothing claims nothing, unless it is for everything (22.168)
             for (std::uint64_t id : ns) { ul.insert(nds_[id].trk); mark(id, -1, fil, dr); }
             if (!cmt("unseal")) return bad("cmtunwfal", "the commit failed: " + log.join("; "));
-            for (const int t : ul) if (t >= 0 && x_.lks_[size_t(t)].hcl_ && !setclm(t, layer(t).empty() ? std::set<QByteArray>() : Z::clmrem(x_, t, std::vector<QByteArray>(a.begin() + 1, a.end()))))
+            for (const int t : ul) if (t >= 0 && x_.lks_[size_t(t)].hcl_ && !setclm(t, layer(t).empty() && !x_.lks_[size_t(t)].clm_.count(QByteArray()) ? std::set<QByteArray>() : Z::clmrem(x_, t, std::vector<QByteArray>(a.begin() + 1, a.end()))))
                 return bad("cmtunwfal", "unsealed, but the lock is still for them: " + log.join("; "));
             settop();
             return {"ok", QString("unsealed: %1 file(s), %2 folder(s)").arg(fil).arg(dr).toUtf8()};
@@ -8055,7 +8056,12 @@ main(int argc, char* argv[]) {
 
 int
 mainrun(int argc, char* argv[]) {
+    // In a locale that is not UTF-8 (cron's, LC_ALL=C) Qt goes over to C.UTF-8, as it should, and says so in four lines on standard error, every
+    // run: a script that reads what we say read those too. Paths go by their bytes here whatever the locale.
+    static QtMessageHandler qmh = nullptr;
+    qmh = qInstallMessageHandler([](QtMsgType y, const QMessageLogContext& c, const QString& s) { if (!s.contains(QLatin1String("Detected locale")) && qmh) qmh(y, c, s); });
     QCoreApplication app(argc, argv);
+    qInstallMessageHandler(nullptr);
     QStringList arg;
 #ifdef Q_OS_UNIX
     for (int i = 1; i < argc; ++i) arg << stratazip::plt::dec(QByteArray(argv[i]));   // by its bytes: a path can hold any (plt::dec); what app takes for itself is out of argv by now
@@ -8340,7 +8346,8 @@ mainrun(int argc, char* argv[]) {
     int grpa = 0;                                         // --group-alike 1, --no-group-alike -1
     QStringList refs;                                     // --ref
     int shn = 0;                                          // --shards
-    QString sdir;                                         // --shard-dir
+    int parn = 0;                                         // --parity
+    QString sdir;                                         // --shard-dir; several with a 0 between them (shd::shdfnd)
     bool rres = false;                                    // --resolve-refs
     bool upg = false;                                     // --upgrade
     QString pbk;                                          // -v --quick --pubkey <key>
@@ -8475,7 +8482,9 @@ mainrun(int argc, char* argv[]) {
         else if (a == "--ref" && i + 1 < arg.size()) refs << arg[++i];      // an archive this one is built on (repeatable)
         else if (a == "--shards" && i + 1 < arg.size()) { bool o = false; shn = arg[++i].toInt(&o); if (!o || shn < 1 || shn > 4096) return usg("optvalusg", "--shards takes a number from 1 to 4096"); }
         else if (a == "--add-shard")               mod = "AS";             //
-        else if (a == "--shard-dir" && i + 1 < arg.size()) sdir = arg[++i];  //
+        else if (a == "--reparity")                mod = "RP";             //
+        else if (a == "--parity" && i + 1 < arg.size()) { bool o = false; parn = arg[++i].toInt(&o); if (!o || parn < 1 || parn > 254) return usg("optvalusg", "--parity takes a number from 1 to 254: how many of the files may be lost"); }
+        else if (a == "--shard-dir" && i + 1 < arg.size()) { sdir += (sdir.isEmpty() ? QString() : QString(QChar(0))) + arg[i + 1]; ++i; }  // repeatable
         else if (a == "--fingerprint")             mod = "FP";               // an archive's content fingerprint
         else if (a == "--resolve-refs")            { rres = true; mod = "C"; }
         else if (a == "--upgrade")                 { upg = true; if (mod.isEmpty()) mod = "UP"; }   // the compatibility rule (correction 1)   //compact into an archive that needs no reference
@@ -8690,7 +8699,7 @@ mainrun(int argc, char* argv[]) {
         static const std::map<QString, const char*> nam = {
             {"c", "-c"}, {"d", "-d"}, {"g", "--get"}, {"x", "--repair"}, {"SAL", "--salvage"}, {"s", "--seal"}, {"u", "--unseal"},
             {"R", "--relock"}, {"W", "--unlock"}, {"E", "--seal-dir"}, {"O", "--rotate"}, {"G", "--sign"}, {"K", "--keygen"},
-            {"M", "--mount --rw"}, {"U", "--umount"}, {"Z", "--lock"}, {"IX", "--index"}, {"AS", "--add-shard"}, {"ER", "--embed-refs"},
+            {"M", "--mount --rw"}, {"U", "--umount"}, {"Z", "--lock"}, {"IX", "--index"}, {"AS", "--add-shard"}, {"RP", "--reparity"}, {"ER", "--embed-refs"},
             {"SV", "--serve"}, {"C", "--compact --resolve-refs"}, {"UP", "--upgrade"}};
         const bool pln = mod == "SY" || mod == "WA" || mod == "MG" || (mod == "C" && !rres);
         if (!pln && !rdo.contains(mod) && !(mod == "M" && !mo.rw)) {
@@ -8955,11 +8964,11 @@ mainrun(int argc, char* argv[]) {
     // shard collections. A catalog's tree is in its shards: a command that does not route
     // through it yet refuses it by name rather than show an empty tree, or write into the catalog.
     {
-        static const QStringList rte = {"AS", "L", "d", "i", "v", "C", "FP", "c", "M", "SR", "SM", "D"};
+        static const QStringList rte = {"AS", "RP", "L", "d", "i", "v", "C", "FP", "c", "M", "SR", "SM", "D"};
         QString cp;
-        if (!rte.contains(mod) && !pos.isEmpty()) for (const QString& p : pos) if (stratazip::plt::isf(p) && p.endsWith(".stz") && stratazip::shd::iscat(zip, p)) { cp = p; break; }
+        if (!rte.contains(mod) && !(mod == "x" && inp) && !pos.isEmpty()) for (const QString& p : pos) if (stratazip::plt::isf(p) && p.endsWith(".stz") && stratazip::shd::iscat(zip, p)) { cp = p; break; }
         if (mod == "c" && pos.size() == 2 && shn == 0 && stratazip::plt::isf(pos[1]) && stratazip::shd::iscat(zip, pos[1])) cp = pos[1];
-        if (!cp.isEmpty()) return say("catkndrfs", cp + ": a shard catalog: --list, -d, --get, --search, --similar, --diff, -v, --info, --mount and --add-shard read and write it (" + (mod == "c" ? "-c --shards makes one anew" : "the other commands come in a later build") + ")");
+        if (!cp.isEmpty()) return say("catkndrfs", cp + ": a shard catalog: --list, -d, --get, --search, --similar, --diff, -v, --info, --mount, --add-shard and --repair --in-place read and write it (" + (mod == "c" ? "-c --shards makes one anew" : "the other commands come in a later build") + ")");
     }
     // batch 3: --expect-commit's refusals are 2 (refused before anything is read or written; 1.2.1 gave 1),
     // and an archive that is not there is left to the archive check below (arcmisrfs), not called the wrong kind.
@@ -8988,6 +8997,7 @@ mainrun(int argc, char* argv[]) {
                     QFile q(a);
                     if (mc::find(a, m, r) && !(pos.size() >= 2 && stratazip::plt::isf(a) && stratazip::plt::opn(q, QIODevice::ReadOnly) && stratazip::Archiver::arckind(q) == 2)) continue;
                 }
+                if (mod == "x" && inp && !stratazip::plt::knd(a) && stratazip::prt::any(zip, a, sdir)) continue;   // a catalog that is lost, its parity here
                 if (!stratazip::plt::knd(a)) return say("arcmisrfs", an + ": no such archive" + (mod == "D" ? QStringLiteral(" or folder") : QString()));
                 if (stratazip::plt::isd(a)) { if (mod == "D") continue; return say("arcnotrfs", an + ": a folder, not an archive"); }
                 QFile f(a);
@@ -9931,6 +9941,15 @@ mainrun(int argc, char* argv[]) {
         out << msg << "\n";
         return 0;
     }
+    if (mod == "RP") {                                    //
+        if (pos.size() != 1) return say("cmdargusg", "--reparity <catalog>: " + gvn());
+        if (!stratazip::plt::xst(pos[0])) return say("arcmisrfs", pos[0] + ": no such archive");
+        QString sum;
+        const stratazip::Archiver::rsl r = stratazip::prt::mak(zip, pos[0], parn, sdir, sum, {}, true, {}, nullptr, rcv);
+        if (!r.oky_) return rerr(r, r.msg_, 1);
+        if (!qui) out << sum << "\n";
+        return 0;
+    }
     if (mod == "c" && shn > 0) {
         if (pos.size() != 2 || !stratazip::plt::isd(pos[0]) || pos[1] == "-")
             return say(pos.size() != 2 ? "cmdargusg" : pos[1] == "-" ? "outkndrfs" : "srckndrfs", "--shards archives a folder into a catalog file: -c <folder> <catalog.stz> --shards <n>");
@@ -9950,6 +9969,8 @@ mainrun(int argc, char* argv[]) {
         // the old archive gone.
         if (!fre(pos[1])) return 2;                         // R1b: the catalog's name, and each shard's
         for (int k = 0; k < n; ++k) { QString sp = stem + ".s" + QString::number(k + 1).rightJustified(wd, '0') + ".stz"; if (!fre(sp)) return 2; }
+        if (n + parn > stratazip::prt::maxp && parn) return say("optvalusg", QString("%1 shards and %2 parity files: %3 in all at most").arg(n).arg(parn).arg(stratazip::prt::maxp));
+        for (int j = 0; j < parn; ++j) { QString pp = stem + ".p" + QString::number(j + 1) + ".stz"; if (!fre(pp)) return 2; }   //
         QStringList made, tmps;
         auto tnm = [](const QString& p) { const QFileInfo i(p); return i.absolutePath() + "/." + stratazip::plt::nam(i) + ".stz-tmp-sh" + QString::number(QCoreApplication::applicationPid()); };
         auto undo = [&](int rc) { zip.setshf({}); for (const QString& t : tmps) stratazip::plt::rmv(t); return rc; };
@@ -9990,11 +10011,19 @@ mainrun(int argc, char* argv[]) {
         if (!r.oky_) { return undo(rerr(r, QString(r.msg_).replace(ct, pos[1]), 1)); }
         if (stratazip::plt::xst(pos[1])) stratazip::plt::spr(ct, stratazip::plt::prm(pos[1]));
         for (int k = 0; k < n; ++k) if (!(stratazip::plt::prm(tmps[k]) & QFileDevice::ReadOther) && !(stratazip::plt::prm(tmps[k]) & QFileDevice::ReadGroup)) { stratazip::plt::spr(ct, stratazip::plt::prm(ct) & stratazip::plt::prm(tmps[k])); break; }   // R1b-2: it names what they hold
-        for (int k = 0; k <= n; ++k) {                      // nothing is left to write: the names alone
-            const QString& to = k < n ? made[k] : pos[1];
+        QString psm;                                        // the parity over them, before any takes its name
+        if (parn) {
+            QStringList pt;
+            const stratazip::Archiver::rsl pr = stratazip::prt::mak(zip, ct, parn, sdir, psm, tmps.mid(0, n), false, pos[1], &pt, rcv);
+            if (!pr.oky_) return undo(rerr(pr, QString(pr.msg_).replace(ct, pos[1]), 1));
+            for (int j = 0; j < pt.size(); ++j) { tmps.insert(n + j, pt[j]); made << stem + ".p" + QString::number(j + 1) + ".stz"; }
+        }
+        for (int k = 0; k <= made.size(); ++k) {            // nothing is left to write: the names alone, the catalog's last
+            const QString& to = k < made.size() ? made[k] : pos[1];
             if (::rename(stratazip::plt::enc(tmps[k]).constData(), stratazip::plt::enc(to).constData()) != 0) return undo(say("outunwfal", "cannot rename " + tmps[k] + " to " + to));
         }
         if (!qui) err << pos[1] << ": catalog of " << n << " shard(s), " << stratazip::plt::siz(pos[1]) << " bytes\n";
+        if (!qui && parn) err << psm << "\n";
         return 0;
     }
     if ((mod == "L" || mod == "d" || mod == "i" || mod == "C") && !pos.isEmpty() && stratazip::plt::isf(pos[0]) && stratazip::shd::iscat(zip, pos[0])) {
@@ -10632,12 +10661,33 @@ mainrun(int argc, char* argv[]) {
         }
         return ok ? 0 : 1;
     }
+    bool shdbad = false, prtrep = false;                // a catalog's own check, before its shards are verified with it (--quick too, since: it said OK of a catalog whose shards were gone)
+    if (mod == "v" && !pos.isEmpty()) {
+        QStringList px;
+        for (const QString& p : pos) {
+            px << p;
+            if (!stratazip::plt::isf(p) || !stratazip::shd::iscat(zip, p)) continue;
+            stratazip::shd::cat c;
+            const stratazip::Archiver::rsl r = stratazip::shd::catred(zip, p, c);
+            if (!r.oky_) { out << p << ": FAIL " << r.msg_ << (r.cod_ ? stratazip::cod::tag(r.cod_) : QString()) << "\n"; shdbad = true; continue; }
+            QStringList l, sp;
+            std::vector<std::pair<const char*, QString>> cpb;   // R1a batch 5: what was not reached is omitted (4), said on stderr
+            stratazip::shd::catchk(zip, p, c, sdir, l, sp, &cpb);
+            stratazip::prt::chk(zip, p, sdir, l, sp, cpb);        //
+            out << p << ": a shard catalog of " << c.shd_.size() << " shard(s), " << c.rte_.size() << " path(s) routed\n";
+            for (const QString& x : l) out << "  " << x << "\n";
+            out.flush();
+            for (const auto& [cd, t] : cpb) { say(cd, p + ": " + t); prtrep = prtrep || QByteArray(cd).endsWith("rpr"); }
+            px << sp;
+        }
+        pos = px;
+    }
     // -v --quick: nothing decoded (frames, CRCs, the base's digest, the commits' SHA-256, the
     // recovery records' shards; with --pubkey the signatures), and what it did not check said.
     if (mod == "v" && qck && !pos.isEmpty()) {
         QByteArray pub;
         if (!pbk.isEmpty()) { QString e; if (!stratazip::sel::pubget(pbk, pub, e)) return saye(e, 2); }
-        int worst = 0;
+        int worst = shdbad ? 1 : prtrep ? 3 : 0;
         for (const QString& p : pos) {
             QFile f(p);
             QStringList l, nc;
@@ -10668,28 +10718,8 @@ mainrun(int argc, char* argv[]) {
         }
         return worst;
     }
-    bool shdbad = false;                                  // a catalog's own check, before its shards are verified with it
     if (mod == "v" && !pos.isEmpty()) {
-        QStringList px;
-        for (const QString& p : pos) {
-            px << p;
-            if (!stratazip::plt::isf(p) || !stratazip::shd::iscat(zip, p)) continue;
-            stratazip::shd::cat c;
-            const stratazip::Archiver::rsl r = stratazip::shd::catred(zip, p, c);
-            if (!r.oky_) { out << p << ": FAIL " << r.msg_ << (r.cod_ ? stratazip::cod::tag(r.cod_) : QString()) << "\n"; shdbad = true; continue; }
-            QStringList l, sp;
-            std::vector<std::pair<const char*, QString>> cpb;   // R1a batch 5: what was not reached is omitted (4), said on stderr
-            stratazip::shd::catchk(zip, p, c, sdir, l, sp, &cpb);
-            out << p << ": a shard catalog of " << c.shd_.size() << " shard(s), " << c.rte_.size() << " path(s) routed\n";
-            for (const QString& x : l) out << "  " << x << "\n";
-            out.flush();
-            for (const auto& [cd, t] : cpb) say(cd, p + ": " + t);
-            px << sp;
-        }
-        pos = px;
-    }
-    if (mod == "v" && !pos.isEmpty()) {
-        bool ok = !shdbad, nrp = false, nrp1 = false, mnd = false;
+        bool ok = !shdbad, nrp = prtrep, nrp1 = false, mnd = false;
         QString trn;                                      // R1f: a torn tail, in --quick's words
         for (const QString& p : pos) {
             QFile src(p);
@@ -10814,6 +10844,16 @@ mainrun(int argc, char* argv[]) {
     }
     if (mod == "x" && inp) {                              // goal 2: mended where it stands
         if (pos.size() != 1) return say("cmdargusg", "--repair --in-place <archive>: " + gvn());
+        if (stratazip::prt::any(zip, pos[0], sdir)) {             // a catalog with parity: the whole set
+            if (!wth.isEmpty()) return say("optcmbusg", "--with does not go with a catalog's parity: name the shard to be mended from another copy of it; nothing done");
+            QStringList dn, lf;
+            const stratazip::Archiver::rsl r = stratazip::prt::mnd(zip, pos[0], sdir, kep, dn, lf);
+            for (const QString& l : dn) out << l << "\n";
+            out.flush();
+            if (!r.oky_) return rerr(r, pos[0] + ": " + r.msg_, 1);
+            out << pos[0] << (dn.isEmpty() ? ": nothing is damaged or lost; left as it is\n" : ": every file of the set is whole\n");
+            return 0;
+        }
         stratazip::Archiver::inps s;
         const stratazip::Archiver::rsl r = zip.arcinp(pos[0], wth, kep, s);
         if (!r.oky_) return rerr(r, r.msg_, 1);

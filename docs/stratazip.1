@@ -106,7 +106,9 @@ locks and signatures:
                                  seal files or folders under a lock (\-p, \-\-to for a new one), and
                                  what is at those paths from then on; . is everything. On a mount:
                                  \-\-seal <path>... \-\-lock <name>.
-  \-\-unseal <archive> <path>...   open them back (\-p or \-\-key). On a mount: \-\-unseal <path>...
+  \-\-unseal <archive> <path>...   open them back (\-p or \-\-key); . is everything, and what comes later
+                                 (a lock for everything stays one until then). On a mount: \-\-unseal
+                                 <path>...
   \-\-relock <archive> \-\-lock <name>
                                  add a way in (\-\-add\-password, \-\-to), or remove one
                                  (\-\-remove\-password, \-\-remove\-pwfile, \-\-remove\-key); removing a way
@@ -140,6 +142,10 @@ archives built on others, and shards:
   \-\-add\-shard <catalog> <archive>...
                                  archives added to a catalog (made if missing), or refreshed when
                                  listed; each has its own writer, newest wins.
+  \-\-reparity <catalog>           its parity files made again from the shards as they are now (the
+                                 first time with \-\-parity <m>). Parity covers each shard to its last
+                                 commit then, and goes on doing so while more are written; a
+                                 compaction of a shard takes it out until this.
 
 StrataZip itself:
   \-\-test, \-\-test=quick, \-\-test=medium, \-\-test=full, \-t
@@ -179,7 +185,7 @@ options, making an archive:
                                  damaged byte to the original; without, damage is found and said, no
                                  writer touches the archive, \-\-salvage keeps the rest. An archive
                                  keeps the percentage it was made with. With \-c, \-\-sync, \-\-watch,
-                                 \-\-salvage, \-\-add\-shard and \-k.
+                                 \-\-salvage, \-\-add\-shard, \-\-reparity and \-k.
   \-\-from <archive>               the archive this one replaces, for speed: what has not changed is
                                  copied from it. With \-c of a folder.
   \-\-exclude <glob>               leave out what matches a name or a path (a folder and all under
@@ -226,7 +232,9 @@ options, making an archive:
   \-\-in\-place                     the archive mended where it stands (\-\-repair \-\-in\-place <archive>):
                                  a copy beside it is mended and read back whole, and takes its name
                                  by one rename; the damaged one is kept as <archive>.damaged\-<day>.
-                                 Where it cannot be mended whole, nothing changes. With \-x.
+                                 Where it cannot be mended whole, nothing changes. Of a catalog with
+                                 parity: every file of the set, those that are lost made again. With
+                                 \-x.
   \-\-auto\-repair                  an archive found damaged that can be mended whole is, as \-\-repair
                                  \-\-in\-place does it, and the sync goes on; the damaged one is kept.
                                  What cannot be mended whole is left as it is, and said. Without it
@@ -465,8 +473,14 @@ options, references and shards:
                                  folder given \-p or \-\-to and \-c with \-\-shards.
   \-\-shards <n>                   n shard archives (<out>.s1.stz ...) of about equal bytes, and <out>
                                  a catalog routing each path to its shard. With \-c with \-\-shards.
-  \-\-shard\-dir <dir>              where shards are looked for when not beside the catalog. With \-d,
-                                 \-\-get, \-\-list, \-\-info, \-v, \-\-diff, \-\-mount, \-\-search and \-\-similar.
+  \-\-parity <m>                   m parity files (<out>.p1.stz ...) beside the shards, each of about
+                                 one shard's size: what any m of the files held can be made again
+                                 from the rest (\-\-repair \-\-in\-place <catalog>), and the catalog.
+                                 With \-c with \-\-shards and \-\-reparity.
+  \-\-shard\-dir <dir>              where shards and parity files are looked for when not beside the
+                                 catalog; repeatable, a folder for each disk they lie on. With \-d,
+                                 \-\-get, \-\-list, \-\-info, \-v, \-\-diff, \-\-mount, \-\-search, \-\-similar,
+                                 \-\-reparity and \-x.
   \-\-upgrade                      lasting names for the commits, as it compacts. With \-\-compact.
 
 options, every command:

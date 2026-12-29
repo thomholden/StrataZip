@@ -549,6 +549,31 @@ safe.stz: mended in place, and read back whole: 1 damaged shard(s) rebuilt
 the damaged one is kept as safe.stz.damaged-2026-12-26 until 2027-01-26 (after that a later --in-place of this archive removes it; it can go sooner)
 ```
 
+**A whole file gone.** Recovery records mend damage inside an archive; they can't help when the archive itself is lost with
+its disk. `--shards` writes a folder as several archives and a catalog that says what is in which; `--parity` adds files made
+from all of them, so that what any one (or two, or `m`) of the files held can be made again from the rest. Put them on
+different disks or machines; `--shard-dir <folder>`, once for each, says where they are:
+
+```
+$ stratazip -q -c project set.stz --shards 4 --parity 1
+$ rm set.s2.stz
+$ stratazip -q -v set.stz >said 2>&1; echo $?
+4
+$ stratazip --repair --in-place set.stz >said; echo $?
+0
+$ stratazip -q -v set.stz >said; echo $?
+0
+```
+
+A parity file is about the size of the largest shard, and the shards are made about equal, so four shards with one parity file
+cost a quarter more; that is less than a second copy of everything, and it survives the loss of any one file. The catalog may be
+lost as well: every parity file carries a copy. Damage counts block by block (1 MiB): every file of the set may be damaged somewhere,
+as long as no more than `m` of them are damaged in the same block.
+
+Each shard is an ordinary archive, and you can go on syncing into it. The parity stays good for what it covered: a shard lost
+later comes back as it was when the parity was made, and `-v set.stz` says which shards have grown since. `--reparity set.stz`
+covers them as they are now; run it after a compaction, which writes a shard anew and takes it out of the set until then.
+
 **On its own.** A disk can lose a byte in a file nobody opens for a year. `--sync` and `--watch` can look:
 
 ```
@@ -847,7 +872,9 @@ locks and signatures:
                                  seal files or folders under a lock (-p, --to for a new one), and
                                  what is at those paths from then on; . is everything. On a mount:
                                  --seal <path>... --lock <name>.
-  --unseal <archive> <path>...   open them back (-p or --key). On a mount: --unseal <path>...
+  --unseal <archive> <path>...   open them back (-p or --key); . is everything, and what comes later
+                                 (a lock for everything stays one until then). On a mount: --unseal
+                                 <path>...
   --relock <archive> --lock <name>
                                  add a way in (--add-password, --to), or remove one
                                  (--remove-password, --remove-pwfile, --remove-key); removing a way
@@ -881,6 +908,10 @@ archives built on others, and shards:
   --add-shard <catalog> <archive>...
                                  archives added to a catalog (made if missing), or refreshed when
                                  listed; each has its own writer, newest wins.
+  --reparity <catalog>           its parity files made again from the shards as they are now (the
+                                 first time with --parity <m>). Parity covers each shard to its last
+                                 commit then, and goes on doing so while more are written; a
+                                 compaction of a shard takes it out until this.
 
 StrataZip itself:
   --test, --test=quick, --test=medium, --test=full, -t
@@ -920,7 +951,7 @@ options, making an archive:
                                  damaged byte to the original; without, damage is found and said, no
                                  writer touches the archive, --salvage keeps the rest. An archive
                                  keeps the percentage it was made with. With -c, --sync, --watch,
-                                 --salvage, --add-shard and -k.
+                                 --salvage, --add-shard, --reparity and -k.
   --from <archive>               the archive this one replaces, for speed: what has not changed is
                                  copied from it. With -c of a folder.
   --exclude <glob>               leave out what matches a name or a path (a folder and all under
@@ -967,7 +998,9 @@ options, making an archive:
   --in-place                     the archive mended where it stands (--repair --in-place <archive>):
                                  a copy beside it is mended and read back whole, and takes its name
                                  by one rename; the damaged one is kept as <archive>.damaged-<day>.
-                                 Where it cannot be mended whole, nothing changes. With -x.
+                                 Where it cannot be mended whole, nothing changes. Of a catalog with
+                                 parity: every file of the set, those that are lost made again. With
+                                 -x.
   --auto-repair                  an archive found damaged that can be mended whole is, as --repair
                                  --in-place does it, and the sync goes on; the damaged one is kept.
                                  What cannot be mended whole is left as it is, and said. Without it
@@ -1206,8 +1239,14 @@ options, references and shards:
                                  folder given -p or --to and -c with --shards.
   --shards <n>                   n shard archives (<out>.s1.stz ...) of about equal bytes, and <out>
                                  a catalog routing each path to its shard. With -c with --shards.
-  --shard-dir <dir>              where shards are looked for when not beside the catalog. With -d,
-                                 --get, --list, --info, -v, --diff, --mount, --search and --similar.
+  --parity <m>                   m parity files (<out>.p1.stz ...) beside the shards, each of about
+                                 one shard's size: what any m of the files held can be made again
+                                 from the rest (--repair --in-place <catalog>), and the catalog.
+                                 With -c with --shards and --reparity.
+  --shard-dir <dir>              where shards and parity files are looked for when not beside the
+                                 catalog; repeatable, a folder for each disk they lie on. With -d,
+                                 --get, --list, --info, -v, --diff, --mount, --search, --similar,
+                                 --reparity and -x.
   --upgrade                      lasting names for the commits, as it compacts. With --compact.
 
 options, every command:
@@ -1372,6 +1411,12 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `outunwrfs` | REFUSED-UNWRITABLE-OUT | 2 | the output cannot be written there (its permissions, or a folder in the way) | check the folder's permissions |
 | `outxstrfs` | REFUSED-EXISTS-OUT | 2 | the output named is there already, and a new file would take its place: nothing done | --replace to replace it, or give another name; to add to an archive that keeps history, --sync |
 | `ownaddnte` | NOTE-ADDED-OWNER | 0 | a one-way sync into an archive that held no owners records them now, user and group names included (for a sealed path, under the seal) | nothing to do; if the names should not be in it, --compact <archive> --no-owners takes them out, and the archive then keeps them out |
+| `prtdmgrpr` | REPAIR-DAMAGED-PARITY | 3 | a parity file, or the catalog's list of the set, cannot be read as one, or is of another set: nothing is lost, and fewer files' loss can be survived | --repair --in-place <catalog> makes it again |
+| `prtirrfal` | FAILED-IRREPARABLE-PARITY | 1 | more of a catalog's files are lost or damaged than its parity can give back; what could be was | the line names them; a copy of the file, given to --repair --with, may do |
+| `prtmisrfs` | REFUSED-MISSING-PARITY | 2 | --repair --in-place of a catalog that is not there or not whole, and no parity file of it is here | name the folder they are in (--shard-dir), or put a copy of the catalog back |
+| `prtmisrpr` | REPAIR-MISSING-PARITY | 3 | a parity file the catalog lists was not found: nothing is lost, and fewer files' loss can be survived | put it back beside the catalog, or --repair --in-place <catalog> makes it again |
+| `prtoldnte` | NOTE-OLDER-PARITY | 0 | shards have had commits since the parity was made: a lost one comes back as it was then | --reparity <catalog> covers them, as often as you like |
+| `prtoldwrn` | WARNING-OLDER-PARITY | 0 | a shard was written anew since the parity was made (a compaction): it is not covered, and cannot help the others | --reparity <catalog>, now |
 | `pthkndrfs` | REFUSED-KIND-PATH | 2 | the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done | name what is in it |
 | `pthlngomt` | OMITTED-LONG-PATH | 4 | a path longer than the system lets a program open | shorten the folders above it |
 | `pthplnwrn` | WARNING-PLAIN-PATH | 0 | new paths were written in clear in an archive with locks, and no lock says whether that was meant (or part of the archive on a drive is in clear) | --list with no key shows all that is in clear; --seal <archive> <path>... --lock <name> puts it under a lock, then --compact drops the plain copies |
@@ -1414,6 +1459,7 @@ Every message StrataZip prints on stderr ends with a code in brackets: three thr
 | `shdmisomt` | OMITTED-MISSING-SHARD | 4 | a shard the catalog lists was not found (beside the catalog or in --shard-dir): its paths were not reached, the other shards' were | put the shard beside the catalog, or name its folder with --shard-dir |
 | `shdmisrfs` | REFUSED-MISSING-SHARD | 2 | the shard that holds what was asked for was not found: nothing done | put the shard beside the catalog, or name its folder with --shard-dir |
 | `shdmnyrfs` | REFUSED-MANY-SHARD | 2 | what was asked for lies in more than one shard, and this command takes it from one | -d <catalog> <out> <path> writes it from each |
+| `shdoldrpr` | REPAIR-OLDER-SHARD | 3 | a shard ends sooner than it did when the parity was made: an older copy, or one cut short | --repair --in-place <catalog> gives back the rest |
 | `shdunromt` | OMITTED-UNREADABLE-SHARD | 4 | a shard the catalog lists cannot be read: its paths were not reached, the other shards' were | check the shard's permissions; -v it |
 | `srckndrfs` | REFUSED-KIND-SOURCE | 2 | the input named is the wrong kind: a file where a folder is needed, or a stream where a file is needed | name a folder to --sync, and an archive file where the command reads one |
 | `srcmisrfs` | REFUSED-MISSING-SOURCE | 2 | the input named is not there | check the path |

@@ -38,7 +38,7 @@ inline constexpr tla sbj[] = {
     {"sgn", "SIGNATURE"}, {"rnd", "RANDOM"},                                        // batch 3
     {"del", "DELETION"}, {"cfl", "CONFLICT"}, {"frk", "FORK"},    {"rmt", "REMOTE"},     // batch 4
     {"cch", "CACHE"},    {"wch", "WATCH"},
-    {"shd", "SHARD"},    {"cat", "CATALOG"},  {"rte", "ROUTE"},   {"srh", "SEARCH"},     // batch 5
+    {"shd", "SHARD"},    {"prt", "PARITY"},    {"cat", "CATALOG"},  {"rte", "ROUTE"},   {"srh", "SEARCH"},     // batch 5
     {"ref", "REFERENCE"}, {"ctl", "CONTROL"}, {"cmp", "COMPACTION"}, {"wtr", "WRITER"},
     {"cmd", "COMMAND"},                                                             // batch 6
     {"own", "OWNER"},                                                               // R1e-2
@@ -205,6 +205,12 @@ inline constexpr ent all[] = {
     {"outunwrfs", "the output cannot be written there (its permissions, or a folder in the way)", "check the folder's permissions"},
     {"outxstrfs", "the output named is there already, and a new file would take its place: nothing done", "--replace to replace it, or give another name; to add to an archive that keeps history, --sync"},
     {"ownaddnte", "a one-way sync into an archive that held no owners records them now, user and group names included (for a sealed path, under the seal)", "nothing to do; if the names should not be in it, --compact <archive> --no-owners takes them out, and the archive then keeps them out"},
+    {"prtdmgrpr", "a parity file, or the catalog's list of the set, cannot be read as one, or is of another set: nothing is lost, and fewer files' loss can be survived", "--repair --in-place <catalog> makes it again"},
+    {"prtirrfal", "more of a catalog's files are lost or damaged than its parity can give back; what could be was", "the line names them; a copy of the file, given to --repair --with, may do"},
+    {"prtmisrfs", "--repair --in-place of a catalog that is not there or not whole, and no parity file of it is here", "name the folder they are in (--shard-dir), or put a copy of the catalog back"},
+    {"prtmisrpr", "a parity file the catalog lists was not found: nothing is lost, and fewer files' loss can be survived", "put it back beside the catalog, or --repair --in-place <catalog> makes it again"},
+    {"prtoldnte", "shards have had commits since the parity was made: a lost one comes back as it was then", "--reparity <catalog> covers them, as often as you like"},
+    {"prtoldwrn", "a shard was written anew since the parity was made (a compaction): it is not covered, and cannot help the others", "--reparity <catalog>, now"},
     {"pthkndrfs", "the path is not the kind this command takes (the drive's top folder itself cannot be sealed): nothing done", "name what is in it"},
     {"pthlngomt", "a path longer than the system lets a program open", "shorten the folders above it"},
     {"pthunsfal", "a path in the archive that would climb out of the output folder (.., an absolute path); nothing is written outside it", "the archive was made to mislead, or is damaged: -v and --list show it"},
@@ -247,6 +253,7 @@ inline constexpr ent all[] = {
     {"shdmisomt", "a shard the catalog lists was not found (beside the catalog or in --shard-dir): its paths were not reached, the other shards' were", "put the shard beside the catalog, or name its folder with --shard-dir"},
     {"shdmisrfs", "the shard that holds what was asked for was not found: nothing done", "put the shard beside the catalog, or name its folder with --shard-dir"},
     {"shdmnyrfs", "what was asked for lies in more than one shard, and this command takes it from one", "-d <catalog> <out> <path> writes it from each"},
+    {"shdoldrpr", "a shard ends sooner than it did when the parity was made: an older copy, or one cut short", "--repair --in-place <catalog> gives back the rest"},
     {"shdunromt", "a shard the catalog lists cannot be read: its paths were not reached, the other shards' were", "check the shard's permissions; -v it"},
     {"srckndrfs", "the input named is the wrong kind: a file where a folder is needed, or a stream where a file is needed", "name a folder to --sync, and an archive file where the command reads one"},
     {"srcmisrfs", "the input named is not there", "check the path"},

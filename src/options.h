@@ -119,7 +119,7 @@ inline constexpr cmd cmds[] = {
     {"PK", "--pubkey", "<key>", "locks and signatures", "the public key (hcy4pub) of a secret key file."},
     {"s", "--seal", "<archive> <path>... --lock <name>", "locks and signatures",
         "seal files or folders under a lock (-p, --to for a new one), and what is at those paths from then on; . is everything. On a mount: --seal <path>... --lock <name>."},
-    {"u", "--unseal", "<archive> <path>...", "locks and signatures", "open them back (-p or --key). On a mount: --unseal <path>..."},
+    {"u", "--unseal", "<archive> <path>...", "locks and signatures", "open them back (-p or --key); . is everything, and what comes later (a lock for everything stays one until then). On a mount: --unseal <path>..."},
     {"R", "--relock", "<archive> --lock <name>", "locks and signatures",
         "add a way in (--add-password, --to), or remove one (--remove-password, --remove-pwfile, --remove-key); removing a way in "
         "is not revocation (who had it may have kept the key): --rotate is."},
@@ -137,6 +137,9 @@ inline constexpr cmd cmds[] = {
     {"ER", "--embed-refs", "<archive>", "archives built on others, and shards", "carry the reference files its blocks read inside it (every saving kept)."},
     {"AS", "--add-shard", "<catalog> <archive>...", "archives built on others, and shards",
         "archives added to a catalog (made if missing), or refreshed when listed; each has its own writer, newest wins."},
+    {"RP", "--reparity", "<catalog>", "archives built on others, and shards",
+        "its parity files made again from the shards as they are now (the first time with --parity <m>). Parity covers each shard to its last commit "
+        "then, and goes on doing so while more are written; a compaction of a shard takes it out until this."},
     {"t", "--test --test=quick --test=medium --test=full -t", "", "StrataZip itself",
         "the self-test: quick (seconds: the golden archives, round trips, the ciphers' known answers, damage found and mended); "
         "=medium more (minutes: damage at every byte of small archives, crash loops, locks and signatures); =full, or -t, all of it "
@@ -163,7 +166,7 @@ inline constexpr opt opts[] = {
     {"-b", "<KiB>", "c SY WA A k",
         "the block size, 64 to 1048576 (default 4096; 16384 at level 4; 65536 at levels 5 and 6; 8192 at level 9; 262144 at level 10). "
         "An archive keeps the one it was made with."},
-    {"-r", "<percent>", "c SY WA SAL AS k",
+    {"-r", "<percent>", "c SY WA SAL AS RP k",
         "recovery records, 0 to 100 (default 0): with one, --repair mends a damaged byte to the original; without, damage is found "
         "and said, no writer touches the archive, --salvage keeps the rest. An archive keeps the percentage it was made with."},
     {"--from", "<archive>", "c:d", "the archive this one replaces, for speed: what has not changed is copied from it."},
@@ -189,7 +192,8 @@ inline constexpr opt opts[] = {
         "one made from it (--from). Only bytes that archive's own hashes prove, and the result read back whole; given again for each."},
     {"--in-place", nullptr, "x",
         "the archive mended where it stands (--repair --in-place <archive>): a copy beside it is mended and read back whole, and takes its name "
-        "by one rename; the damaged one is kept as <archive>.damaged-<day>. Where it cannot be mended whole, nothing changes."},
+        "by one rename; the damaged one is kept as <archive>.damaged-<day>. Where it cannot be mended whole, nothing changes. Of a catalog with parity: "
+        "every file of the set, those that are lost made again."},
     {"--auto-repair", nullptr, "SY WA",
         "an archive found damaged that can be mended whole is, as --repair --in-place does it, and the sync goes on; the damaged one is kept. What "
         "cannot be mended whole is left as it is, and said. Without it a --sync at a terminal asks, once it has mended a copy and read it back; "
@@ -316,7 +320,9 @@ inline constexpr opt opts[] = {
     {"--ref", "<archive>", "c:d c:s c:h " STRATAZIP_OPT_ARC,
         "an archive this one is built on (repeatable: a collection), named in it by its content fingerprint; for a reader, where to find it.", "", "", "references and shards"},
     {"--shards", "<n>", "c:h", "n shard archives (<out>.s1.stz ...) of about equal bytes, and <out> a catalog routing each path to its shard."},
-    {"--shard-dir", "<dir>", "d g L i v D M SR SM", "where shards are looked for when not beside the catalog."},
+    {"--parity", "<m>", "c:h RP", "m parity files (<out>.p1.stz ...) beside the shards, each of about one shard's size: what any m of the files held can be made again "
+        "from the rest (--repair --in-place <catalog>), and the catalog."},
+    {"--shard-dir", "<dir>", "d g L i v D M SR SM RP x", "where shards and parity files are looked for when not beside the catalog; repeatable, a folder for each disk they lie on."},
     {"--upgrade", nullptr, "C", "lasting names for the commits, as it compacts."},
     // every command
     {"-j", "<threads>", "*", "worker threads, at most (default 0: all).", "", "", "every command"},

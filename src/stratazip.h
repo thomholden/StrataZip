@@ -832,6 +832,10 @@ public:
     class                                           bcache {
     public:
         explicit                                    bcache(quint64 cap) : cap_(cap) {}
+        std::map<quint64, QString>                  bad_;                                  // --salvage: the blocks that did not decode, and why: once, not once for every file in them
+        bool                                        kpb_        = false;
+        std::mutex                                  bmx_;
+        std::set<quint64>                           dbt_;                                  // and those read though they do not check
         std::shared_ptr<const std::vector<quint8>>  get(quint64 key);
         void                                        put(quint64 key, std::shared_ptr<const std::vector<quint8>> v);
         quint64                                     used() const { return use_; }

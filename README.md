@@ -29,7 +29,7 @@ $ stratazip -d prices.stz prices-back.csv
 | **An archive you use as a drive**, with one folder locked | `--mount office.stz ~/office --rw` · `--seal office.stz hr --lock hr -p` |
 | **Two machines in step** through one archive, text edits merged | `--sync ~/notes ssh://host/shared.stz --two-way` |
 | **Find things without unpacking**, or hand a language model the passages that answer | `-c docs docs.stz --index` · `--search "words" docs.stz --passages` |
-| **When a disk goes bad** | `-v` · `--repair bad.stz mended.stz` (`--with copy.stz`) · `--repair --in-place bad.stz` · `--salvage bad.stz rescued.stz` |
+| **When a disk goes bad** | `-v` · `--repair bad.stz mended.stz` (`--with copy.stz`) · `--repair --in-place bad.stz` · `-c dir set.stz --shards 4 --parity 1` (a lost file comes back) · `--salvage bad.stz rescued.stz` |
 
 Each one is walked through with real output in **[the guide](docs/GUIDE.md)**.
 

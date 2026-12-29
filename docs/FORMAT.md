@@ -194,6 +194,25 @@ its kind (`f` a file, `l` a link, `d` a folder with nothing under it), a space, 
 shard is known by its id (kept through compaction), so its own writer may append to it; a path is
 routed to one shard, the one added last when two hold it.
 
+**The parity of a set** (attic room `.stz-prt/`; no bit of its own: a reader that does not know it reads everything it read
+before). The catalog holds `list`; each parity file is an archive with an empty tree whose attic holds `list`, `sums`, `catalog`
+and `data-<j>` (j from 1).
+
+- `list`: the line `STZPARITY 1`; a line of the set's id (32 hex digits, new each time parity is made), the count n of shards, the
+  count m of parity files and the block size (4,096 to 16 MiB; 1 MiB is written, 256 KiB when n + m is over 64), a space between;
+  then per shard a line of its archive id (as in the route), the bytes of it that are covered (to the end of its last commit), the
+  SHA-256 of its blocks' SHA-256 one after another (64 hex), how many compactions and how many commits it had, and its name; then
+  per parity file a line of its name. n + m is at most 255.
+- Row r is block r of every shard, a block that ends early filled with zeros. `data-<j>` is its rows one after another, each the
+  sum over i of the shards' blocks times 1 / ((n + j - 1) XOR i), i from 0, in the field of the recovery records.
+- `sums`: the first 8 bytes of each block's SHA-256, over the bytes it has (not the zeros): the first shard's in order, then the next
+  shard's, then the parity files' rows.
+- `catalog`: the catalog's bytes, with every bit turned, so that a search for records does not take the copy's for the file's own.
+
+What is covered of a shard never changes while commits are added to it; a shard whose count of compactions differs is another
+file and is left out until the parity is made again. A block counts as lost where its hash does not match, and a row gives back
+as many blocks as there are parity files whose block of that row does match.
+
 Every other bit is a later version's. Every reader of format 11 frames modes 21 to 27; the
 bits say what an archive holds, and let a later version name what an older one lacks.
 

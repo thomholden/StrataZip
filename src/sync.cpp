@@ -3945,7 +3945,8 @@ S::remote(
         // moved: ours aside, theirs fetched over the common prefix, ours merged in, and again
         const qint64 old = rend;
         stratazip::plt::rmv(cache + ".mine");
-        if (!stratazip::plt::cpf(cache, cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot copy the cache"));
+        stratazip::plt::rmv(cache + ".mine.part");               // whole before it has the name: the next run merges what has it
+        if (!stratazip::plt::cpf(cache, cache + ".mine.part") || !stratazip::plt::rnm(cache + ".mine.part", cache + ".mine")) return fail(stratazip::cod::cer("cchunwfal", "cannot copy the cache"));
         const QString e = fetch(old);
         if (!e.isEmpty()) return fail(e);
         cst d;

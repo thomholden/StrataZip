@@ -235,7 +235,7 @@ words(const chkf& chk) {
         if (t == "<1-10>" || t == "<1-9>") return "3";
         if (t == "<9|11>") return "11";
         if (t.contains('|') && !t.startsWith("<id") && !t.startsWith("<commit")) return QString::fromLatin1(t.mid(1).split('|')[0]);
-        if (t == "<n[:sha256]>" || t == "<n>" || t == "<percent>" || t == "<seconds>" || t == "<days>" || t == "<words>" || t == "<threads>") return "7";
+        if (t == "<n[:sha256]>" || t == "<n>" || t == "<m>" || t == "<percent>" || t == "<seconds>" || t == "<days>" || t == "<words>" || t == "<threads>") return "7";
         if (t == "<KiB>" || t == "<MiB>" || t == "<size>") return "128";
         return "w";
     };

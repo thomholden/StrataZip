@@ -28,6 +28,8 @@
 
 #if defined(__linux__)
 #include <sys/random.h>
+#include <sys/ioctl.h>
+#include <linux/fs.h>
 #include <sys/statfs.h>
 #include <sys/sysmacros.h>
 #elif defined(__APPLE__)
@@ -191,10 +193,15 @@ rnm(const QString& a, const QString& b) {
 }
 bool
 cpf(const QString& a, const QString& b) {
-    if (!odd(a) && !odd(b)) return QFile::copy(a, b);
+    // (i): straight to the name asked for, which is a temporary one of the caller's own. QFile::copy writes under a further name
+    // (<b>.XXXXXX) first, and a run killed there left that one, which no sweep knows. The owner's alone until whole, as Qt's was.
     if (knd(b)) { errno = EEXIST; return false; }
     QFile f(a), g(b);
     if (!opn(f, QIODevice::ReadOnly) || !opn(g, QIODevice::WriteOnly | QIODevice::NewOnly)) return false;
+    if (!spr(b, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) { const int e = errno; g.close(); rmv(b); errno = e; return false; }
+#ifdef Q_OS_LINUX
+    if (::ioctl(g.handle(), FICLONE, f.handle()) == 0) return spr(b, prm(a));      // the same blocks, where the file system can
+#endif
     QByteArray d(qsizetype(1) << 20, Qt::Uninitialized);
     bool ok = true;
     for (qint64 n; ok && (n = f.read(d.data(), d.size())) != 0;) ok = n > 0 && g.write(d.constData(), n) == n;

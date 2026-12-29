@@ -277,6 +277,22 @@ run(const chkf& chk) {
         chk(rt && fs > 0 && double(tr) <= double(fs) * 1.005 && !inf.contains("grouped"), QString("three similar tables at level 9: %1 bytes as a tree against %2 one by one (bar: 0.5%), none grouped, out and back exact%3").arg(tr).arg(fs).arg(why.isEmpty() ? QString() : ": " + why));
     } else stratazip::tst::skip("three similar tables at level 9");
 
+    // an archive that holds others, stored as they are: --repair takes none of their recovery records for its own.
+    {
+        const QString d = t + "/inn";
+        QDir().mkpath(d);
+        int ch = 0, vb = 0;
+        bool ok = true;
+        for (int i = 0; i < 6; ++i) {
+            const QString s = d + "/s" + QString::number(i), u = d + "/u" + QString::number(i), a = d + QString("/a%1.stz").arg(i), o = d + QString("/o%1.stz").arg(i);
+            QDir().mkpath(s); QDir().mkpath(u);
+            for (int k = 0; k < 3; ++k) ok = ok && wrall(s + QString("/f%1").arg(k), noise(700 * (i + 1) + 311 * k, quint32(100 + 10 * i + k)));
+            ok = ok && run({"-c", s, u + "/inner.stz", "-q"}).rc == 0 && run(QStringList{"-c", u, a, "-q"} + (i % 2 ? QStringList{"-r", "5"} : QStringList{})).rc == 0;
+            vb += run({"-v", a}).rc != 0 || run({"-v", "--quick", a}).rc != 0;
+            ch += run({"--repair", a, o}).rc != 0 || rdall(o) != rdall(a);
+        }
+        chk(ok && !ch && !vb, QString("archives that hold another: whole by -v and --quick (%1 of 6 not), and --repair gives each back as it was (%2 of 6 not)").arg(vb).arg(ch));
+    }
     // The one text test (the analysis, the cutter and search).
     {
         QByteArray tx = prose(5, 20000);

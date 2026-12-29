@@ -173,8 +173,8 @@ QString shdfnd(const QString& arc, const sent& s, const QString& sdir) {
     const QString n = stratazip::plt::dec(s.nam_);
     const QString a = QFileInfo(n).isAbsolute() ? n : QFileInfo(arc).absoluteDir().filePath(n);
     if (stratazip::plt::isf(a)) return a;
-    if (!sdir.isEmpty()) {
-        const QString b = QDir(sdir).filePath(QFileInfo(n).fileName());
+    if (!sdir.isEmpty()) for (const QString& d : sdir.split(QChar(0))) {   // several: a 0 between them, which no path holds
+        const QString b = QDir(d).filePath(QFileInfo(n).fileName());
         if (stratazip::plt::isf(b)) return b;
     }
     return QString();

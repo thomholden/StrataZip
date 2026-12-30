@@ -7903,6 +7903,8 @@ mainrun(int argc, char* argv[]) {
         err << a << ": signed by key " << stratazip::sel::kidof(sgk->pub_).toHex() << "\n";
         return 0;
     };
+    // 1.2.11: a folder archived whose own disk refused its flush: the archive has it all the same (it may be the last good copy), and the command does not end well
+    auto dskend = [&](const QString& why, int k) -> int { if (k || why.isEmpty()) return k; err << "error: " << why << ": it is in the archive now; look at that disk\n"; return 1; };
     // 1.2.1: with --sign-with, the archive must end signed by that key, everything covered; a
     // command that wrote nothing leaves an archive the last signature already reaches.
     auto sgncov = [&](const QString& a) -> int {
@@ -8509,6 +8511,7 @@ mainrun(int argc, char* argv[]) {
         out << msg << "\n";
         return 0;
     }
+    if (mod == "c") zip.setdsk(true);                     // 1.2.11: what it read is on the folder's disk before the archive has its name
     if (mod == "c" && shn > 0) {
         if (pos.size() != 2 || !QFileInfo(pos[0]).isDir() || pos[1] == "-") { err << "--shards archives a folder into a catalog file: -c <folder> <catalog.stz> --shards <n>\n"; return 2; }
         if (QFileInfo::exists(pos[1]) && !stratazip::shd::iscat(zip, pos[1])) { err << pos[1] << ": an archive, not a shard catalog: it is left as it is (remove it, or name another)\n"; return 2; }
@@ -8526,6 +8529,7 @@ mainrun(int argc, char* argv[]) {
         // whole. Each took its name as it was made: a full disk at the second left the first new, the rest old, and half of
         // the old archive gone.
         QStringList made, tmps;
+        QString dkr;                                        // the folder's disk refused its flush
         auto tnm = [](const QString& p) { const QFileInfo i(p); return i.absolutePath() + "/." + i.fileName() + ".stz-tmp-sh" + QString::number(QCoreApplication::applicationPid()); };
         auto undo = [&](int rc, const QString& why) { zip.setshf({}); for (const QString& t : tmps) QFile::remove(t); err << why << "\n"; return rc; };
         for (int k = 0; k < n; ++k) {
@@ -8541,6 +8545,7 @@ mainrun(int argc, char* argv[]) {
             stratazip::Archiver::dsts d;
             const stratazip::Archiver::rsl r = zip.direnc(pos[0], sv, QString(), &d);
             if (!r.oky_) return undo(1, "error: " + sp + ": " + r.msg_);
+            if (dkr.isEmpty()) dkr = d.dsk_;
             if (!sv.flush() || ::fsync(sv.handle()) != 0) return undo(1, "error: " + sp + ": " + sv.errorString());
             if (!qui) err << sp << ": " << dstprn(d) << ", " << sv.size() << " bytes\n";
             made << sp;
@@ -8569,7 +8574,7 @@ mainrun(int argc, char* argv[]) {
             stratazip::namsyn(to);
         }
         if (!qui) err << pos[1] << ": catalog of " << n << " shard(s), " << QFileInfo(pos[1]).size() << " bytes\n";
-        return 0;
+        return dskend(dkr, 0);
     }
     if ((mod == "L" || mod == "d" || mod == "i" || mod == "C") && !pos.isEmpty() && QFileInfo(pos[0]).isFile() && stratazip::shd::iscat(zip, pos[0])) {
         using Z = stratazip::Archiver;
@@ -8829,7 +8834,7 @@ mainrun(int argc, char* argv[]) {
                 if (!ur.oky_) { err << "error: the search index: " << ur.msg_ << "\n"; return 1; }
                 err << updprn(us) << "\n";
             }
-            return signed_(pos[1]);                         // 1.2.1: --sign-with signs what -c wrote
+            return dskend(d.dsk_, signed_(pos[1]));         // 1.2.1: --sign-with signs what -c wrote
         }
         if (dirin)          r = zip.direnc(pos[0], *dst, from, &d);
         else if (mod == "c") r = zip.strenc(src, *dst);
@@ -8865,7 +8870,7 @@ mainrun(int argc, char* argv[]) {
             err << updprn(us) << "\n";
         } else if (ixf && mod == "c") { err << "--index indexes a directory archive: archive a folder\n"; return 2; }
         if (mod == "c" && !qui && pos[1] != "-") err << kstprn(zip.stats());
-        if (mod == "c" && dirin) return signed_(pos[1]);  // 1.2.1: --sign-with signs what -c wrote, the base it is
+        if (mod == "c" && dirin) return dskend(d.dsk_, signed_(pos[1]));   // 1.2.1: --sign-with signs what -c wrote, the base it is
         return 0;
     }
     if (mod == "g" && pos.size() == 3) {

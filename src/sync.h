@@ -140,6 +140,7 @@ public:
         // 1.2.1
         QStringList                                                lft_;                  // what the walk could not keep, one line each, its name escaped: left out, and said
         bool                                                       sgd_        = false;   // a made archive signed (--sign-with), its base included
+        QString                                                    dsk_;                  // 1.2.11: why the folder's disk refused its flush; what was there is in the archive all the same
         // 1.2.3: an archive with locks: new paths no lock's folder holds
         int                                                        tsl_        = 0;       // sealed, everything in the archive being under one lock
         QString                                                    tsn_;                  //   that lock's name

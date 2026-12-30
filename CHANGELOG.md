@@ -4,6 +4,21 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.11 (2026-12-30)
+
+What 1.2.10 missed of the first fault it mended. It can cost files, so please update if you sync a folder. The format is unchanged.
+
+- **1.2.10 left a case out, and said that it had not.** It said that everything a sync says of the folder is on the folder's disk before the archive says so. That held for
+  every sync but the first one way, the one that makes the archive: it still did not wait for the folder's disk. Nor did `-c`, which 1.2.10 did not speak of. If the
+  power went within half a minute or so of either, files made just before could be left empty in the folder, and the next `--sync` into that archive took that for your own
+  doing. The archive kept the good versions, until a compaction. Both wait now. It takes longer only where files were made just before: two to three seconds more
+  for 20,000 small ones, on a machine where `-c` of them takes 15; on another, a first sync of
+  5,000 took 2.4 where it took 1.3; where they had been there a while, a quarter of a second. **If a machine lost its power soon after a
+  first sync or a `-c`, look for empty files there**: `--get <archive> <path> <out> --at 0` gives a file back as it was when the archive was made.
+- **With the archive on another machine, what a failing disk refused never got there.** Where the folder's disk refuses to take what was made there, the archive takes
+  it all the same, 1.2.10 said; but a sync over ssh stopped at that, and sent nothing. It sends what it took now, then says what the disk refused, and does not end
+  well. A first sync, one way, and `-c` say it too: they had not asked the disk.
+
 ## 1.2.10 (2026-12-30)
 
 Five faults, in every 1.2 release; the first can cost files, so please update if you sync a folder. The format is unchanged.
@@ -12,7 +27,7 @@ Five faults, in every 1.2 release; the first can cost files, so please update if
   that the folder holds it; but the folder's disk could still be up to half a minute from holding it. If the power went in between, the files were there and
   empty, or old, or not there; and the next sync took that for your own doing and passed it on. The archive's history kept the good versions, until a
   compaction. Now a file is whole on the disk before it has its name, and everything a sync says of the folder is on the folder's disk before the archive
-  says so: what it wrote there, what was made there, copies, moves and deletions. An everyday sync takes no longer; a first one, both ways,
+  says so: what it wrote there, what was made there, copies, moves and deletions (all but one case, mended in 1.2.11). An everyday sync takes no longer; a first one, both ways,
   does, once. Into an empty folder, 5,000 files took 8.4 seconds where they took 0.5, on one machine, and 20,000 took 16 where they took 1.4, on another; out of a
   folder, 2.5 where they took 1.4. `--fsync` is how it always is now, and changes nothing. Where the folder's disk
   refuses to take what was made there, the archive takes it all the same, and the sync says so and does not end well. **If a machine lost its power soon after a sync,

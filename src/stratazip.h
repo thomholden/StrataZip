@@ -471,6 +471,7 @@ public:
         int                                                        qck_        = 0;       // files the quick check spared from reading
         int                                                        skp_        = 0;       // entries neither file, directory nor link (pipes, devices): left out
         QStringList                                                lft_;                  // 1.2.1: what a walk could not keep (a name not UTF-8, a folder it cannot open), one line each, named
+        QString                                                    dsk_;                  // 1.2.11: why the disk of the folder read refused its flush (setdsk); the archive is whole all the same
         int                                                        own_        = 0;       // owners that could not be given back (extraction)
         int                                                        hln_        = 0;       // hard links made again (extraction)
         quint64                                                    byt_        = 0;       // bytes of file data
@@ -1239,6 +1240,12 @@ public:
     void                                            setexc(const QStringList& g);
     // --no-owners: no member written carries an owner (numbers or names), so the bit is not set.
     void                                            setnown(bool f) { nown_ = f; }
+    // What has its place in a folder, on the folder's disk: fil, files by their paths in dir, and the folders that name them, all the way
+    // up; fld, folders whose names changed. Empty, or why that disk refused.
+    static QString                                  ondsk(const QString& dir, const std::set<QByteArray>& fil, const std::set<QByteArray>& fld);
+    // What direnc and dirsel read of a folder is put there before the archive of it has its name (-c, and the pass that makes a
+    // sync's archive): a later sync into it takes the folder for the newer of the two, emptied by a power cut or not. Refused: dsts::dsk_.
+    void                                            setdsk(bool f) { dsk_ = f; }
     // -c --shards: only the members whose path this keeps are archived (a directory is
     // kept when it is, or when a kept member lies under it); unset, all.
     void                                            setshf(std::function<bool(const QByteArray&)> f) { shf_ = std::move(f); }
@@ -1575,6 +1582,7 @@ private:
     bool                                            sow_        = false;    // --same-owner
     bool                                            nown_       = false;    // --no-owners
     std::function<bool(const QByteArray&)>          shf_;                                // the shard filter (setshf)
+    bool                                            dsk_        = false;                 // setdsk
     catfn                                           ctl_;                                // setcatlod
     bool                                            spr_        = false;                 // setspread
     bool                                            cat_        = false;                 // writing a shard catalog (setcat)

@@ -160,6 +160,7 @@
 #include <set>
 #include <unordered_set>
 #include <atomic>
+#include <thread>
 #include <type_traits>
 #include "simd.h"           // the mixers' SSE2, or plain C to the same bits
 
@@ -9844,7 +9845,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.10");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.11");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -9873,6 +9874,58 @@ stratazip::Archiver::treescan(const QString& root, std::vector<mbr>& m) const {
     const QString e = scan(root, m, src, skp);
     scnexc = nullptr;
     return e;
+}
+
+// What an archive says a folder holds is on the folder's disk first. Else a power cut leaves an empty file, an old one or none, and the
+// next sync takes that for the user's doing, on every machine. A few each by itself, so a small pass does not wait for all the disk has to
+// write; many several at once (a journal takes them together). Nothing but a disk's own refusal is one: some file systems have no flush
+// for a folder.
+QString
+stratazip::Archiver::ondsk(
+     const QString&                                             dir
+    ,const std::set<QByteArray>&                                fil
+    ,const std::set<QByteArray>&                                fld
+) {
+#ifdef Q_OS_UNIX
+    if (fil.empty() && fld.empty()) return {};
+    const QByteArray nd = QFile::encodeName(dir);
+    const auto up = [](const QByteArray& p) { const auto i = p.lastIndexOf('/'); return i < 0 ? QByteArray() : p.left(i); };
+    std::atomic<int> why{0};
+    auto put = [&](const QByteArray& rel) {
+        const QByteArray a = rel.isEmpty() ? nd : nd + "/" + rel;
+        struct stat st;
+        if (::lstat(a.constData(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return;   // a link is its folder's
+        const int fd = ::open(a.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+        if (fd < 0) return;                                 // gone since, or not ours to read: nothing of it was taken
+        if (::fsync(fd) != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT)) why = errno;
+        ::close(fd);
+    };
+    auto all = [&](const std::set<QByteArray>& s) {
+        const std::vector<QByteArray> v(s.begin(), s.end());
+        std::atomic<size_t> nx{0};
+        auto run = [&] { for (size_t i; (i = nx++) < v.size();) put(v[i]); };
+        std::vector<std::thread> t;
+        if (v.size() > 16) for (int k = 0; k < 7; ++k) t.emplace_back(run);
+        run();
+        for (auto& x : t) x.join();
+    };
+    std::set<QByteArray> ups = fld;
+    for (const std::set<QByteArray>* s : {&fil, &fld}) for (const QByteArray& f : *s) for (QByteArray q = up(f); ups.insert(q).second && !q.isEmpty(); q = up(q)) {}
+    all(fil);                                               // the bytes, then the names
+    all(ups);
+    return why ? "what is in " + dir + " could not be put on its disk (" + QString::fromLocal8Bit(std::strerror(why)) + ")" : QString();
+#else
+    Q_UNUSED(dir); Q_UNUSED(fil); Q_UNUSED(fld);
+    return {};
+#endif
+}
+
+// All that was read of a folder, on its disk (setdsk).
+static QString
+dsktre(const QString& root, const std::vector<stratazip::Archiver::mbr>& m) {
+    std::set<QByteArray> fil, fld;
+    for (const auto& y : m) if (y.knd_ == stratazip::Archiver::mfil && !y.spc_) fil.insert(y.pth_); else fld.insert(y.pth_.left(std::max<qsizetype>(0, y.pth_.lastIndexOf('/'))));
+    return stratazip::Archiver::ondsk(root, fil, fld);
 }
 
 stratazip::Archiver::rsl
@@ -9961,7 +10014,9 @@ stratazip::Archiver::direnc(
         if (!g.open(QIODevice::ReadOnly)) return -1;
         return rdful(g, p, n);
     };
-    return dirwrt(m, rf, bad, hasb ? &bx : nullptr, out, d, prg, false, pk);
+    const rsl r = dirwrt(m, rf, bad, hasb ? &bx : nullptr, out, d, prg, false, pk);
+    if (r.oky_ && dsk_) d.dsk_ = dsktre(root, m);           // after it was read: what changed since is flushed as it is now
+    return r;
 }
 
 // v11, stage 4: direnc's segment loop, made its own so compaction writes through it too.
@@ -14700,6 +14755,7 @@ stratazip::Archiver::dirsel(
     cf.close();
     if (!t.flush() || !fsyncd(t)) return undo("cannot sync " + tmp);
     if (const QString rb = rbrun(tmp); !rb.isEmpty()) return undo("read back, the new archive does not check: " + rb);   //
+    if (dsk_) d.dsk_ = dsktre(root, m);
 #ifdef Q_OS_UNIX
     if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(arc).constData()) != 0) return undo("cannot rename " + tmp + " to " + arc + ": " + QString::fromLocal8Bit(std::strerror(errno)));
     {
@@ -15064,7 +15120,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.10: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.11: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================

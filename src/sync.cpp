@@ -1205,41 +1205,7 @@ int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArr
     return 0;
 }
 
-// What a commit says the folder holds is on the folder's disk first. Else a
-// power cut leaves an empty file, an old one or none, and the next pass takes that for the user's doing, on every machine. fil: what
-// has its place in the folder, and the folders that name it, all the way up; fld: folders whose names changed. A few each by itself, so
-// a small pass does not wait for all the disk has to write; many several at once (a journal takes them together). Why not, where the disk refuses; nothing else is a refusal: some file systems have no flush for a folder.
-QString ondsk(const QString& dir, const std::set<QByteArray>& fil, const std::set<QByteArray>& fld) {
-    if (fil.empty() && fld.empty()) return {};
-    std::atomic<int> why{0};
-    {
-        auto put = [&](const QByteArray& rel) {
-            const QByteArray a = rel.isEmpty() ? nat(dir) : nat(jn(dir, rel));
-            struct stat st;
-            if (::lstat(a.constData(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return;   // a link is its folder's
-            const int fd = ::open(a.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
-            if (fd < 0) return;                             // gone since, or not ours to read: nothing of it was taken
-            if (::fsync(fd) != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT)) why = errno;
-            ::close(fd);
-        };
-        auto all = [&](const std::set<QByteArray>& s) {
-            const std::vector<QByteArray> v(s.begin(), s.end());
-            std::atomic<size_t> nx{0};
-            auto run = [&] { for (size_t i; (i = nx++) < v.size();) put(v[i]); };
-            std::vector<std::thread> t;
-            if (v.size() > 16) for (int k = 0; k < 7; ++k) t.emplace_back(run);
-            run();
-            for (auto& x : t) x.join();
-        };
-        std::set<QByteArray> up = fld;
-        for (const std::set<QByteArray>* s : {&fil, &fld}) for (const QByteArray& f : *s) for (QByteArray q = parent(f); up.insert(q).second && !q.isEmpty(); q = parent(q)) {}
-        all(fil);                                           // the bytes, then the names
-        all(up);
-    }
-    return why ? ("what is in " + dir + " could not be put on its disk (" + QString::fromLocal8Bit(std::strerror(why)) + ")") : QString();
-}
-
-// The same for what an entry says of the folder: every file it names, one whose bytes the archive had already (a copy, a move) as
+// What an entry says of the folder, on the folder's disk first (Archiver::ondsk): every file it names, one whose bytes the archive had already (a copy, a move) as
 // much as one that is read for it; and mor, what the two were found to agree on.
 QString ondsk(const QString& dir, const bld& b, std::set<QByteArray> mor = {}) {
     std::set<QByteArray> fld;
@@ -1247,7 +1213,7 @@ QString ondsk(const QString& dir, const bld& b, std::set<QByteArray> mor = {}) {
         if (j.jk_ != Z::jdel && j.m_.knd_ == Z::mfil) mor.insert(j.m_.pth_);
         else fld.insert(parent(j.m_.pth_));
     }
-    return ondsk(dir, mor, fld);
+    return Z::ondsk(dir, mor, fld);
 }
 
 // A path removed from the folder, if it is still as scanned; a folder only when empty. 0 done, 1
@@ -1434,6 +1400,7 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (er.isEmpty()) {
             s.skp_ += int(bad.size());
             const QString g = sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr);
+            s.dsk_ = dk;
             return g.isEmpty() && !dk.isEmpty() ? dk + ": it is in the archive now; look at that disk" : g;
         }
         if (nb.empty() || tryn >= 3) return er;
@@ -1887,7 +1854,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     const bool fe = fo.empty();
     // Where the folder's disk fails, the archive takes what is there all the same, and no record says that the folder holds it.
     const QString dk = ondsk(dir, b, agr);
-    if (!dk.isEmpty() && !b.size()) return done(dk);
+    if (!dk.isEmpty() && !b.size()) { s.dsk_ = dk; return done(dk); }
     if (b.size() || fe) {
         const std::vector<atw> rw = fe && dk.isEmpty() ? recs(ctxN(), &b, last() + std::max<size_t>(1, nslc(b))) : std::vector<atw>{};
         if (b.size() || !rw.empty()) {
@@ -1901,7 +1868,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             }
             s.rpw_ = !rw.empty();
         }
-        if (!dk.isEmpty()) return done(dk + ": it is in the archive now, and nothing was taken from there; look at that disk");
+        if (!dk.isEmpty()) { s.dsk_ = dk; return done(dk + ": it is in the archive now, and nothing was taken from there; look at that disk"); }
         if (fe) return done({});
     }
     // The index after the commit, for the reads into the folder.
@@ -1991,7 +1958,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             if (w.k == 'r') fld.insert(parent(w.to));
             if (w.k == 'm') fld.insert(w.p);                // its own inode
         }
-        if (const QString e = ondsk(dir, fil, fld); !e.isEmpty()) return done(e + ": the next sync looks at it again; look at that disk");
+        if (const QString e = Z::ondsk(dir, fil, fld); !e.isEmpty()) { s.dsk_ = e; return done(e + ": the next sync looks at it again; look at that disk"); }
     }
     // The records, in an entry of their own (the trees as they now stand).
     const std::vector<atw> rw = recs(ctxN(), nullptr, last() + 1);
@@ -2284,12 +2251,15 @@ S::sync(
             QSaveFile f(arc);
             if (!f.open(QIODevice::WriteOnly)) { res.msg_ = "cannot write " + arc + ": " + f.errorString(); return res; }
             Z::dsts d;
-            const Z::rsl r = z.direnc(dir, f, QString(), &d);
+            Z zn = z;
+            zn.setdsk(!o.two_);                             // as every later pass, which this one had not done (both ways, the pass below does)
+            const Z::rsl r = zn.direnc(dir, f, QString(), &d);
             if (!r.oky_) { f.cancelWriting(); res.msg_ = r.msg_; return res; }
             if (!f.commit()) { res.msg_ = "cannot write " + arc + ": " + f.errorString(); return res; }
             stratazip::namsyn(arc);
             st.add_ = d.fil_ + d.dir_ + d.lnk_;
             st.byt_ = d.byt_;
+            st.dsk_ = d.dsk_;
             if (pln) for (const auto& [p, f2] : F) pln->append("A " + QString::fromUtf8(p));
         } else {
             e = mkempty(z, arc);
@@ -2306,10 +2276,10 @@ S::sync(
             st.sgd_ = true;
             return true;
         };
-        if (whole && !o.two_) { st.sec_ = now() - t0; if (!sgnmade()) return res; res.oky_ = true; return res; }
+        if (whole && !o.two_) { st.sec_ = now() - t0; if (!sgnmade()) return res; if (!st.dsk_.isEmpty()) { res.msg_ = st.dsk_ + ": it is in the archive now; look at that disk"; return res; } res.oky_ = true; return res; }
         sts s2;
         const QString e2 = o.two_ ? two(z, dir, arc, o, s2, whole ? nullptr : pln) : one(z, dir, arc, o, s2, pln);
-        if (!e2.isEmpty()) { res.msg_ = e2; return res; }
+        if (!e2.isEmpty()) { st.dsk_ = s2.dsk_; res.msg_ = e2; return res; }
         if (!whole) {                                         // the tree as a fresh archive's: compacted
             Z::cmps c;
             const Z::rsl r = z.arccmp(arc, 0, &c);
@@ -3087,7 +3057,7 @@ S::remote(
         // no archive there yet: made here from the folder, then sent whole
         const QString tmp = cdir + "/new-" + QString::number(QRandomGenerator::global()->generate(), 16) + ".stz";
         const rsl r = sync(z, dir, tmp, o, &rs.st_, pln);
-        if (!r.oky_) { QFile::remove(tmp); return fail(r.msg_); }
+        if (!r.oky_ && rs.st_.dsk_.isEmpty()) { QFile::remove(tmp); return fail(r.msg_); }   // refused by the folder's disk, it is sent all the same: it may be the last good copy
         QFile t(tmp);
         Z::idx x;
         if (!t.open(QIODevice::ReadOnly) || !z.idxopn(t, x).oky_) return fail("cannot read what was made");
@@ -3105,6 +3075,7 @@ S::remote(
         t.close();
         QFile::rename(tmp, cachenm(cdir, nid, ngen, nsd));
         io.put("Q"); p.closeWriteChannel(); p.waitForFinished(10000);
+        if (!r.oky_) { res.msg_ = r.msg_; return res; }
         res.oky_ = true;
         return res;
     }
@@ -3178,7 +3149,8 @@ S::remote(
     }
     // The folder synced against the cached copy.
     const rsl r = sync(z, dir, cache, o, &rs.st_, pln);
-    if (!r.oky_) return fail(r.msg_);
+    if (!r.oky_ && rs.st_.dsk_.isEmpty()) return fail(r.msg_);
+    QString dk = r.oky_ ? QString() : r.msg_;               // the folder's disk refused its flush: what was taken is sent all the same, and this is said at the end
     // Send what the cache has past the far end; if the far side moved meanwhile, fetch, merge, again.
     for (int tr = 0; tr < 6; ++tr) {
         cst c0;
@@ -3220,13 +3192,15 @@ S::remote(
         // what the merge brought reaches the folder
         sts s2;
         const rsl r2 = sync(z, dir, cache, o, &s2, pln);
-        if (!r2.oky_) return fail(r2.msg_);
+        if (!r2.oky_ && s2.dsk_.isEmpty()) return fail(r2.msg_);
+        if (!r2.oky_) dk = r2.msg_;
         rs.st_.put_ += s2.put_; rs.st_.rmv_ += s2.rmv_; rs.st_.cfl_ += s2.cfl_; rs.st_.mrg_ += s2.mrg_ + g.st_.mrg_; rs.st_.mkp_ += g.st_.mkp_ + s2.mkp_;
     }
     io.put("Q");
     p.closeWriteChannel();
     p.waitForFinished(30000);
     cachegc(cdir, rid, rgen);
+    if (!dk.isEmpty()) { res.msg_ = dk; return res; }
     res.oky_ = true;
     return res;
 }

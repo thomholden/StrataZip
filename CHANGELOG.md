@@ -4,6 +4,28 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.10 (2026-12-30)
+
+Five faults, in every 1.2 release; the first can cost files, so please update if you sync a folder. The format is unchanged.
+
+- **A power cut soon after a sync could empty files on every machine.** A sync wrote what it had to into the folder, or read what was new there, and recorded
+  that the folder holds it; but the folder's disk could still be up to half a minute from holding it. If the power went in between, the files were there and
+  empty, or old, or not there; and the next sync took that for your own doing and passed it on. The archive's history kept the good versions, until a
+  compaction. Now a file is whole on the disk before it has its name, and everything a sync says of the folder is on the folder's disk before the archive
+  says so: what it wrote there, what was made there, copies, moves and deletions. An everyday sync takes no longer; a first one, both ways,
+  does, once. Into an empty folder, 5,000 files took 8.4 seconds where they took 0.5, on one machine, and 20,000 took 16 where they took 1.4, on another; out of a
+  folder, 2.5 where they took 1.4. `--fsync` is how it always is now, and changes nothing. Where the folder's disk
+  refuses to take what was made there, the archive takes it all the same, and the sync says so and does not end well. **If a machine lost its power soon after a sync,
+  look for empty files there**: `--log` numbers the archive's commits, and
+  `--get <archive> <path> <out> --at <commit>` gives back what one of them held.
+- **A new archive could be gone after a power cut**, or on a USB stick pulled out within some seconds of the command's end: its bytes were on the disk and its name was not.
+  The same for a repaired or salvaged one, a new key, and the last of the files extracted. A command that ends well means on the disk now, by name.
+- **A database that syncs made its archive slower to open with every sync.** A large file changed in thousands of places each time, as a database or a disk
+  image is, took time in proportion to the changes times the pieces it was already in, at every open: for a 32 MB file with 3,000 pages changed at each of
+  four syncs, `--list` took 20 seconds. It takes 0.02 now. No archive has to be made again.
+- **`--salvage` could give back fewer files than were there**, and said that something was lost: where a commit's first record and the first of its two commit
+  records were both damaged; and where a damaged record looked like one of another kind, which could cost every file stored with it.
+
 ## 1.2.9 (2026-12-29)
 
 Seven faults: one that could leave text in clear after a seal and five of `--salvage`, in every 1.2 release, and one that brought a deleted file back, since 1.2.6. The format

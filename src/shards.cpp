@@ -135,6 +135,7 @@ Z::rsl catwrt(Z& z, const QString& arc, const cat& c) {
         z.setcat(false);
         if (!r.oky_) { sv.cancelWriting(); res.msg_ = arc + ": " + r.msg_; return res; }
         if (!sv.commit()) { res.msg_ = "cannot write " + arc + ": " + sv.errorString(); return res; }
+        stratazip::namsyn(arc);
     }
     QFile f(arc);
     if (!f.open(QIODevice::ReadWrite | QIODevice::ExistingOnly) || !Z::jrnlck(f)) { res.msg_ = "cannot open " + arc + " for writing (or it is in use)"; return res; }

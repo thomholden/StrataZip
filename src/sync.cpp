@@ -37,6 +37,7 @@
 #include <csignal>
 #include <cstring>
 #include <set>
+#include <thread>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -1204,6 +1205,51 @@ int putent(const Z& z, arv& A, Z::bcache& c, const QString& root, const QByteArr
     return 0;
 }
 
+// What a commit says the folder holds is on the folder's disk first. Else a
+// power cut leaves an empty file, an old one or none, and the next pass takes that for the user's doing, on every machine. fil: what
+// has its place in the folder, and the folders that name it, all the way up; fld: folders whose names changed. A few each by itself, so
+// a small pass does not wait for all the disk has to write; many several at once (a journal takes them together). Why not, where the disk refuses; nothing else is a refusal: some file systems have no flush for a folder.
+QString ondsk(const QString& dir, const std::set<QByteArray>& fil, const std::set<QByteArray>& fld) {
+    if (fil.empty() && fld.empty()) return {};
+    std::atomic<int> why{0};
+    {
+        auto put = [&](const QByteArray& rel) {
+            const QByteArray a = rel.isEmpty() ? nat(dir) : nat(jn(dir, rel));
+            struct stat st;
+            if (::lstat(a.constData(), &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode))) return;   // a link is its folder's
+            const int fd = ::open(a.constData(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+            if (fd < 0) return;                             // gone since, or not ours to read: nothing of it was taken
+            if (::fsync(fd) != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT)) why = errno;
+            ::close(fd);
+        };
+        auto all = [&](const std::set<QByteArray>& s) {
+            const std::vector<QByteArray> v(s.begin(), s.end());
+            std::atomic<size_t> nx{0};
+            auto run = [&] { for (size_t i; (i = nx++) < v.size();) put(v[i]); };
+            std::vector<std::thread> t;
+            if (v.size() > 16) for (int k = 0; k < 7; ++k) t.emplace_back(run);
+            run();
+            for (auto& x : t) x.join();
+        };
+        std::set<QByteArray> up = fld;
+        for (const std::set<QByteArray>* s : {&fil, &fld}) for (const QByteArray& f : *s) for (QByteArray q = parent(f); up.insert(q).second && !q.isEmpty(); q = parent(q)) {}
+        all(fil);                                           // the bytes, then the names
+        all(up);
+    }
+    return why ? ("what is in " + dir + " could not be put on its disk (" + QString::fromLocal8Bit(std::strerror(why)) + ")") : QString();
+}
+
+// The same for what an entry says of the folder: every file it names, one whose bytes the archive had already (a copy, a move) as
+// much as one that is read for it; and mor, what the two were found to agree on.
+QString ondsk(const QString& dir, const bld& b, std::set<QByteArray> mor = {}) {
+    std::set<QByteArray> fld;
+    for (const auto& [T, v] : b.prt) for (const Z::jmbr& j : v) {
+        if (j.jk_ != Z::jdel && j.m_.knd_ == Z::mfil) mor.insert(j.m_.pth_);
+        else fld.insert(parent(j.m_.pth_));
+    }
+    return ondsk(dir, mor, fld);
+}
+
 // A path removed from the folder, if it is still as scanned; a folder only when empty. 0 done, 1
 // left.
 int rement(const QString& root, const QByteArray& rel, const fen& was) {
@@ -1229,6 +1275,7 @@ QString mkempty(const Z& z, const QString& arc) {
         const Z::rsl r = z.direnc(td, o);
         if (!r.oky_) { why = r.msg_; o.cancelWriting(); }
         else if (!o.commit()) why = "cannot write " + arc + ": " + o.errorString();
+        if (why.isEmpty()) stratazip::namsyn(arc);
     }
     QDir(td).removeRecursively();
     return why;
@@ -1382,8 +1429,13 @@ QString one(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (!er.isEmpty()) return er;
         std::set<QByteArray> nb;
         Z::sgrun srn;
+        const QString dk = ondsk(dir, b);                   // where that disk fails, the archive takes it all the same: it may be the last good copy
         er = commit(jz, A, b, o, s, nb, o.sgk_ ? &srn : nullptr);
-        if (er.isEmpty()) { s.skp_ += int(bad.size()); return sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr); }
+        if (er.isEmpty()) {
+            s.skp_ += int(bad.size());
+            const QString g = sgnend(jz, A, o, s, o.sgk_ ? &srn : nullptr);
+            return g.isEmpty() && !dk.isEmpty() ? dk + ": it is in the archive now; look at that disk" : g;
+        }
         if (nb.empty() || tryn >= 3) return er;
         // A file changed while it was read: the commit was undone; again without it.
         bad.insert(nb.begin(), nb.end());
@@ -1506,6 +1558,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     };
     std::vector<fop> fo;
     std::map<QByteArray, cre> nc;                           // the new context (folder times filled after)
+    std::set<QByteArray> agr;                               // the folder's files newly agreed on, whether or not a byte of them is read for it
     std::set<QByteArray> keep;                              // paths left out this pass: their context kept
     auto plan = [&](const char* t, const QByteArray& p, int T) { if (pln) pln->append(QString(t) + " " + QString::fromUtf8(p) + (T >= 0 ? "  [" + A.trknam(T) + "]" : QString())); };
     // The archive's member for a path, written from the folder's file.
@@ -1561,7 +1614,10 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         const int T = e ? ow : A.trkof(p);
         const QByteArray tid = A.trkid(T);
         const flw ff = flwof(f ? &f->m : nullptr, c), fa = flwof(e ? &e->m_ : nullptr, c);
-        auto agree = [&](const Z::mbr& m) { nc[p] = creof(m, m.mtm_, tid); live.insert(p); };
+        auto agree = [&](const Z::mbr& m) {
+            nc[p] = creof(m, m.mtm_, tid); live.insert(p);
+            if (m.knd_ == Z::mfil && (!c || c->knd != Z::mfil || c->siz != m.siz_ || c->mtm != m.mtm_ || (m.siz_ && c->sha != m.sha_))) agr.insert(p);
+        };
         const bool fm = ff == flw::nw || ff == flw::chg || ff == flw::del, am = fa == flw::nw || fa == flw::chg || fa == flw::del;
         // Something stays under this path, and a side has no folder here: a conflict, whichever side it came from. The folder keeps
         // the path; the file or link goes beside it, on both sides. (An archive that holds both, as 1.2.4 and before could leave
@@ -1829,8 +1885,11 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     // their own: a crash between leaves the two sides with the same content and the old records,
     // which the next pass finds converged.
     const bool fe = fo.empty();
+    // Where the folder's disk fails, the archive takes what is there all the same, and no record says that the folder holds it.
+    const QString dk = ondsk(dir, b, agr);
+    if (!dk.isEmpty() && !b.size()) return done(dk);
     if (b.size() || fe) {
-        const std::vector<atw> rw = fe ? recs(ctxN(), &b, last() + std::max<size_t>(1, nslc(b))) : std::vector<atw>{};
+        const std::vector<atw> rw = fe && dk.isEmpty() ? recs(ctxN(), &b, last() + std::max<size_t>(1, nslc(b))) : std::vector<atw>{};
         if (b.size() || !rw.empty()) {
             std::set<QByteArray> nb;
             er = commit(jz, A, b, o, s, nb, sr, nullptr, nullptr, nullptr, &rw);
@@ -1842,6 +1901,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
             }
             s.rpw_ = !rw.empty();
         }
+        if (!dk.isEmpty()) return done(dk + ": it is in the archive now, and nothing was taken from there; look at that disk");
         if (fe) return done({});
     }
     // The index after the commit, for the reads into the folder.
@@ -1901,7 +1961,7 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
         if (!w.e) { tmp.m_ = w.mm; tmp.m_.pth_ = w.p; e = &tmp; mem = &w.mem; }
         const auto fj = F.find(w.p);
         const fen* cur = fj == F.end() ? nullptr : &fj->second;
-        const int r = putent(jz, A, cc, dir, w.p, *e, cur, o.fsy_, mem, s.pby_, why);
+        const int r = putent(jz, A, cc, dir, w.p, *e, cur, true, mem, s.pby_, why);   // whole on the disk before it has its name: a cut between leaves no empty file at a path
         if (r < 0) return why;
         if (r > 0) { ++s.skp_; nc.erase(w.p); keep.insert(w.p); if (s.put_) --s.put_; return {}; }
         if (e->m_.knd_ == Z::mdir) fmd[w.p] = quint32(e->m_.mod_ & 07777);
@@ -1924,6 +1984,15 @@ QString two(const Z& z, const QString& dir, const QString& arc, const S::opt& o,
     }
     for (fop& w : lat) if (const QString er2 = wrone(w); !er2.isEmpty()) return done(er2);
     shut();
+    {
+        std::set<QByteArray> fil, fld;
+        for (const fop& w : fo) {
+            if (w.k == '>') fil.insert(w.p); else fld.insert(parent(w.p));
+            if (w.k == 'r') fld.insert(parent(w.to));
+            if (w.k == 'm') fld.insert(w.p);                // its own inode
+        }
+        if (const QString e = ondsk(dir, fil, fld); !e.isEmpty()) return done(e + ": the next sync looks at it again; look at that disk");
+    }
     // The records, in an entry of their own (the trees as they now stand).
     const std::vector<atw> rw = recs(ctxN(), nullptr, last() + 1);
     if (!rw.empty()) {
@@ -2218,6 +2287,7 @@ S::sync(
             const Z::rsl r = z.direnc(dir, f, QString(), &d);
             if (!r.oky_) { f.cancelWriting(); res.msg_ = r.msg_; return res; }
             if (!f.commit()) { res.msg_ = "cannot write " + arc + ": " + f.errorString(); return res; }
+            stratazip::namsyn(arc);
             st.add_ = d.fil_ + d.dir_ + d.lnk_;
             st.byt_ = d.byt_;
             if (pln) for (const auto& [p, f2] : F) pln->append("A " + QString::fromUtf8(p));
@@ -2937,6 +3007,7 @@ S::serve(
                 if (!t.open(QIODevice::ReadOnly) || Z::arckind(t) != 2 || !z.idxopn(t, x).oky_ || x.end_ != dat.size()) { t.close(); QFile::remove(tmp); fput(out, "Xwhat was sent is not a whole archive"); continue; }
                 t.close();
                 if (QFileInfo::exists(arc) || ::rename(nat(tmp).constData(), nat(arc).constData()) != 0) { QFile::remove(tmp); fput(out, "M" + le64(0)); continue; }
+                stratazip::namsyn(arc);
                 fput(out, "K" + le64(quint64(x.end_)));
                 continue;
             }

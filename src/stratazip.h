@@ -1607,6 +1607,10 @@ private:
     ) const;
 };
 
+// The folder that names a file, on the disk: a new archive whose name is not there yet is no archive after a power cut, or on a
+// stick pulled out.
+void namsyn(const QString& p);
+
 } // namespace stratazip
 
 #endif // STRATAZIP_STRATAZIP_H

@@ -6711,6 +6711,7 @@ jwalk(QIODevice& in, jwk& w) {
             std::vector<qint64> ats = {q, q - cmtrln};
             if (const qint64 rb = rrbef(q); rb > 0) ats.push_back(rb - cmtrln);
             if (fe > w.end && fe < q - cmtrln) ats.push_back(fe);   // the first copy and the record's head lost (a sector): the framing's end
+            if (!rgt(c.num_, qint64(c.prv_), q - qint64(c.len_)) && rgt(c.num_, qint64(c.prv_), q - cmtrln - qint64(c.len_))) std::swap(ats[0], ats[1]);   // the second copy, to the byte, by where its entry then begins: the first record of that may be damaged too
             for (const qint64 a : ats) {
                 if (a < w.end || c.len_ > quint64(a) || at.count(c.num_)) continue;
                 const qint64 es = a - qint64(c.len_);
@@ -6880,6 +6881,27 @@ idxapl(idxt& x, const std::vector<jmbr>& jm, int sg) {
                     q.push_back(c);
                 }
                 if (m.siz_ > b.m_.siz_) q.push_back({b.m_.siz_, m.siz_ - b.m_.siz_, -1, 0});
+                // in one pass, where the runs are in order and apart, as every writer makes them: each laid over by itself went through all the pieces, and a
+                // database's few thousand pages, in a file of a few thousand pieces, took minutes at every open.
+                bool asc = j.run_.size() > 1;
+                for (size_t k = 1; asc && k < j.run_.size(); ++k) asc = j.run_[k].off_ >= j.run_[k - 1].off_ + j.run_[k - 1].len_ && j.run_[k - 1].len_;
+                if (asc && j.run_.back().len_) {
+                    std::vector<ipc> o;
+                    o.reserve(q.size() + 2 * j.run_.size());
+                    size_t i = 0;
+                    const auto adv = [](ipc& c, quint64 to) { const quint64 d = to - c.at_; c.at_ = to; c.len_ -= d; if (c.sg_ >= 0) c.off_ += d; };
+                    for (const auto& r : j.run_) {
+                        const quint64 ra = r.off_, rz = r.off_ + r.len_;
+                        while (i < q.size() && q[i].at_ + q[i].len_ <= ra) o.push_back(q[i++]);
+                        if (i < q.size() && q[i].at_ < ra) { ipc c = q[i]; c.len_ = ra - c.at_; o.push_back(c); adv(q[i], ra); }
+                        while (i < q.size() && q[i].at_ + q[i].len_ <= rz) ++i;
+                        if (i < q.size() && q[i].at_ < rz) adv(q[i], rz);
+                        o.push_back({ra, r.len_, sg, po});
+                        po += r.len_;
+                    }
+                    o.insert(o.end(), q.begin() + std::ptrdiff_t(i), q.end());
+                    q = std::move(o);
+                } else
                 for (const auto& r : j.run_) {
                     std::vector<ipc> o;
                     const quint64 ra = r.off_, rz = r.off_ + r.len_;
@@ -7007,6 +7029,25 @@ fsyncd(QFile& f) {
 }
 
 } // namespace
+
+void
+stratazip::namsyn(const QString& n) {
+#ifdef Q_OS_UNIX
+    const QByteArray p = QFile::encodeName(n);
+    const int i = p.lastIndexOf('/');
+    const int d = ::open((i < 0 ? QByteArray(".") : i ? p.left(i) : QByteArray("/")).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (d >= 0) { ::fsync(d); ::close(d); }                 // best effort: some file systems have none for a folder
+#else
+    Q_UNUSED(n);
+#endif
+}
+
+// The folders files were extracted into, each file on the disk by itself: their names there too, or the last of them are gone after a power cut.
+static void
+nmssyn(const std::set<QByteArray>& fld) {
+    for (const QByteArray& d : fld) stratazip::namsyn(QFile::decodeName(d) + "/.");
+    if (!fld.empty()) stratazip::namsyn(QFile::decodeName(*fld.begin()));   // the first is the one all are in: its own name, where it was made
+}
 
 // One block's bytes back from its payload, by its mode; err says why not.
 std::vector<quint8>
@@ -9803,7 +9844,7 @@ stratazip::Archiver::prpnew(
         if (fix || !sel::lidrnd(p.id_)) { for (int i = 0; i < 16; ++i) p.id_[size_t(i)] = quint8(0xA5 ^ i ^ (fv > 1 ? fv * 31 + i : 0)); }
         p.tim_ = fix ? 0 : QDateTime::currentMSecsSinceEpoch() * 1000000;
     }
-    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.9");
+    p.wtr_ = QByteArrayLiteral("StrataZip 1.2.10");
     p.ftr_[fmr] = mr; p.ftr_[fmw] = mw; p.ftr_[fmi] = mi;
     p.rcv_ = rcv_;
     p.enc_ = 1;
@@ -10594,7 +10635,9 @@ stratazip::Archiver::dirdec(
 #endif
     std::map<quint64, QString> hlf;                       // a hard link's group -> its first path made
     std::vector<std::pair<QString, quint64>> hlo;         //   the others, to link at the end
+    std::set<QByteArray> nms;                             // the folders whose names are to be put on the disk at the end
     auto fin = [&](const QString& t, const mbr& x) {
+        if (const QByteArray q = QFile::encodeName(t); q.contains('/')) nms.insert(q.left(q.lastIndexOf('/')));
         if (!spcput(t, x)) ++d.skp_;                      // a special file it could not make: left an empty file
 #ifdef Q_OS_UNIX
         if (sow && x.own_) {
@@ -10800,6 +10843,7 @@ stratazip::Archiver::dirdec(
     }
 #endif
     for (auto it = dirs.rbegin(); it != dirs.rend(); ++it) fin(fp(it->pth_), *it);
+    nmssyn(nms);
     return res;
 }
 
@@ -11796,6 +11840,10 @@ stratazip::Archiver::arcslv(
         if (x.sgs_.empty()) { if (odd < 0) odd = pos; pos = nxt; continue; }   // data under no list
         isg& g = x.sgs_.back();
         if (mod == moddfl && raw) mod = 0;                // a record of deflate streams has no raw length: another's bytes, or its kind damaged, and the segment is read as one without them
+        if (mod == moddfl) {                              // and one that does not read as such streams is another, its kind damaged: believed, it would cost every file of the segment
+            std::vector<quint8> p(enc <= (64u << 20) ? enc : 0);
+            if (dinv d; p.empty() || !f.seek(pos + qint64(rechdr)) || rdful(f, p.data(), qint64(enc)) != qint64(enc) || !d.add(p.data(), p.size()).isEmpty()) { pos = nxt; continue; }
+        }
         irc c;
         c.at_ = pos + qint64(rechdr); c.raw_ = raw; c.enc_ = enc; c.crc_ = crc; c.mod_ = mod;
         if (mod == moddfl) g.dfl_ = true;
@@ -12170,6 +12218,7 @@ stratazip::Archiver::arcslv(
     // 1.2.7: what it is salvaged from says who may read it; and an older one stands until this has its name
     QFile::setPermissions(tmp, (QFile::permissions(arc) & QFile::permissions(tmp)) | QFileDevice::ReadOwner | QFileDevice::WriteOwner);
     if (::rename(QFile::encodeName(tmp).constData(), QFile::encodeName(out).constData()) != 0) { QFile::remove(tmp); res.msg_ = "cannot rename " + tmp + " to " + out; return res; }
+    stratazip::namsyn(out);
     res.oky_ = true;
     return res;
 }
@@ -15015,7 +15064,7 @@ stratazip::Archiver::arcrot(
 
 QString
 stratazip::Archiver::ver() {
-    return QStringLiteral("StrataZip 1.2.9: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
+    return QStringLiteral("StrataZip 1.2.10: format HDZ11 at every level (HDZ9 at 1 to 3 with --format 9); reads HDZ6 to HDZ10");
 }
 
 // ==============================================================================
@@ -15180,7 +15229,9 @@ stratazip::Archiver::dirsub(
 #ifdef Q_OS_UNIX
     const bool sow = sow_ || ::geteuid() == 0;
 #endif
+    std::set<QByteArray> nms;                             // the folders whose names are to be put on the disk at the end
     auto fin = [&](const QString& t, const mbr& m) {
+        if (const QByteArray q = QFile::encodeName(t); q.contains('/')) nms.insert(q.left(q.lastIndexOf('/')));
         if (!spcput(t, m)) ++d.skp_;                      //
 #ifdef Q_OS_UNIX
         if (sow && m.own_) {
@@ -15240,6 +15291,7 @@ stratazip::Archiver::dirsub(
         fin(t, m);
     }
     for (auto it = dirs.rbegin(); it != dirs.rend(); ++it) fin(it->first, it->second);   // folders last, deepest first: their times stand
+    nmssyn(nms);
     res.oky_ = true;
     return res;
 }

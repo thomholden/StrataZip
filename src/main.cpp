@@ -8161,6 +8161,7 @@ mainrun(int argc, char* argv[]) {
         if (!kf.open(QIODevice::WriteOnly) || !kf.setPermissions(QFile::ReadOwner | QFile::WriteOwner) || kf.write(fil) != fil.size() || !kf.commit()) { err << "cannot write " << pos[0] << ".key\n"; return 2; }
         const QByteArray pt = stratazip::sel::pubtxt(stratazip::sel::pubof(ks)).toLatin1() + "\n";      // hcy4pub, with the ML-DSA-65 half
         if (!pf.open(QIODevice::WriteOnly) || pf.write(pt) != pt.size() || !pf.commit()) { err << "cannot write " << pos[0] << ".pub\n"; return 2; }
+        stratazip::namsyn(pos[0] + ".key");
         out << pos[0] << ".key (secret, locked by its password) and " << pos[0] << ".pub (to share); key id " << stratazip::sel::kidof(ks.pub_).toHex() << "\n";
         if (ppr) out << "paper key (write it down; it makes the whole key set again with --restore):\n" << stratazip::sel::ppr(ks) << "\n";
         return 0;
@@ -8565,6 +8566,7 @@ mainrun(int argc, char* argv[]) {
         for (int k = 0; k <= n; ++k) {                      // nothing is left to write: the names alone
             const QString& to = k < n ? made[k] : pos[1];
             if (::rename(QFile::encodeName(tmps[k]).constData(), QFile::encodeName(to).constData()) != 0) return undo(1, "error: cannot rename " + tmps[k] + " to " + to);
+            stratazip::namsyn(to);
         }
         if (!qui) err << pos[1] << ": catalog of " << n << " shard(s), " << QFileInfo(pos[1]).size() << " bytes\n";
         return 0;
@@ -8833,12 +8835,14 @@ mainrun(int argc, char* argv[]) {
         else if (mod == "c") r = zip.strenc(src, *dst);
         else                r = zip.strdec(src, *dst);
         if (r.oky_ && dst == &sav && !sav.commit()) { r.oky_ = false; r.msg_ = "cannot write the output: " + sav.errorString(); }
+        if (r.oky_ && dst == &sav) stratazip::namsyn(sav.fileName());
         if (dst == &rbf) {                                // read back before it takes its name
             const QString tn = rbf.fileName();
             if (r.oky_ && (!rbf.flush() || ::fsync(rbf.handle()) != 0)) { r.oky_ = false; r.msg_ = "cannot write the output: " + rbf.errorString(); }
             rbf.close();
             if (r.oky_) { const QString rb = zip.rbrun(tn); if (!rb.isEmpty()) { r.oky_ = false; r.msg_ = "read back, the new archive does not check (" + (QFile::exists(pos[1]) ? QStringLiteral("the old one stands") : QStringLiteral("nothing written")) + "): " + rb; } }
             if (r.oky_ && ::rename(QFile::encodeName(tn).constData(), QFile::encodeName(pos[1]).constData()) != 0) { r.oky_ = false; r.msg_ = "cannot rename " + tn + " to " + pos[1]; }
+            if (r.oky_) stratazip::namsyn(pos[1]);
             if (!r.oky_) QFile::remove(tn);
             else if (!qui) err << "read back: the new archive checks\n";
         }
@@ -8899,6 +8903,7 @@ mainrun(int argc, char* argv[]) {
         stratazip::Archiver::mbr m;
         stratazip::Archiver::rsl r = zip.dirget(src, QFile::encodeName(pos[1]), *dst, &m);
         if (r.oky_ && dst == &sav && !sav.commit()) { r.oky_ = false; r.msg_ = "cannot write the output: " + sav.errorString(); }
+        if (r.oky_ && dst == &sav) stratazip::namsyn(sav.fileName());
         if (!r.oky_) { if (dst == &sav) sav.cancelWriting(); err << "error: " << whyfal(r.msg_, pos[2]) << "\n"; return 1; }
         return 0;
     }
@@ -9177,6 +9182,7 @@ mainrun(int argc, char* argv[]) {
             const QString rb = rbk ? zip.rbrun(xt) : QString();
             if (!rb.isEmpty()) { QFile::remove(xt); out << "read back, the repaired copy does not check (" << (QFile::exists(pos[1]) ? "the old " + pos[1] + " stands" : QStringLiteral("nothing written")) << "): " << rb << "\n"; return false; }
             if (::rename(QFile::encodeName(xt).constData(), QFile::encodeName(pos[1]).constData()) != 0) { QFile::remove(xt); out << "cannot rename " << xt << " to " << pos[1] << "\n"; return false; }
+            stratazip::namsyn(pos[1]);
             if (rbk) out << "read back: the repaired copy checks\n";
             return true;
         };

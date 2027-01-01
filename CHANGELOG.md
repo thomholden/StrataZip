@@ -4,6 +4,32 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.12 (2026-12-31)
+
+Faults in what a damaged archive is taken for, and one after a power cut. Each is in every 1.2 release, but where it says otherwise. An archive that is whole was always
+read right. Please update if you sync a folder: the first can cost syncs. The format is unchanged.
+
+- **Bytes gone from the middle of an archive, or put in, could be taken for a write cut short.** Where such a gap lay near the beginning of what a sync had written, and
+  without recovery records in other places too, that sync and every later one were taken for what a power cut leaves: `-v` said OK, with a note, `-d` gave the files as
+  they were before that sync and ended 0, and the next `--sync` cut the rest off. Of 240 archives tried with such a gap, 1.2.11 called 104 whole. This version calls every
+  one of them damaged, and no sync writes to it. `--salvage` gives the files back: with recovery records (`-r`) all of them, without them nearly all.
+- **One damaged length in the first backup gave that backup for the whole archive.** `-d` wrote the files as they were before the first sync, said that nothing was lost
+  and ended 3; `--get` could give a file as it was then, and end 0. What the damage hides is read from a second copy or the recovery records now, or the command says that
+  it cannot read it and does not end well.
+- **A power cut during a sync could leave an archive that no sync would write to again.** It takes a folder that holds another StrataZip archive: what the cut had left of
+  that one's newest part has that one's syncs in it, and they were taken for the outer archive's own, out of reach behind damage. No `--repair` mends what is not damaged.
+  Of 1,500 such cuts tried, 269 ended so. This version reads such an archive as the tree before that sync, and goes on from there. **If one of yours is stuck so, update
+  and sync again.**
+- **Files of an archive kept inside could come out as the outer one's**, under the same names with the wrong contents. It takes a copy of the archive that has gone on by
+  itself, a laptop's, say, and was then put into the folder: the two have their first syncs in common, and the next one in each has the same number and follows the same
+  one. Where the outer archive was damaged at its own later syncs, the copy's were taken for them. Of 720 such archives, each damaged in its own way, 1.2.11 gave wrong files
+  by `--salvage` from 157, by `--repair` from 149 and by `-d` from 15; this version from none. 1.2.9, 1.2.10 and 1.2.11 had another way to it by `--salvage`, with any
+  archive kept inside: bytes missing near the end of the first backup, and a last sync of the same number and length in both. **If you repaired or salvaged such an
+  archive, do it again from the damaged one.**
+- **`--salvage` keeps a file whose block has its kind damaged in a later sync too**, as it did in the first backup.
+- **`--repair` said nothing of a damaged end record** where both copies of the first backup's digest were damaged as well, and `-v` of its copy then asked for a repair again. It
+  says now that it is left. Where one of those copies is whole, it mends all of it.
+
 ## 1.2.11 (2026-12-30)
 
 What 1.2.10 missed of the first fault it mended. It can cost files, so please update if you sync a folder. The format is unchanged.

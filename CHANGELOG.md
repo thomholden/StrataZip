@@ -4,6 +4,28 @@ All notable changes to StrataZip are recorded here. Versions follow
 [semantic versioning](https://semver.org); the archive format has its own number, and
 every format StrataZip has written stays readable by every later release.
 
+## 1.2.13 (2027-01-01)
+
+Two faults that 1.2.12 brought, and two older ones. The format is unchanged. **If you make archives with `-r`, please take this version in place of 1.2.12.**
+
+- **With recovery records (`-r`), 1.2.12 could leave out the newest syncs for one damaged byte.** A sync writes its commit twice, and where one copy is damaged the other is read.
+  1.2.12 also looked further on for the damaged one, in case bytes had been put in before it, and there it could find an echo. A recovery record's parity is a sum over the parts of what it
+  covers, and where all of those but one are zeros, as in a small archive, that one stands in the parity to the byte, a commit and all. The journal was read on from there, in the middle of a
+  later recovery record, and called damaged: `-d` gave the files as they were some syncs before and ended 3, and `--sync` refused to write. Nothing was lost by it, and `--repair` gave the
+  archive back to the byte. One byte changed in a commit of a small archive did it in 46 of 16,276 tries; a few bytes gone, or put in, where the first backup ends could do it too. What stands
+  in a parity is no longer taken for a place, and how far a recovery record reaches, and so where the copy behind it stands, is read from either of its ends. With this version one byte did it
+  in none of 17,006 tries, and one or two damaged stretches of up to 200 bytes, in recovery records and single copies of commits, in none of 6,000.
+- **Bytes put into a commit could cost the syncs after it.** Where they were more than half as long as all that stood before them, as in a small archive, 1.2.12 took what followed for an
+  archive kept inside. `--salvage` left those syncs out, and `--repair` wrote a copy of the commit to where they could no longer be reached. Both keep them, as 1.2.11 did.
+- **A newest commit damaged in both its copies was taken for a write cut short**, in every 1.2 release. The two stand side by side, or around a recovery record. A few damaged
+  bytes across the border between the two broke the end of the one and the beginning of the other: `-d` gave the files as they were before that sync, said nothing and ended 0, and the
+  next `--sync` cut the rest off. What is left of the one and what is left of the other are the whole commit, and it is read from both now: nothing is lost, `-v` says that the archive
+  needs a repair, and `--repair` gives it back as it was. The same holds for an earlier commit, which had put every later one out of reach. Of 751 such wounds tried, 1.2.12
+  read none whole, and this version every one. Where both copies are damaged in the same place, nothing can tell it from a write cut short; `-v` says so, as before.
+- **An archive with a torn tail could bring up lines that are not StrataZip's** (`QFile::at: Cannot set file position …`): with 1.2.12 at about one cut in thirteen, before it in one
+  narrow place. A number out of the torn bytes was taken for a place in the file, and gone to without asking whether the file reaches that far. What was read was right, and so was how it
+  ended.
+
 ## 1.2.12 (2026-12-31)
 
 Faults in what a damaged archive is taken for, and one after a power cut. Each is in every 1.2 release, but where it says otherwise. An archive that is whole was always

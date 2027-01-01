@@ -179,7 +179,7 @@ journal, locks, sync or index).
 A folder archive can be changed in place: by a mounted drive, by `--sync`, by sealing or
 indexing. Each change is a **commit** appended to the archive's journal and written to the
 disk before it is acknowledged; the commit record is written twice, so one damaged copy
-loses nothing. A crash leaves at most a **torn tail** (a write cut short before its
+loses nothing, nor do two that are damaged in different places. A crash leaves at most a **torn tail** (a write cut short before its
 commit), which the next writer cuts; nothing acknowledged is lost. `--compact` folds the
 journal back into a fresh archive.
 
